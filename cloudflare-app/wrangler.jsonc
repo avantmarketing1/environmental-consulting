@@ -38,6 +38,12 @@
 			"bucket_name": "fieldtoforest-consulting-files"
 		}
 	],
+	"services": [
+		{
+			"binding": "SITE_WORKER",
+			"service": "fieldtoforest-site"
+		}
+	],
 	"vars": {
 		"BRAND_NAME": "Field To Forest",
 		"SITE_URL": "https://fieldtoforestfarm.com.au",

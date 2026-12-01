@@ -27,6 +27,7 @@ export interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
   FILES: R2Bucket;
+  SITE_WORKER?: Fetcher;
   BRAND_NAME: string;
   SITE_URL: string;
   BASE_PATH: string;
@@ -335,6 +336,42 @@ app.post("/consulting/api/enquiries", async (c) => {
   )
     .bind(id, fullName, email, phone, siteAddress, lotNumber, planLabel, serviceType, bedrooms, notes, spatialJson)
     .run();
+
+  if (c.env.SITE_WORKER) {
+    const sp = (body.spatial_precheck && typeof body.spatial_precheck === "object"
+      ? (body.spatial_precheck as Record<string, unknown>)
+      : null);
+    const summaryParts: string[] = [];
+    if (sp?.zone_code) summaryParts.push(`Zone: ${sp.zone_code}`);
+    if (sp?.area_ha) summaryParts.push(`Area: ${Number(sp.area_ha).toFixed(2)} ha`);
+    if (sp?.bushfire_prone) summaryParts.push("Bushfire Prone");
+    if (sp?.flood_prone) summaryParts.push("Flood Prone");
+    if (sp?.nearest_watercourse_m != null) summaryParts.push(`Nearest creek: ${Math.round(Number(sp.nearest_watercourse_m))} m`);
+    const spatialSummary = summaryParts.join(" · ") || null;
+
+    const notifyPromise = c.env.SITE_WORKER.fetch("https://internal.fieldtoforest/internal/consulting-notify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id,
+        full_name: fullName,
+        email,
+        phone,
+        site_address: siteAddress,
+        lot_number: lotNumber,
+        plan_label: planLabel,
+        service_type: serviceType,
+        bedrooms,
+        notes,
+        spatial_summary: spatialSummary,
+      }),
+    }).catch(() => {});
+    try {
+      c.executionCtx.waitUntil(notifyPromise);
+    } catch {
+      await notifyPromise;
+    }
+  }
 
   return c.json({ id, status: "new", message: "Enquiry received by Field To Forest Environmental Consulting." }, 201);
 });
