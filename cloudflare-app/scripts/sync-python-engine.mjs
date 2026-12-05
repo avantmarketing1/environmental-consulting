@@ -14,10 +14,17 @@ const filesToCopy = [
   ["src/enviro_comply/schemas/__init__.py", "enviro_comply/schemas/__init__.py"],
   ["src/enviro_comply/schemas/ossm.py", "enviro_comply/schemas/ossm.py"],
   ["src/enviro_comply/schemas/see.py", "enviro_comply/schemas/see.py"],
+  ["src/enviro_comply/schemas/secp.py", "enviro_comply/schemas/secp.py"],
+  ["src/enviro_comply/schemas/vmp.py", "enviro_comply/schemas/vmp.py"],
+  ["src/enviro_comply/schemas/kpom.py", "enviro_comply/schemas/kpom.py"],
+  ["src/enviro_comply/schemas/rfi.py", "enviro_comply/schemas/rfi.py"],
   ["src/enviro_comply/engine/__init__.py", "enviro_comply/engine/__init__.py"],
   ["src/enviro_comply/engine/lismore_model.py", "enviro_comply/engine/lismore_model.py"],
   ["src/enviro_comply/engine/compliance_rules.py", "enviro_comply/engine/compliance_rules.py"],
   ["src/enviro_comply/engine/see_rules.py", "enviro_comply/engine/see_rules.py"],
+  ["src/enviro_comply/engine/secp_rules.py", "enviro_comply/engine/secp_rules.py"],
+  ["src/enviro_comply/engine/vmp_rules.py", "enviro_comply/engine/vmp_rules.py"],
+  ["src/enviro_comply/engine/kpom_rules.py", "enviro_comply/engine/kpom_rules.py"],
   ["src/enviro_comply/cad/__init__.py", "enviro_comply/cad/__init__.py"],
   ["src/enviro_comply/cad/dxf_builder.py", "enviro_comply/cad/dxf_builder.py"],
   ["src/enviro_comply/cad/dxf_generator.py", "enviro_comply/cad/dxf_generator.py"],
@@ -25,6 +32,10 @@ const filesToCopy = [
   ["src/enviro_comply/report/docx_styles.py", "enviro_comply/report/docx_styles.py"],
   ["src/enviro_comply/report/docx_builder.py", "enviro_comply/report/docx_builder.py"],
   ["src/enviro_comply/report/see_docx_builder.py", "enviro_comply/report/see_docx_builder.py"],
+  ["src/enviro_comply/report/secp_docx_builder.py", "enviro_comply/report/secp_docx_builder.py"],
+  ["src/enviro_comply/report/vmp_docx_builder.py", "enviro_comply/report/vmp_docx_builder.py"],
+  ["src/enviro_comply/report/kpom_docx_builder.py", "enviro_comply/report/kpom_docx_builder.py"],
+  ["src/enviro_comply/report/rfi_docx_builder.py", "enviro_comply/report/rfi_docx_builder.py"],
 ];
 
 let copied = 0;

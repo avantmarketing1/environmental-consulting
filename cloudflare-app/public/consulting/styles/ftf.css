@@ -1237,3 +1237,145 @@ select optgroup {
   from { opacity: 0; transform: translateY(10px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+/* ============================================================================
+   STUDIO V2: SEPARATE REPORT TABS, SUB-TABS & DA BUNDLE PRESETS
+   ============================================================================ */
+.scope-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 7px;
+}
+.scope-grid .scope-pill {
+  padding: 5px 7px;
+  font-size: 0.72rem;
+  justify-content: center;
+  text-align: center;
+}
+
+.report-tab-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.report-tab-header h2 {
+  margin: 4px 0 2px;
+  font-size: 1.25rem;
+}
+.report-tab-header p {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.report-subtabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.report-subtab-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 6px 13px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.report-subtab-btn:hover {
+  color: var(--heading);
+  background: var(--surface);
+}
+.report-subtab-btn.active {
+  background: var(--forest-800);
+  color: #fff;
+  border-color: var(--forest-700);
+  box-shadow: 0 2px 6px rgba(13, 36, 27, 0.16);
+}
+
+.report-subpanel {
+  display: none;
+}
+.report-subpanel.active {
+  display: block;
+}
+
+.preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.preset-chip {
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--heading);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.preset-chip:hover {
+  border-color: var(--forest-700);
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+.preset-chip.active {
+  background: var(--forest-800);
+  border-color: var(--forest-700);
+  color: #fff;
+}
+
+.deliverable-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 720px) {
+  .deliverable-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.spec-row-card {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  margin-bottom: 8px;
+}
+.spec-sync-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--info-bg);
+  color: var(--info-fg);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  font-weight: 600;
+  margin-bottom: 14px;
+}

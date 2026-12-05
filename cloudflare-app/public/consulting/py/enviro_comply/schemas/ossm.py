@@ -19,6 +19,7 @@ class TreatmentSystemType(str, Enum):
     SECONDARY_AWTS = "secondary_awts"
     SECONDARY_REED_BED = "secondary_reed_bed"
     SECONDARY_GENERIC = "secondary_generic"
+    COMPOSTING_TOILET_GREYWATER = "composting_toilet_greywater"
 
 
 class LandApplicationType(str, Enum):
@@ -229,6 +230,15 @@ class SiteAssessmentInput(BaseModel):
     grease_arrestor_required: bool = False
     grease_arrestor_capacity_l: Optional[int] = Field(default=None, ge=0)
     surge_balance_tank_l: Optional[int] = Field(default=None, ge=0)
+    # Existing septic upgrade / modification & composting toilet metadata
+    is_existing_system_upgrade: bool = False
+    existing_s68_approval_ref: Optional[str] = None
+    existing_tank_capacity_l: Optional[int] = Field(default=None, ge=0)
+    existing_laa_area_m2: Optional[float] = Field(default=None, ge=0.0)
+    existing_system_condition: Optional[str] = None
+    composting_toilet_model: Optional[str] = None
+    composting_accreditation_ref: Optional[str] = None
+    composting_humus_burial_setback_m: Optional[float] = Field(default=None, ge=0.0)
     custom_narratives: Optional[CustomReportNarratives] = None
     bedrooms: int = Field(ge=1)
     persons_override: Optional[int] = Field(default=None, ge=1)
@@ -292,8 +302,14 @@ class SpatialPreCheckResult(BaseModel):
     watercourses_mga56: list[dict[str, Any]] = Field(default_factory=list)
     contours_mga56: list[dict[str, Any]] = Field(default_factory=list)
     # Planning overlays
+    lga_name: Optional[str] = None
+    locality_suburb: Optional[str] = None
+    dcp_part_b_precinct: Optional[str] = None
     land_zoning: list[str] = Field(default_factory=list)
     min_lot_size: list[str] = Field(default_factory=list)
+    height_of_building: list[str] = Field(default_factory=list)
+    floor_space_ratio: list[str] = Field(default_factory=list)
+    heritage_items: list[str] = Field(default_factory=list)
     flood_planning: bool = False
     flood_details: list[str] = Field(default_factory=list)
     landslide_risk: bool = False
@@ -303,6 +319,11 @@ class SpatialPreCheckResult(BaseModel):
     riparian_land: bool = False
     wetlands: bool = False
     terrestrial_biodiversity: bool = False
+    airport_noise_anef: list[str] = Field(default_factory=list)
+    obstacle_limitation_surface: bool = False
+    scenic_protection: bool = False
+    koala_management_area: list[str] = Field(default_factory=list)
+    in_lismore_ckpom_area: bool = False
     bushfire_prone_land: list[str] = Field(default_factory=list)
     nearest_watercourse_m: Optional[float] = None
     estimated_slope_pct: Optional[float] = None

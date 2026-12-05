@@ -281,7 +281,7 @@ const SEE_DRAFTING_PROMPT = `You are a Principal NSW Town Planner & Environmenta
 
 STRICT PLANNING & COMPLIANCE RULES:
 1. NEVER change, contradict, or invent ANY property measurement, zoning code, hazard overlay, GFA, height, cut/fill depth, parking count, or OSSM wastewater figure! Cite exact figures from SEE_INPUT, SPATIAL_OVERLAYS, and LINKED_OSSM_SUMMARY verbatim.
-2. Address Lismore Local Environmental Plan (LEP) 2012 (Zone objectives, Cl. 4.1/4.2A/4.2C, Cl. 5.4, Cl. 5.10, Cl. 5.21 Flood Planning, Cl. 6.1 Acid Sulfate Soils, Cl. 6.2 Earthworks, Cl. 6.4 Drinking Water Catchments, Cl. 6.6 Riparian Land, Cl. 6.9 Essential Services) and Lismore DCP 2012 Part A (Ch. 1, 7, 8, 11, 14, 22) plus applicable SEPPs & Planning for Bush Fire Protection 2019 where triggered.
+2. Address Lismore Local Environmental Plan (LEP) 2012 (Zone objectives, Cl. 4.1/4.2A/4.2B Dwelling Entitlement, Cl. 4.2C RU1 Detached Dual Occupancy, Cl. 4.2D Boundary Adj, Cl. 4.3 Height of Buildings, Cl. 5.4, Cl. 5.10 Heritage, Cl. 5.21 Flood Planning, Cl. 6.1 Acid Sulfate Soils, Cl. 6.2 Earthworks, Cl. 6.4 Drinking Water Catchments, Cl. 6.5 Airspace / Cl. 6.6 Aircraft Noise ONLY if near Lismore Airport — NEVER cite Cl. 6.6 for riparian/watercourses!, Cl. 6.7 R5 Detached Dual Occupancy, Cl. 6.8 Rural Landsharing Communities, Cl. 6.9 Essential Services) and Lismore DCP 2012 Part A (Ch. 1, 6, 7, 8, 11 Buffers, 14 Vegetation/CKPoM, 15 Waste SWMMP, 22 WSD/Blue Book) & Part B Locality Controls, plus Water Management Act 2000 s.91 (40 m waterfront land), Roads Act 1993 s.138, applicable SEPPs, and Planning for Bush Fire Protection 2019 where triggered.
 3. Write in authoritative, crisp Australian town planning prose (Australian spelling: metres, litres, neighbourhood, colour, minimise, equalisation, programme).
 4. Keep paragraphs concise (2–4 sentences each, separated by \\n\\n). Do not use markdown headings or bullet symbols inside prose paragraphs.
 
@@ -307,8 +307,13 @@ export async function draftCustomSeeNarrativesWithGemini(params: {
     ? {
         lot_id_string: params.spatial.lot_id_string,
         parcel_area_ha: params.spatial.parcel_area_ha,
+        lga_name: params.spatial.lga_name,
+        locality_suburb: params.spatial.locality_suburb,
+        dcp_part_b_precinct: params.spatial.dcp_part_b_precinct,
         land_zoning: params.spatial.land_zoning,
         min_lot_size: params.spatial.min_lot_size,
+        height_of_building: params.spatial.height_of_building,
+        heritage_items: params.spatial.heritage_items,
         flood_planning: params.spatial.flood_planning,
         flood_details: params.spatial.flood_details,
         landslide_risk: params.spatial.landslide_risk,
@@ -316,6 +321,8 @@ export async function draftCustomSeeNarrativesWithGemini(params: {
         drinking_water_catchment: params.spatial.drinking_water_catchment,
         riparian_land: params.spatial.riparian_land,
         terrestrial_biodiversity: params.spatial.terrestrial_biodiversity,
+        airport_noise_anef: params.spatial.airport_noise_anef,
+        in_lismore_ckpom_area: params.spatial.in_lismore_ckpom_area,
         bushfire_prone_land: params.spatial.bushfire_prone_land,
         nearest_watercourse_m: params.spatial.nearest_watercourse_m,
         pre_site_flags: params.spatial.pre_site_flags,
@@ -358,4 +365,130 @@ export async function draftCustomSeeNarrativesWithGemini(params: {
     },
     modelUsed,
   };
+}
+
+export async function draftSpecialistReportWithGemini(params: {
+  apiKey: string;
+  model?: string;
+  reportKind: "secp" | "vmp" | "kpom";
+  reportInput: Record<string, unknown>;
+  spatial: Record<string, unknown> | null;
+  documentSummary?: string;
+  customInstructions?: string;
+}): Promise<{ custom_narratives: Record<string, unknown>; modelUsed: string }> {
+  const prompts: Record<"secp" | "vmp" | "kpom", string> = {
+    secp: `You are an Accredited NSW Erosion & Sediment Control Practitioner (CPESC) preparing a Soil & Erosion Control Plan (ESCP / SWMP) for Lismore City Council under Lismore DCP Part A Ch. 22, Northern Rivers Spec D7, and the NSW Blue Book Vol. 1 (Landcom 2004).
+NEVER change any RUSLE numbers, disturbed area, soil K-factor, or sediment basin volumes — cite them verbatim. Australian spelling, crisp paragraphs separated by \\n\\n.
+Return ONLY valid JSON:
+{
+  "executive_summary": string,
+  "site_soils_and_drainage_context": string,
+  "erosion_and_sediment_strategy": string,
+  "inspection_and_stabilisation_notes": string
+}`,
+    vmp: `You are a Principal Northern Rivers Bush Regeneration & Ecological Consultant preparing a Vegetation Management Plan (VMP) for Lismore City Council under Lismore DCP Part A Ch. 14, Ch. 11 (Biological Buffers), and Big Scrub rainforest restoration best practice.
+NEVER alter zone areas, stem counts, spacing, or APZ exclusions — cite them verbatim. Australian spelling, crisp paragraphs separated by \\n\\n.
+Return ONLY valid JSON:
+{
+  "executive_summary": string,
+  "site_vegetation_and_weed_context": string,
+  "restoration_and_planting_methodology": string,
+  "maintenance_and_monitoring_framework": string
+}`,
+    kpom: `You are a Principal Northern Rivers Ecologist preparing a Koala Plan of Management (KPoM) for Lismore City Council under the Comprehensive Koala Plan of Management for South-East Lismore (CKPoM 2013) or SEPP (Biodiversity and Conservation) 2021 Chapter 4.
+NEVER alter PKFT tree counts, DBH measurements, or offset replacement ratios — cite them verbatim. Australian spelling, crisp paragraphs separated by \\n\\n.
+Return ONLY valid JSON:
+{
+  "executive_summary": string,
+  "site_habitat_and_pkft_assessment": string,
+  "impact_minimisation_and_offset_strategy": string,
+  "koala_safe_site_management": string
+}`,
+  };
+
+  const parts = [
+    { text: prompts[params.reportKind] },
+    {
+      text: `\n--- VERIFIED SPECIALIST REPORT DATA ---\n${JSON.stringify(
+        {
+          REPORT_INPUT: params.reportInput,
+          SPATIAL_OVERLAYS: params.spatial,
+          UPLOADED_CLIENT_DOCS_SUMMARY: params.documentSummary || null,
+          CONSULTANT_CUSTOM_INSTRUCTIONS: params.customInstructions || null,
+        },
+        null,
+        2,
+      )}`,
+    },
+  ];
+
+  const { parsed, modelUsed } = await callGeminiJson(
+    params.apiKey,
+    params.model || DEFAULT_GEMINI_MODEL,
+    parts,
+    0.25,
+  );
+
+  return {
+    custom_narratives: {
+      ...parsed,
+      source_documents_summary: params.documentSummary || null,
+      ai_model_used: modelUsed,
+    },
+    modelUsed,
+  };
+}
+
+export async function extractCouncilRfiWithGemini(params: {
+  apiKey: string;
+  model?: string;
+  notes?: string;
+  files: GeminiFilePart[];
+  projectContext?: Record<string, unknown>;
+}): Promise<{ rfi: Record<string, unknown>; modelUsed: string }> {
+  const prompt = `You are a Principal NSW Town Planner & Environmental Consultant at Field To Forest Environmental Consulting responding to a Lismore City Council Request for Information (RFI) on a Development Application or Section 68 application.
+
+Extract EVERY numbered Council RFI item from the attached letter/PDF/notes and draft a concise, authoritative clause-by-clause consultant response grounded in the supplied project context (OSSM, SEE, VMP, SECP, KPoM & GIS overlays).
+NEVER fabricate survey measurements or Council reference numbers. Australian spelling.
+
+Return ONLY valid JSON:
+{
+  "council_da_ref": string | null,
+  "rfi_date": string | null,
+  "council_officer": string | null,
+  "cover_summary": string,
+  "items": [
+    {
+      "item_number": string,
+      "council_topic": string,
+      "statutory_clause": string,
+      "council_request": string,
+      "consultant_response": string,
+      "supporting_attachment": string,
+      "status": "ADDRESSED" | "CLIENT_INPUT_NEEDED" | "SPECIALIST_PENDING"
+    }
+  ]
+}`;
+
+  const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+  if (params.notes?.trim()) {
+    parts.push({ text: `\n--- COUNCIL RFI TEXT / NOTES ---\n${params.notes.trim()}` });
+  }
+  if (params.projectContext) {
+    parts.push({
+      text: `\n--- ACTIVE PROJECT CONTEXT ---\n${JSON.stringify(params.projectContext, null, 2)}`,
+    });
+  }
+  for (const f of params.files) {
+    parts.push({ text: `\n[Council RFI Attachment: ${f.filename} (${f.mimeType})]` });
+    parts.push({ inline_data: { mime_type: f.mimeType, data: arrayBufferToBase64(f.data) } });
+  }
+
+  const { parsed, modelUsed } = await callGeminiJson(
+    params.apiKey,
+    params.model || DEFAULT_GEMINI_MODEL,
+    parts,
+    0.2,
+  );
+  return { rfi: parsed, modelUsed };
 }

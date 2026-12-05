@@ -1,7 +1,7 @@
 /**
  * Browser-Side Pyodide Web Worker (Zero Cloudflare Server CPU!).
- * Loads our exact Phase 1 Python modules (enviro_comply) + ezdxf + python-docx inside WebAssembly
- * to compile real council-ready .docx reports and 12-layer AutoCAD .dxf drawings locally or offline.
+ * Loads our exact Python compliance engines (OSSM, SEE, SECP, VMP, KPoM & RFI) + ezdxf + python-docx
+ * inside WebAssembly to compile Council-ready .docx reports and 12-layer AutoCAD .dxf drawings locally or offline.
  */
 
 let pyodide = null;
@@ -14,16 +14,27 @@ const PY_FILES = [
   "enviro_comply/schemas/__init__.py",
   "enviro_comply/schemas/ossm.py",
   "enviro_comply/schemas/see.py",
+  "enviro_comply/schemas/secp.py",
+  "enviro_comply/schemas/vmp.py",
+  "enviro_comply/schemas/kpom.py",
+  "enviro_comply/schemas/rfi.py",
   "enviro_comply/engine/__init__.py",
   "enviro_comply/engine/lismore_model.py",
   "enviro_comply/engine/compliance_rules.py",
   "enviro_comply/engine/see_rules.py",
+  "enviro_comply/engine/secp_rules.py",
+  "enviro_comply/engine/vmp_rules.py",
+  "enviro_comply/engine/kpom_rules.py",
   "enviro_comply/cad/__init__.py",
   "enviro_comply/cad/dxf_builder.py",
   "enviro_comply/report/__init__.py",
   "enviro_comply/report/docx_styles.py",
   "enviro_comply/report/docx_builder.py",
   "enviro_comply/report/see_docx_builder.py",
+  "enviro_comply/report/secp_docx_builder.py",
+  "enviro_comply/report/vmp_docx_builder.py",
+  "enviro_comply/report/kpom_docx_builder.py",
+  "enviro_comply/report/rfi_docx_builder.py",
 ];
 
 async function initPyodide() {
@@ -40,9 +51,9 @@ async function initPyodide() {
   postMessage({ type: "status", message: "Installing ezdxf & python-docx wheels in browser..." });
   await micropip.install(["ezdxf", "python-docx"]);
 
-  postMessage({ type: "status", message: "Mounting Field To Forest Python engine modules..." });
+  postMessage({ type: "status", message: "Mounting Field To Forest Python engines (OSSM, SEE, SECP, VMP, KPoM, RFI)..." });
   for (const rel of PY_FILES) {
-    const resp = await fetch(`/consulting/py/${rel}?v=23`);
+    const resp = await fetch(`/consulting/py/${rel}?v=24`);
     if (!resp.ok) throw new Error(`Failed to fetch /consulting/py/${rel}`);
     const content = await resp.text();
     const parts = rel.split("/");
@@ -54,7 +65,6 @@ async function initPyodide() {
     pyodide.FS.writeFile(`/home/pyodide/${rel}`, content);
   }
 
-  // Mount shared single-source-of-truth Python modules (including matplotlib-free cad.dxf_builder!)
   await pyodide.runPythonAsync(`
 import sys, json
 from pathlib import Path
@@ -62,12 +72,25 @@ sys.path.insert(0, "/home/pyodide")
 
 from enviro_comply.schemas.ossm import SiteAssessmentInput, SpatialPreCheckResult
 from enviro_comply.schemas.see import SEEAssessmentInput
+from enviro_comply.schemas.secp import SECPAssessmentInput
+from enviro_comply.schemas.vmp import VMPAssessmentInput
+from enviro_comply.schemas.kpom import KPoMAssessmentInput
+from enviro_comply.schemas.rfi import RFIResponseInput
+
 from enviro_comply.engine.lismore_model import run_lismore_wastewater_model
 from enviro_comply.engine.compliance_rules import audit_lismore_compliance
 from enviro_comply.engine.see_rules import audit_lismore_see
+from enviro_comply.engine.secp_rules import audit_lismore_secp
+from enviro_comply.engine.vmp_rules import audit_lismore_vmp
+from enviro_comply.engine.kpom_rules import audit_lismore_kpom
+
 from enviro_comply.cad.dxf_builder import build_ossm_dxf_bytes
 from enviro_comply.report.docx_builder import build_ossm_docx_report
 from enviro_comply.report.see_docx_builder import build_see_docx_report
+from enviro_comply.report.secp_docx_builder import build_secp_docx_report
+from enviro_comply.report.vmp_docx_builder import build_vmp_docx_report
+from enviro_comply.report.kpom_docx_builder import build_kpom_docx_report
+from enviro_comply.report.rfi_docx_builder import build_rfi_docx_report
 
 def _to_bytes(val):
     if val is None:
@@ -78,195 +101,177 @@ def _to_bytes(val):
         return val.to_bytes()
     return bytes(val)
 
-def generate_council_package(
-    assessment_json_str,
-    spatial_json_str,
-    cad_png_bytes=None,
-    gis_png_bytes=None,
-    diagrams_js=None,
-    photos_js=None,
-):
-    inp = SiteAssessmentInput.model_validate_json(assessment_json_str)
-    sp_raw = None
-    if spatial_json_str:
-        sp_raw = json.loads(spatial_json_str)
-        spatial = SpatialPreCheckResult(
-            lot_id_string=sp_raw.get("lot_id_string") or f"{inp.lot_number}//{inp.plan_label}",
-            fetched_live=bool(sp_raw.get("fetched_live")),
-            parcel_area_m2=sp_raw.get("parcel_area_m2"),
-            parcel_area_ha=sp_raw.get("parcel_area_ha"),
-            centroid_lat=sp_raw.get("centroid_lat"),
-            centroid_lon=sp_raw.get("centroid_lon"),
-            centroid_easting_mga56=sp_raw.get("centroid_easting_mga56"),
-            centroid_northing_mga56=sp_raw.get("centroid_northing_mga56"),
-            land_zoning=sp_raw.get("land_zoning") or [],
-            min_lot_size=sp_raw.get("min_lot_size") or [],
-            flood_planning=bool(sp_raw.get("flood_planning")),
-            flood_details=sp_raw.get("flood_details") or [],
-            landslide_risk=bool(sp_raw.get("landslide_risk")),
-            acid_sulfate_soils=sp_raw.get("acid_sulfate_soils") or [],
-            drinking_water_catchment=bool(sp_raw.get("drinking_water_catchment")),
-            groundwater_vulnerability=bool(sp_raw.get("groundwater_vulnerability")),
-            riparian_land=bool(sp_raw.get("riparian_land")),
-            wetlands=bool(sp_raw.get("wetlands")),
-            terrestrial_biodiversity=bool(sp_raw.get("terrestrial_biodiversity")),
-            bushfire_prone_land=sp_raw.get("bushfire_prone_land") or [],
-            nearest_watercourse_m=sp_raw.get("nearest_watercourse_m"),
-            pre_site_flags=sp_raw.get("pre_site_flags") or [],
-        )
-    else:
-        spatial = SpatialPreCheckResult(lot_id_string=f"{inp.lot_number}//{inp.plan_label}")
+def _parse_spatial(spatial_json_str, fallback_lot_id):
+    if not spatial_json_str:
+        return SpatialPreCheckResult(lot_id_string=fallback_lot_id), None
+    sp_raw = json.loads(spatial_json_str)
+    sp = SpatialPreCheckResult(
+        lot_id_string=sp_raw.get("lot_id_string") or fallback_lot_id,
+        fetched_live=bool(sp_raw.get("fetched_live")),
+        parcel_area_m2=sp_raw.get("parcel_area_m2"),
+        parcel_area_ha=sp_raw.get("parcel_area_ha"),
+        centroid_lat=sp_raw.get("centroid_lat"),
+        centroid_lon=sp_raw.get("centroid_lon"),
+        centroid_easting_mga56=sp_raw.get("centroid_easting_mga56"),
+        centroid_northing_mga56=sp_raw.get("centroid_northing_mga56"),
+        lga_name=sp_raw.get("lga_name"),
+        locality_suburb=sp_raw.get("locality_suburb"),
+        dcp_part_b_precinct=sp_raw.get("dcp_part_b_precinct"),
+        land_zoning=sp_raw.get("land_zoning") or [],
+        min_lot_size=sp_raw.get("min_lot_size") or [],
+        height_of_building=sp_raw.get("height_of_building") or [],
+        floor_space_ratio=sp_raw.get("floor_space_ratio") or [],
+        heritage_items=sp_raw.get("heritage_items") or [],
+        flood_planning=bool(sp_raw.get("flood_planning")),
+        flood_details=sp_raw.get("flood_details") or [],
+        landslide_risk=bool(sp_raw.get("landslide_risk")),
+        acid_sulfate_soils=sp_raw.get("acid_sulfate_soils") or [],
+        drinking_water_catchment=bool(sp_raw.get("drinking_water_catchment")),
+        groundwater_vulnerability=bool(sp_raw.get("groundwater_vulnerability")),
+        riparian_land=bool(sp_raw.get("riparian_land")),
+        wetlands=bool(sp_raw.get("wetlands")),
+        terrestrial_biodiversity=bool(sp_raw.get("terrestrial_biodiversity")),
+        airport_noise_anef=sp_raw.get("airport_noise_anef") or [],
+        obstacle_limitation_surface=bool(sp_raw.get("obstacle_limitation_surface")),
+        scenic_protection=bool(sp_raw.get("scenic_protection")),
+        koala_management_area=sp_raw.get("koala_management_area") or [],
+        in_lismore_ckpom_area=bool(sp_raw.get("in_lismore_ckpom_area")),
+        bushfire_prone_land=sp_raw.get("bushfire_prone_land") or [],
+        nearest_watercourse_m=sp_raw.get("nearest_watercourse_m"),
+        pre_site_flags=sp_raw.get("pre_site_flags") or [],
+    )
+    return sp, sp_raw
 
+def _write_photos(photos_js, prefix):
+    items = []
+    if photos_js is not None:
+        ph_list = photos_js.to_py() if hasattr(photos_js, "to_py") else list(photos_js)
+        for idx, item in enumerate(ph_list):
+            b_p = _to_bytes(item.get("bytes"))
+            if b_p:
+                ext = str(item.get("ext") or "jpg").lstrip(".").lower()
+                if ext not in ("jpg", "jpeg", "png", "bmp", "gif", "tiff"):
+                    ext = "jpg"
+                p = Path(f"/tmp/{prefix}_photo_{idx}.{ext}")
+                p.write_bytes(b_p)
+                items.append((p, str(item.get("caption") or f"Site Photo {idx + 1}")))
+    return items
+
+def _write_png(raw_bytes, name):
+    b = _to_bytes(raw_bytes)
+    if not b:
+        return None
+    p = Path(f"/tmp/{name}.png")
+    p.write_bytes(b)
+    return p
+
+def generate_council_package(assessment_json_str, spatial_json_str, cad_png_bytes=None, gis_png_bytes=None, diagrams_js=None, photos_js=None):
+    inp = SiteAssessmentInput.model_validate_json(assessment_json_str)
+    spatial, sp_raw = _parse_spatial(spatial_json_str, f"{inp.lot_number}//{inp.plan_label}")
     model = run_lismore_wastewater_model(inp)
     audit = audit_lismore_compliance(inp, spatial, model)
     dxf_bytes = build_ossm_dxf_bytes(inp, model, spatial_data=sp_raw)
-
-    cad_png_path = None
-    b_cad = _to_bytes(cad_png_bytes)
-    if b_cad:
-        cad_png_path = Path("/tmp/cad_preview.png")
-        cad_png_path.write_bytes(b_cad)
-
-    gis_png_path = None
-    b_gis = _to_bytes(gis_png_bytes)
-    if b_gis:
-        gis_png_path = Path("/tmp/gis_site_map.png")
-        gis_png_path.write_bytes(b_gis)
-
+    cad_png_path = _write_png(cad_png_bytes, "cad_preview")
+    gis_png_path = _write_png(gis_png_bytes, "gis_site_map")
     diag_paths = {}
     if diagrams_js is not None:
         diag_dict = diagrams_js.to_py() if hasattr(diagrams_js, "to_py") else dict(diagrams_js)
         for k, raw_b in diag_dict.items():
-            b_d = _to_bytes(raw_b)
-            if b_d:
-                p = Path(f"/tmp/diag_{k}.png")
-                p.write_bytes(b_d)
+            p = _write_png(raw_b, f"diag_{k}")
+            if p:
                 diag_paths[k] = p
-
-    photo_items = []
-    if photos_js is not None:
-        ph_list = photos_js.to_py() if hasattr(photos_js, "to_py") else list(photos_js)
-        for idx, item in enumerate(ph_list):
-            b_p = _to_bytes(item.get("bytes"))
-            if b_p:
-                ext = str(item.get("ext") or "jpg").lstrip(".").lower()
-                if ext not in ("jpg", "jpeg", "png", "bmp", "gif", "tiff"):
-                    ext = "jpg"
-                p = Path(f"/tmp/site_photo_{idx}.{ext}")
-                p.write_bytes(b_p)
-                photo_items.append((p, str(item.get("caption") or f"Site Photo {idx + 1}")))
-
+    photo_items = _write_photos(photos_js, "ossm")
     docx_path = Path("/tmp/ossm_report.docx")
-    build_ossm_docx_report(
-        inp,
-        spatial,
-        model,
-        audit,
-        docx_path,
-        gis_map_png=gis_png_path,
-        cad_plan_png=cad_png_path,
-        diagrams=diag_paths,
-        photo_items=photo_items,
-    )
-    docx_bytes = docx_path.read_bytes()
-
+    build_ossm_docx_report(inp, spatial, model, audit, docx_path, gis_map_png=gis_png_path, cad_plan_png=cad_png_path, diagrams=diag_paths, photo_items=photo_items)
     return {
         "model_json": model.model_dump_json(),
         "audit_json": audit.model_dump_json(),
-        "docx_bytes": docx_bytes,
+        "docx_bytes": docx_path.read_bytes(),
         "dxf_bytes": dxf_bytes,
         "embedded_count": int(bool(cad_png_path)) + int(bool(gis_png_path)) + len(diag_paths) + len(photo_items),
     }
 
-def generate_see_package(
-    see_json_str,
-    spatial_json_str,
-    gis_png_bytes=None,
-    pin_map_png_bytes=None,
-    field_pins_json_str="",
-    photos_js=None,
-):
+def generate_see_package(see_json_str, spatial_json_str, gis_png_bytes=None, pin_map_png_bytes=None, field_pins_json_str="", photos_js=None):
     inp = SEEAssessmentInput.model_validate_json(see_json_str)
-    if spatial_json_str:
-        sp_raw = json.loads(spatial_json_str)
-        spatial = SpatialPreCheckResult(
-            lot_id_string=sp_raw.get("lot_id_string") or f"{inp.lot_number}//{inp.plan_label}",
-            fetched_live=bool(sp_raw.get("fetched_live")),
-            parcel_area_m2=sp_raw.get("parcel_area_m2"),
-            parcel_area_ha=sp_raw.get("parcel_area_ha"),
-            centroid_lat=sp_raw.get("centroid_lat"),
-            centroid_lon=sp_raw.get("centroid_lon"),
-            centroid_easting_mga56=sp_raw.get("centroid_easting_mga56"),
-            centroid_northing_mga56=sp_raw.get("centroid_northing_mga56"),
-            land_zoning=sp_raw.get("land_zoning") or [],
-            min_lot_size=sp_raw.get("min_lot_size") or [],
-            flood_planning=bool(sp_raw.get("flood_planning")),
-            flood_details=sp_raw.get("flood_details") or [],
-            landslide_risk=bool(sp_raw.get("landslide_risk")),
-            acid_sulfate_soils=sp_raw.get("acid_sulfate_soils") or [],
-            drinking_water_catchment=bool(sp_raw.get("drinking_water_catchment")),
-            groundwater_vulnerability=bool(sp_raw.get("groundwater_vulnerability")),
-            riparian_land=bool(sp_raw.get("riparian_land")),
-            wetlands=bool(sp_raw.get("wetlands")),
-            terrestrial_biodiversity=bool(sp_raw.get("terrestrial_biodiversity")),
-            bushfire_prone_land=sp_raw.get("bushfire_prone_land") or [],
-            nearest_watercourse_m=sp_raw.get("nearest_watercourse_m"),
-            pre_site_flags=sp_raw.get("pre_site_flags") or [],
-        )
-    else:
-        spatial = SpatialPreCheckResult(lot_id_string=f"{inp.lot_number}//{inp.plan_label}")
-
+    spatial, _ = _parse_spatial(spatial_json_str, f"{inp.lot_number}//{inp.plan_label}")
     audit = audit_lismore_see(inp, spatial)
-
-    gis_png_path = None
-    b_gis = _to_bytes(gis_png_bytes)
-    if b_gis:
-        gis_png_path = Path("/tmp/see_gis_map.png")
-        gis_png_path.write_bytes(b_gis)
-
-    pin_map_path = None
-    b_pin = _to_bytes(pin_map_png_bytes)
-    if b_pin:
-        pin_map_path = Path("/tmp/see_pin_map.png")
-        pin_map_path.write_bytes(b_pin)
-
+    gis_png_path = _write_png(gis_png_bytes, "see_gis_map")
+    pin_map_path = _write_png(pin_map_png_bytes, "see_pin_map")
     field_pins = json.loads(field_pins_json_str) if field_pins_json_str else []
-
-    photo_items = []
-    if photos_js is not None:
-        ph_list = photos_js.to_py() if hasattr(photos_js, "to_py") else list(photos_js)
-        for idx, item in enumerate(ph_list):
-            b_p = _to_bytes(item.get("bytes"))
-            if b_p:
-                ext = str(item.get("ext") or "jpg").lstrip(".").lower()
-                if ext not in ("jpg", "jpeg", "png", "bmp", "gif", "tiff"):
-                    ext = "jpg"
-                p = Path(f"/tmp/see_photo_{idx}.{ext}")
-                p.write_bytes(b_p)
-                photo_items.append((p, str(item.get("caption") or f"Site Photo {idx + 1}")))
-
+    photo_items = _write_photos(photos_js, "see")
     docx_path = Path("/tmp/lismore_see_report.docx")
-    build_see_docx_report(
-        inp,
-        spatial,
-        audit,
-        docx_path,
-        gis_map_png=gis_png_path,
-        pin_map_png=pin_map_path,
-        field_pins=field_pins,
-        photo_items=photo_items,
-    )
-    docx_bytes = docx_path.read_bytes()
-
+    build_see_docx_report(inp, spatial, audit, docx_path, gis_map_png=gis_png_path, pin_map_png=pin_map_path, field_pins=field_pins, photo_items=photo_items)
     return {
         "audit_json": audit.model_dump_json(),
-        "docx_bytes": docx_bytes,
+        "docx_bytes": docx_path.read_bytes(),
         "embedded_count": int(bool(gis_png_path)) + int(bool(pin_map_path)) + len(photo_items),
+    }
+
+def generate_secp_package(secp_json_str, spatial_json_str, gis_png_bytes=None, pin_map_png_bytes=None, photos_js=None):
+    inp = SECPAssessmentInput.model_validate_json(secp_json_str)
+    spatial, _ = _parse_spatial(spatial_json_str, f"{inp.lot_number}//{inp.plan_label}")
+    audit = audit_lismore_secp(inp, spatial)
+    gis_png_path = _write_png(gis_png_bytes, "secp_gis_map")
+    pin_map_path = _write_png(pin_map_png_bytes, "secp_pin_map")
+    photo_items = _write_photos(photos_js, "secp")
+    docx_path = Path("/tmp/lismore_secp_report.docx")
+    build_secp_docx_report(inp, spatial, audit, docx_path, gis_map_png=gis_png_path, pin_map_png=pin_map_path, photo_items=photo_items)
+    return {
+        "audit_json": audit.model_dump_json(),
+        "docx_bytes": docx_path.read_bytes(),
+        "embedded_count": int(bool(gis_png_path)) + int(bool(pin_map_path)) + len(photo_items),
+    }
+
+def generate_vmp_package(vmp_json_str, spatial_json_str, gis_png_bytes=None, pin_map_png_bytes=None, photos_js=None):
+    inp = VMPAssessmentInput.model_validate_json(vmp_json_str)
+    spatial, _ = _parse_spatial(spatial_json_str, f"{inp.lot_number}//{inp.plan_label}")
+    audit = audit_lismore_vmp(inp, spatial)
+    gis_png_path = _write_png(gis_png_bytes, "vmp_gis_map")
+    pin_map_path = _write_png(pin_map_png_bytes, "vmp_pin_map")
+    photo_items = _write_photos(photos_js, "vmp")
+    docx_path = Path("/tmp/lismore_vmp_report.docx")
+    build_vmp_docx_report(inp, spatial, audit, docx_path, gis_map_png=gis_png_path, pin_map_png=pin_map_path, photo_items=photo_items)
+    return {
+        "audit_json": audit.model_dump_json(),
+        "docx_bytes": docx_path.read_bytes(),
+        "embedded_count": int(bool(gis_png_path)) + int(bool(pin_map_path)) + len(photo_items),
+    }
+
+def generate_kpom_package(kpom_json_str, spatial_json_str, gis_png_bytes=None, pin_map_png_bytes=None, photos_js=None):
+    inp = KPoMAssessmentInput.model_validate_json(kpom_json_str)
+    spatial, _ = _parse_spatial(spatial_json_str, f"{inp.lot_number}//{inp.plan_label}")
+    audit = audit_lismore_kpom(inp, spatial)
+    gis_png_path = _write_png(gis_png_bytes, "kpom_gis_map")
+    pin_map_path = _write_png(pin_map_png_bytes, "kpom_pin_map")
+    photo_items = _write_photos(photos_js, "kpom")
+    docx_path = Path("/tmp/lismore_kpom_report.docx")
+    build_kpom_docx_report(inp, spatial, audit, docx_path, gis_map_png=gis_png_path, pin_map_png=pin_map_path, photo_items=photo_items)
+    return {
+        "audit_json": audit.model_dump_json(),
+        "docx_bytes": docx_path.read_bytes(),
+        "embedded_count": int(bool(gis_png_path)) + int(bool(pin_map_path)) + len(photo_items),
+    }
+
+def generate_rfi_package(rfi_json_str):
+    inp = RFIResponseInput.model_validate_json(rfi_json_str)
+    docx_path = Path("/tmp/lismore_rfi_response.docx")
+    build_rfi_docx_report(inp, docx_path)
+    return {
+        "docx_bytes": docx_path.read_bytes(),
+        "embedded_count": len(inp.items),
     }
 `);
 
   postMessage({ type: "ready" });
   return pyodide;
+}
+
+function packPhotos(photos) {
+  return (photos || []).map((ph) => ({
+    caption: ph.caption || "Site photo",
+    ext: ph.ext || "jpg",
+    bytes: ph.bytes ? new Uint8Array(ph.bytes) : null,
+  }));
 }
 
 self.onmessage = async (event) => {
@@ -281,7 +286,7 @@ self.onmessage = async (event) => {
     }
 
     if (action === "generate") {
-      postMessage({ type: "status", message: "Running Python OSmodel300614 + ezdxf + python-docx (with GIS Map, Cross-Sections & Photos)..." });
+      postMessage({ type: "status", message: "Running Python OSmodel300614 + ezdxf + python-docx (OSSM)..." });
       const fn = py.globals.get("generate_council_package");
       const diagMap = {};
       if (payload.diagrams) {
@@ -289,19 +294,13 @@ self.onmessage = async (event) => {
           if (buf) diagMap[k] = new Uint8Array(buf);
         }
       }
-      const photoList = (payload.photos || []).map((ph) => ({
-        caption: ph.caption || "Site photo",
-        ext: ph.ext || "jpg",
-        bytes: ph.bytes ? new Uint8Array(ph.bytes) : null,
-      }));
-
       const resProxy = fn(
         JSON.stringify(payload.assessment),
         payload.spatial ? JSON.stringify(payload.spatial) : "",
         payload.cadPngBytes ? new Uint8Array(payload.cadPngBytes) : null,
         payload.gisPngBytes ? new Uint8Array(payload.gisPngBytes) : null,
         diagMap,
-        photoList,
+        packPhotos(payload.photos),
       );
       const docxBytes = resProxy.get("docx_bytes").toJs();
       const dxfBytes = resProxy.get("dxf_bytes").toJs();
@@ -309,56 +308,60 @@ self.onmessage = async (event) => {
       const auditJson = resProxy.get("audit_json");
       const embeddedCount = resProxy.get("embedded_count");
       resProxy.destroy();
-
       postMessage(
-        {
-          id,
-          ok: true,
-          result: {
-            model: JSON.parse(modelJson),
-            audit: JSON.parse(auditJson),
-            docxBuffer: docxBytes.buffer,
-            dxfBuffer: dxfBytes.buffer,
-            embeddedCount,
-          },
-        },
+        { id, ok: true, result: { model: JSON.parse(modelJson), audit: JSON.parse(auditJson), docxBuffer: docxBytes.buffer, dxfBuffer: dxfBytes.buffer, embeddedCount } },
         [docxBytes.buffer, dxfBytes.buffer],
       );
+      return;
     }
 
     if (action === "generate_see") {
       postMessage({ type: "status", message: "Compiling Lismore City Council Statement of Environmental Effects (.docx)..." });
       const fn = py.globals.get("generate_see_package");
-      const photoList = (payload.photos || []).map((ph) => ({
-        caption: ph.caption || "Site photo",
-        ext: ph.ext || "jpg",
-        bytes: ph.bytes ? new Uint8Array(ph.bytes) : null,
-      }));
       const resProxy = fn(
         JSON.stringify(payload.seeInput),
         payload.spatial ? JSON.stringify(payload.spatial) : "",
         payload.gisPngBytes ? new Uint8Array(payload.gisPngBytes) : null,
         payload.pinMapPngBytes ? new Uint8Array(payload.pinMapPngBytes) : null,
         payload.fieldPins ? JSON.stringify(payload.fieldPins) : "",
-        photoList,
+        packPhotos(payload.photos),
       );
       const docxBytes = resProxy.get("docx_bytes").toJs();
       const auditJson = resProxy.get("audit_json");
       const embeddedCount = resProxy.get("embedded_count");
       resProxy.destroy();
+      postMessage({ id, ok: true, result: { audit: JSON.parse(auditJson), docxBuffer: docxBytes.buffer, embeddedCount } }, [docxBytes.buffer]);
+      return;
+    }
 
-      postMessage(
-        {
-          id,
-          ok: true,
-          result: {
-            audit: JSON.parse(auditJson),
-            docxBuffer: docxBytes.buffer,
-            embeddedCount,
-          },
-        },
-        [docxBytes.buffer],
+    if (action === "generate_secp" || action === "generate_vmp" || action === "generate_kpom") {
+      const pyName = action === "generate_secp" ? "generate_secp_package" : action === "generate_vmp" ? "generate_vmp_package" : "generate_kpom_package";
+      postMessage({ type: "status", message: `Compiling ${action.replace("generate_", "").toUpperCase()} Report (.docx)...` });
+      const fn = py.globals.get(pyName);
+      const resProxy = fn(
+        JSON.stringify(payload.reportInput),
+        payload.spatial ? JSON.stringify(payload.spatial) : "",
+        payload.gisPngBytes ? new Uint8Array(payload.gisPngBytes) : null,
+        payload.pinMapPngBytes ? new Uint8Array(payload.pinMapPngBytes) : null,
+        packPhotos(payload.photos),
       );
+      const docxBytes = resProxy.get("docx_bytes").toJs();
+      const auditJson = resProxy.get("audit_json");
+      const embeddedCount = resProxy.get("embedded_count");
+      resProxy.destroy();
+      postMessage({ id, ok: true, result: { audit: JSON.parse(auditJson), docxBuffer: docxBytes.buffer, embeddedCount } }, [docxBytes.buffer]);
+      return;
+    }
+
+    if (action === "generate_rfi") {
+      postMessage({ type: "status", message: "Compiling Council RFI Response Letter (.docx)..." });
+      const fn = py.globals.get("generate_rfi_package");
+      const resProxy = fn(JSON.stringify(payload.rfiInput));
+      const docxBytes = resProxy.get("docx_bytes").toJs();
+      const embeddedCount = resProxy.get("embedded_count");
+      resProxy.destroy();
+      postMessage({ id, ok: true, result: { docxBuffer: docxBytes.buffer, embeddedCount } }, [docxBytes.buffer]);
+      return;
     }
   } catch (err) {
     postMessage({ id, ok: false, error: err instanceof Error ? err.message : String(err) });

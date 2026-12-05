@@ -244,8 +244,9 @@ def run_lismore_wastewater_model(inp: SiteAssessmentInput) -> WastewaterModelRes
     min_rate_lpd = 120.0  # OSmodel R7
 
     src = rules["wastewater_source_fractions"]
+    is_composting = inp.treatment_system == TreatmentSystemType.COMPOSTING_TOILET_GREYWATER
     active = {
-        "toilet": inp.wastewater_components.toilet,
+        "toilet": False if is_composting else inp.wastewater_components.toilet,
         "bathroom": inp.wastewater_components.bathroom,
         "laundry": inp.wastewater_components.laundry,
         "kitchen": inp.wastewater_components.kitchen,
@@ -423,7 +424,10 @@ def run_lismore_wastewater_model(inp: SiteAssessmentInput) -> WastewaterModelRes
     porosity_rb = 0.4
     wetted_depth = inp.reed_bed_wetted_depth_m
 
-    if inp.treatment_system == TreatmentSystemType.SECONDARY_REED_BED:
+    if inp.treatment_system in (
+        TreatmentSystemType.SECONDARY_REED_BED,
+        TreatmentSystemType.COMPOSTING_TOILET_GREYWATER,
+    ):
         if inp.reed_bed_area_override_m2 and inp.reed_bed_area_override_m2 > 0:
             rb_area_m2 = float(inp.reed_bed_area_override_m2)
             rb_hrt_days = rb_area_m2 * porosity_rb * wetted_depth / q_m3_d

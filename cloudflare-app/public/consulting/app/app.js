@@ -35,6 +35,12 @@ import {
   saveOfflineDraft,
   saveOfflinePhoto,
 } from "./offline-store.js";
+import {
+  ensureSpecialistState,
+  hydrateSpecialistTabsFromState,
+  initSpecialistReports,
+  syncSpecialistTabsToState,
+} from "./specialist-reports.js?v=24";
 
 // ============================================================================
 // STATE & OFFLINE LOCAL MIRROR
@@ -217,7 +223,7 @@ const pyPending = new Map();
 
 function getPyWorker() {
   if (!pyWorker) {
-    pyWorker = new Worker("/consulting/app/pyodide-worker.js?v=23");
+    pyWorker = new Worker("/consulting/app/pyodide-worker.js?v=24");
     pyWorker.onmessage = (e) => {
       const msg = e.data;
       if (msg.type === "status") {
@@ -272,64 +278,77 @@ document.getElementById("btnThemeToggle")?.addEventListener("click", () => {
   syncThemeButton();
 });
 
+const SCOPE_KEYS = ["ossm", "see", "secp", "vmp", "kpom", "rfi"];
+const SCOPE_META = {
+  ossm: { btnId: "scopeBtnOssm", navId: "navTabOssm", label: "OSSM", badge: "OSSM (s68)", cls: "badge-info" },
+  see: { btnId: "scopeBtnSee", navId: "navTabSee", label: "SEE", badge: "SEE (DA)", cls: "badge-pass" },
+  secp: { btnId: "scopeBtnSecp", navId: "navTabSecp", label: "SECP", badge: "SECP", cls: "badge-info" },
+  vmp: { btnId: "scopeBtnVmp", navId: "navTabVmp", label: "VMP", badge: "VMP", cls: "badge-pass" },
+  kpom: { btnId: "scopeBtnKpom", navId: "navTabKpom", label: "KPoM", badge: "KPoM", cls: "badge-warn" },
+  rfi: { btnId: "scopeBtnRfi", navId: "navTabRfi", label: "RFI", badge: "Council RFI", cls: "badge-warn" },
+};
+
 function getScope() {
-  const d = assessment?.deliverables;
+  const d = assessment?.deliverables || {};
   return {
-    ossm: d ? d.ossm !== false : true,
-    see: d ? d.see !== false : true,
+    ossm: d.ossm !== undefined ? Boolean(d.ossm) : true,
+    see: d.see !== undefined ? Boolean(d.see) : true,
+    secp: Boolean(d.secp),
+    vmp: Boolean(d.vmp),
+    kpom: Boolean(d.kpom),
+    rfi: Boolean(d.rfi),
   };
 }
 
 function applyScopeVisibility() {
-  const { ossm, see } = getScope();
-  const btnO = document.getElementById("scopeBtnOssm");
-  const btnS = document.getElementById("scopeBtnSee");
-  if (btnO) {
-    btnO.classList.toggle("on", ossm);
-    btnO.textContent = ossm ? "✓ OSSM (s68)" : "+ OSSM (s68)";
-  }
-  if (btnS) {
-    btnS.classList.toggle("on", see);
-    btnS.textContent = see ? "✓ SEE (DA)" : "+ SEE (DA)";
+  const sc = getScope();
+  const badges = [];
+  for (const key of SCOPE_KEYS) {
+    const meta = SCOPE_META[key];
+    const on = Boolean(sc[key]);
+    const btn = document.getElementById(meta.btnId);
+    if (btn) {
+      btn.classList.toggle("on", on);
+      btn.textContent = on ? `✓ ${meta.label}` : `+ ${meta.label}`;
+    }
+    const navEl = document.getElementById(meta.navId);
+    if (navEl) navEl.style.display = on ? "flex" : "none";
+    if (on) badges.push(`<span class="badge ${meta.cls}">${meta.badge}</span>`);
   }
 
-  const grpO = document.getElementById("navGroupOssm");
-  const grpS = document.getElementById("navGroupSee");
-  if (grpO) grpO.style.display = ossm ? "flex" : "none";
-  if (grpS) grpS.style.display = see ? "flex" : "none";
-
-  // Ribbon KPIs tailored to active scope
   ["kpiFlowWrap", "kpiLaaWrap", "kpiRbWrap"].forEach((id) => {
     const el = document.getElementById(id);
-    if (el) el.style.display = ossm ? "block" : "none";
+    if (el) el.style.display = sc.ossm ? "block" : "none";
   });
-  const btnNextFromOssm = document.getElementById("btnNextFromOssmExport");
-  if (btnNextFromOssm) btnNextFromOssm.style.display = see ? "inline-flex" : "none";
 
   const scopeBadges = document.getElementById("ribbonScopeBadges");
-  if (scopeBadges) {
-    scopeBadges.innerHTML =
-      (ossm ? `<span class="badge badge-info">Section 68 OSSM</span>` : "") +
-      (see ? `<span class="badge badge-pass">DA SEE (LEP/DCP)</span>` : "");
-  }
+  if (scopeBadges) scopeBadges.innerHTML = badges.join("");
 
-  // Update dynamic step numbering on SEE flow when SEE-only vs Both
-  const seeStep1 = document.querySelector("#navSeePlan .ws-step-dot");
-  const seeStep2 = document.querySelector("#navSeeExport .ws-step-dot");
-  if (seeStep1) seeStep1.textContent = ossm ? "6" : "3";
-  if (seeStep2) seeStep2.textContent = ossm ? "7" : "4";
-
-  // Update Field panel's Next button text dynamically
   const btnFieldNext = document.getElementById("btnNextFromField");
   if (btnFieldNext) {
-    btnFieldNext.textContent = ossm
-      ? "Next: OSSM Site Eval & Boreholes →"
-      : "Next: DA Proposal & Lismore LEP/DCP →";
+    const firstActive = SCOPE_KEYS.find((k) => sc[k]) || "ossm";
+    btnFieldNext.textContent = `Open ${SCOPE_META[firstActive].badge} Tab →`;
   }
 }
 
+const SUBTAB_PARENTS = {
+  "panel-ossm-soil": "panel-report-ossm",
+  "panel-ossm-model": "panel-report-ossm",
+  "panel-ossm-export": "panel-report-ossm",
+  "panel-see-plan": "panel-report-see",
+  "panel-see-export": "panel-report-see",
+};
+
+function switchReportSubtab(subpanelId) {
+  const parentId = SUBTAB_PARENTS[subpanelId];
+  if (!parentId) return;
+  const parent = document.getElementById(parentId);
+  if (!parent) return;
+  parent.querySelectorAll(".report-subpanel").forEach((el) => el.classList.toggle("active", el.id === subpanelId));
+  parent.querySelectorAll(".report-subtab-btn").forEach((b) => b.classList.toggle("active", b.dataset.subtab === subpanelId));
+}
+
 function switchTab(panelId) {
-  // Backwards-compatible alias mapping if any old ID is passed
   const alias = {
     "tab-dashboard": "panel-dashboard",
     "tab-gis": "panel-hub",
@@ -338,16 +357,20 @@ function switchTab(panelId) {
     "tab-export": "panel-ossm-export",
     "tab-see": "panel-see-plan",
   };
-  const target = alias[panelId] || panelId;
-  document.querySelectorAll(".ws-nav-item").forEach((b) => b.classList.toggle("active", b.dataset.panel === target));
-  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === target));
-  const activeBtn = document.querySelector(`.ws-nav-item[data-panel="${target}"] .ws-nav-left`);
+  const resolved = alias[panelId] || panelId;
+  const topTarget = SUBTAB_PARENTS[resolved] || resolved;
+  if (SUBTAB_PARENTS[resolved]) {
+    switchReportSubtab(resolved);
+  }
+  document.querySelectorAll(".ws-nav-item").forEach((b) => b.classList.toggle("active", b.dataset.panel === topTarget));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === topTarget));
+  const activeBtn = document.querySelector(`.ws-nav-item[data-panel="${topTarget}"] .ws-nav-left`);
   const mobLbl = document.getElementById("mobileActiveStepLabel");
   if (mobLbl && activeBtn) {
-    mobLbl.textContent = activeBtn.textContent.replace(/^[⌂0-9]+\s*/, "").trim();
+    mobLbl.textContent = activeBtn.textContent.replace(/^[^\w]+/, "").trim();
   }
   closeMobileDrawer();
-  if (target === "panel-hub" && wbMap) {
+  if (topTarget === "panel-hub" && wbMap) {
     setTimeout(() => wbMap.invalidateSize(), 70);
   }
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -356,31 +379,31 @@ function switchTab(panelId) {
 document.querySelectorAll(".ws-nav-item[data-panel]").forEach((btn) => {
   btn.addEventListener("click", () => switchTab(btn.dataset.panel));
 });
+document.querySelectorAll(".report-subtab-btn[data-subtab]").forEach((btn) => {
+  btn.addEventListener("click", () => switchReportSubtab(btn.dataset.subtab));
+});
 document.querySelectorAll("[data-goto]").forEach((btn) => {
   btn.addEventListener("click", () => switchTab(btn.dataset.goto));
 });
 document.getElementById("btnNextFromField")?.addEventListener("click", () => {
-  const { ossm } = getScope();
-  switchTab(ossm ? "panel-ossm-soil" : "panel-see-plan");
-});
-document.getElementById("btnBackFromSeePlan")?.addEventListener("click", () => {
-  const { ossm } = getScope();
-  switchTab(ossm ? "panel-ossm-export" : "panel-field");
+  const sc = getScope();
+  const firstActive = SCOPE_KEYS.find((k) => sc[k]) || "ossm";
+  switchTab(`panel-report-${firstActive}`);
 });
 
-document.getElementById("scopeBtnOssm")?.addEventListener("click", () => {
-  const cur = getScope();
-  if (cur.ossm && !cur.see) return; // Keep at least one deliverable active
-  assessment.deliverables = { ossm: !cur.ossm, see: cur.see };
-  applyScopeVisibility();
-  syncStateFromForm();
-});
-document.getElementById("scopeBtnSee")?.addEventListener("click", () => {
-  const cur = getScope();
-  if (cur.see && !cur.ossm) return; // Keep at least one deliverable active
-  assessment.deliverables = { ossm: cur.ossm, see: !cur.see };
-  applyScopeVisibility();
-  syncStateFromForm();
+document.querySelectorAll(".scope-pill[data-scope-key]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const key = btn.dataset.scopeKey;
+    const cur = getScope();
+    const activeCount = SCOPE_KEYS.filter((k) => cur[k]).length;
+    if (cur[key] && activeCount <= 1) {
+      showToast("Keep at least one active report tab enabled.", "warn");
+      return;
+    }
+    assessment.deliverables = { ...cur, [key]: !cur[key] };
+    applyScopeVisibility();
+    syncStateFromForm();
+  });
 });
 
 function updateSidebarProgress() {
@@ -643,6 +666,15 @@ function hydrateFormFromState() {
   document.getElementById("mRootMm").value = a.root_zone_depth_mm ?? 300;
   document.getElementById("mGravelMm").value = a.gravel_depth_mm ?? 300;
   document.getElementById("mTrenchW").value = a.trench_width_m ?? 2.0;
+  const setOptV = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ""; };
+  const setOptC = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
+  setOptC("mIsUpgrade", a.is_existing_system_upgrade);
+  setOptV("mExistingRef", a.existing_s68_approval_ref);
+  setOptV("mExistingTankL", a.existing_tank_capacity_l ?? "");
+  setOptV("mExistingLaaM2", a.existing_laa_area_m2 ?? "");
+  setOptV("mCompModel", a.composting_toilet_model);
+  setOptV("mCompAccred", a.composting_accreditation_ref);
+  setOptV("mCompBurialM", a.composting_humus_burial_setback_m ?? "");
 
   const cn = a.custom_narratives || {};
   document.getElementById("narExec").value = cn.executive_summary || "";
@@ -681,8 +713,25 @@ function hydrateFormFromState() {
     setV("seeEscp", s.construction_waste_and_escp);
     setV("seeAmenity", s.neighbour_amenity_notes);
     setV("seeContam", s.contamination_history);
+    setV("seeSetbackFront", s.front_setback_m ?? "");
+    setV("seeSetbackSide", s.side_setback_m ?? "");
+    setV("seeRoadClass", s.road_classification || "local");
+    setV("seeAdjoiningAg", s.adjoining_land_use || "none_pasture");
+    setV("seeDistAg", s.distance_to_adjoining_ag_m ?? "");
+    setV("seeBioBufW", s.biological_buffer_width_m ?? 0);
+    setV("seeDualDist", s.distance_between_dwellings_m ?? "");
+    setV("seeClearingHa", s.clearing_area_ha ?? 0);
+    setV("seeSubLots", s.proposed_lots_count ?? 2);
+    const setC = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
+    setC("seeSharedAccess", s.shared_vehicular_access !== false);
+    setC("seeDwellingEntConfirmed", s.dwelling_entitlement_confirmed);
+    setC("seeCattleDip", s.near_legacy_cattle_dip);
+    setC("seeWaterfront40", s.works_within_40m_waterfront);
+    setC("seeNewCrossover", s.new_or_upgraded_driveway_crossover);
   }
 
+  ensureSpecialistState(a);
+  hydrateSpecialistTabsFromState();
   applyScopeVisibility();
   renderVaultFilesChips();
   renderSourcesEditor();
@@ -733,6 +782,16 @@ function syncStateFromForm() {
   a.root_zone_depth_mm = Number(document.getElementById("mRootMm").value || 300);
   a.gravel_depth_mm = Number(document.getElementById("mGravelMm").value || 300);
   a.trench_width_m = Number(document.getElementById("mTrenchW").value || 2.0);
+  a.is_existing_system_upgrade = Boolean(document.getElementById("mIsUpgrade")?.checked);
+  a.existing_s68_approval_ref = document.getElementById("mExistingRef")?.value?.trim() || null;
+  const exTank = Number(document.getElementById("mExistingTankL")?.value || 0);
+  a.existing_tank_capacity_l = exTank > 0 ? exTank : null;
+  const exLaa = Number(document.getElementById("mExistingLaaM2")?.value || 0);
+  a.existing_laa_area_m2 = exLaa > 0 ? exLaa : null;
+  a.composting_toilet_model = document.getElementById("mCompModel")?.value?.trim() || null;
+  a.composting_accreditation_ref = document.getElementById("mCompAccred")?.value?.trim() || null;
+  const cBurial = Number(document.getElementById("mCompBurialM")?.value || 0);
+  a.composting_humus_burial_setback_m = cBurial > 0 ? cBurial : null;
 
   const narExec = document.getElementById("narExec").value.trim();
   const narJust = document.getElementById("narJust").value.trim();
@@ -758,6 +817,7 @@ function syncStateFromForm() {
   const briefEl = document.getElementById("aiNotesInput");
   if (briefEl) a.project_brief = briefEl.value.trim();
   a.see_state = buildSeeInputFromForm();
+  syncSpecialistTabsToState();
 
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ activeJobId, assessment, spatial }));
@@ -2608,6 +2668,35 @@ if (vaultZone && aiFilesInputEl) {
 // ============================================================================
 // NEW PROJECT WIZARD MODAL (SCOPE + BRIEF + EXISTING DOCS)
 // ============================================================================
+const NJ_PRESETS = {
+  rural_dwelling: { ossm: true, see: true, secp: true, vmp: false, kpom: false, rfi: false, devType: "dwelling_house" },
+  dual_occ_ru1: { ossm: true, see: true, secp: true, vmp: false, kpom: false, rfi: false, devType: "detached_dual_occupancy_ru1" },
+  agritourism: { ossm: true, see: true, secp: true, vmp: false, kpom: false, rfi: false, devType: "agritourism_farm_stay" },
+  subdivision: { ossm: true, see: true, secp: true, vmp: true, kpom: true, rfi: false, devType: "subdivision_rural" },
+  ossm_only: { ossm: true, see: false, secp: false, vmp: false, kpom: false, rfi: false, devType: "dwelling_house" },
+  rfi_only: { ossm: false, see: false, secp: false, vmp: false, kpom: false, rfi: true, devType: "dwelling_house" },
+};
+let selectedNewJobPreset = "rural_dwelling";
+
+function applyNewJobPreset(presetKey) {
+  const p = NJ_PRESETS[presetKey] || NJ_PRESETS.rural_dwelling;
+  selectedNewJobPreset = presetKey;
+  const pairs = [
+    ["ossm", "njScopeOssm", "choiceOssmCard"],
+    ["see", "njScopeSee", "choiceSeeCard"],
+    ["secp", "njScopeSecp", "choiceSecpCard"],
+    ["vmp", "njScopeVmp", "choiceVmpCard"],
+    ["kpom", "njScopeKpom", "choiceKpomCard"],
+    ["rfi", "njScopeRfi", "choiceRfiCard"],
+  ];
+  for (const [k, chkId, cardId] of pairs) {
+    const chk = document.getElementById(chkId);
+    if (chk) chk.checked = Boolean(p[k]);
+    document.getElementById(cardId)?.classList.toggle("selected", Boolean(p[k]));
+  }
+  document.querySelectorAll("#njPresetBar .preset-chip").forEach((b) => b.classList.toggle("active", b.dataset.preset === presetKey));
+}
+
 function openNewJobModal() {
   const modal = document.getElementById("newJobModal");
   if (!modal) return;
@@ -2618,10 +2707,7 @@ function openNewJobModal() {
   document.getElementById("njPlan").value = "";
   document.getElementById("njBrief").value = "";
   document.getElementById("njFiles").value = "";
-  document.getElementById("njScopeOssm").checked = true;
-  document.getElementById("njScopeSee").checked = true;
-  document.getElementById("choiceOssmCard").classList.add("selected");
-  document.getElementById("choiceSeeCard").classList.add("selected");
+  applyNewJobPreset("rural_dwelling");
   modal.classList.add("open");
 }
 
@@ -2633,18 +2719,33 @@ document.getElementById("btnOpenNewJob")?.addEventListener("click", openNewJobMo
 document.getElementById("btnNewJobDash")?.addEventListener("click", openNewJobModal);
 document.getElementById("btnCloseNewJob")?.addEventListener("click", closeNewJobModal);
 document.getElementById("btnCancelNewJob")?.addEventListener("click", closeNewJobModal);
-document.getElementById("njScopeOssm")?.addEventListener("change", (e) => {
-  document.getElementById("choiceOssmCard")?.classList.toggle("selected", e.target.checked);
+document.querySelectorAll("#njPresetBar .preset-chip").forEach((btn) => {
+  btn.addEventListener("click", () => applyNewJobPreset(btn.dataset.preset));
 });
-document.getElementById("njScopeSee")?.addEventListener("change", (e) => {
-  document.getElementById("choiceSeeCard")?.classList.toggle("selected", e.target.checked);
+[
+  ["njScopeOssm", "choiceOssmCard"],
+  ["njScopeSee", "choiceSeeCard"],
+  ["njScopeSecp", "choiceSecpCard"],
+  ["njScopeVmp", "choiceVmpCard"],
+  ["njScopeKpom", "choiceKpomCard"],
+  ["njScopeRfi", "choiceRfiCard"],
+].forEach(([chkId, cardId]) => {
+  document.getElementById(chkId)?.addEventListener("change", (e) => {
+    document.getElementById(cardId)?.classList.toggle("selected", e.target.checked);
+  });
 });
 
 document.getElementById("btnConfirmNewJob")?.addEventListener("click", async () => {
-  const scopeOssm = document.getElementById("njScopeOssm").checked;
-  const scopeSee = document.getElementById("njScopeSee").checked;
-  if (!scopeOssm && !scopeSee) {
-    showToast("Select at least one consulting deliverable (OSSM, SEE, or Both).", "warn");
+  const deliverables = {
+    ossm: Boolean(document.getElementById("njScopeOssm")?.checked),
+    see: Boolean(document.getElementById("njScopeSee")?.checked),
+    secp: Boolean(document.getElementById("njScopeSecp")?.checked),
+    vmp: Boolean(document.getElementById("njScopeVmp")?.checked),
+    kpom: Boolean(document.getElementById("njScopeKpom")?.checked),
+    rfi: Boolean(document.getElementById("njScopeRfi")?.checked),
+  };
+  if (!Object.values(deliverables).some(Boolean)) {
+    showToast("Select at least one report deliverable.", "warn");
     return;
   }
 
@@ -2658,13 +2759,19 @@ document.getElementById("btnConfirmNewJob")?.addEventListener("click", async () 
   renderLocalPhotos();
 
   assessment = createBlankAssessment();
-  assessment.deliverables = { ossm: scopeOssm, see: scopeSee };
+  assessment.deliverables = deliverables;
   assessment.project_ref = document.getElementById("njRef").value.trim() || assessment.project_ref;
   assessment.applicant_name = document.getElementById("njApplicant").value.trim() || "New Client";
   assessment.site_address = document.getElementById("njAddress").value.trim() || "Lismore NSW 2480";
   assessment.lot_number = document.getElementById("njLot").value.trim() || "1";
   assessment.plan_label = (document.getElementById("njPlan").value.trim() || "DP000000").replace(/\s+/g, "").toUpperCase();
   assessment.project_brief = document.getElementById("njBrief").value.trim();
+
+  const preset = NJ_PRESETS[selectedNewJobPreset];
+  if (preset?.devType) {
+    const sel = document.getElementById("seeDevType");
+    if (sel) sel.value = preset.devType;
+  }
 
   const modalFiles = document.getElementById("njFiles")?.files;
   if (modalFiles?.length) addFilesToVault(modalFiles);
@@ -3244,8 +3351,22 @@ function buildSeeInputFromForm() {
     cut_max_m: Number(document.getElementById("seeCut")?.value || 0.8),
     fill_max_m: Number(document.getElementById("seeFill")?.value || 0.6),
     disturbed_area_m2: Number(document.getElementById("seeDisturbed")?.value || 450),
+    clearing_area_ha: Number(document.getElementById("seeClearingHa")?.value || 0),
     native_trees_removed: Number(document.getElementById("seeTrees")?.value || 0),
     vegetation_notes: (document.getElementById("seeVeg")?.value || "").trim(),
+    front_setback_m: document.getElementById("seeSetbackFront")?.value ? Number(document.getElementById("seeSetbackFront").value) : null,
+    side_setback_m: document.getElementById("seeSetbackSide")?.value ? Number(document.getElementById("seeSetbackSide").value) : null,
+    road_classification: document.getElementById("seeRoadClass")?.value || "local",
+    adjoining_land_use: document.getElementById("seeAdjoiningAg")?.value || "none_pasture",
+    distance_to_adjoining_ag_m: document.getElementById("seeDistAg")?.value ? Number(document.getElementById("seeDistAg").value) : null,
+    biological_buffer_width_m: Number(document.getElementById("seeBioBufW")?.value || 0),
+    distance_between_dwellings_m: document.getElementById("seeDualDist")?.value ? Number(document.getElementById("seeDualDist").value) : null,
+    shared_vehicular_access: document.getElementById("seeSharedAccess")?.checked !== false,
+    dwelling_entitlement_confirmed: document.getElementById("seeDwellingEntConfirmed")?.checked ? true : null,
+    proposed_lots_count: Number(document.getElementById("seeSubLots")?.value || 2),
+    near_legacy_cattle_dip: Boolean(document.getElementById("seeCattleDip")?.checked),
+    works_within_40m_waterfront: Boolean(document.getElementById("seeWaterfront40")?.checked),
+    new_or_upgraded_driveway_crossover: Boolean(document.getElementById("seeNewCrossover")?.checked),
     existing_access: (document.getElementById("seeAccess")?.value || "").trim(),
     proposed_parking_spaces: Number(document.getElementById("seeParking")?.value || 2),
     vehicle_movements_per_day: Number(document.getElementById("seeTraffic")?.value || 6),
@@ -3282,7 +3403,10 @@ function renderSeeTriggerBanner() {
     `<span class="badge ${spatial?.bushfire_prone_land?.length ? "badge-warn" : "badge-pass"}">Bushfire PBP 2019: ${spatial?.bushfire_prone_land?.length ? spatial.bushfire_prone_land[0] : "Clear"}</span>`,
     `<span class="badge ${spatial?.acid_sulfate_soils?.length ? "badge-warn" : "badge-pass"}">ASS Cl. 6.1: ${spatial?.acid_sulfate_soils?.length ? spatial.acid_sulfate_soils[0] : "Clear"}</span>`,
     `<span class="badge ${spatial?.drinking_water_catchment ? "badge-warn" : "badge-pass"}">Drinking Water Cl. 6.4: ${spatial?.drinking_water_catchment ? "Rous Water" : "Outside"}</span>`,
-    `<span class="badge ${spatial?.terrestrial_biodiversity ? "badge-warn" : "badge-pass"}">Biodiversity / Koala: ${spatial?.terrestrial_biodiversity ? "Mapped" : "Clear"}</span>`,
+    `<span class="badge ${spatial?.heritage_items?.length ? "badge-warn" : "badge-pass"}">Heritage Cl. 5.10: ${spatial?.heritage_items?.length ? spatial.heritage_items[0] : "Clear"}</span>`,
+    `<span class="badge ${spatial?.in_lismore_ckpom_area ? "badge-warn" : (spatial?.terrestrial_biodiversity ? "badge-warn" : "badge-pass")}">Koala / Bio: ${spatial?.in_lismore_ckpom_area ? "SE Lismore CKPoM" : (spatial?.terrestrial_biodiversity ? "Biodiversity Mapped" : "Clear")}</span>`,
+    ...(spatial?.height_of_building?.length ? [`<span class="badge badge-info">HOB Cl. 4.3: ${spatial.height_of_building[0]}</span>`] : []),
+    ...(spatial?.dcp_part_b_precinct ? [`<span class="badge badge-info">${spatial.dcp_part_b_precinct}</span>`] : []),
   ];
   box.innerHTML = `<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;"><strong>Live Lismore LEP 2012 Triggers:</strong> ${badges.join("")}</div>`;
 }
@@ -3477,6 +3601,29 @@ async function boot() {
     }
   }
   recomputePinLocalCoords();
+
+  initSpecialistReports({
+    getAssessment: () => assessment,
+    getSpatial: () => spatial,
+    getPhotos: () => localPhotos.map((p) => ({ caption: p.caption, ext: p.ext, bytes: p.bytes.slice(0) })),
+    callPyWorker,
+    renderMapPngs: async () => {
+      const hasPins = Boolean(computePinMapViewport(assessment, spatial));
+      const pinSvg = hasPins ? await buildPinDetailSvgWithBackdrop("GIS-02", "DA SUBMISSION") : null;
+      const [gisPngBytes, pinMapPngBytes] = await Promise.all([
+        rasterizeSvgToPngArrayBuffer(
+          renderGisSiteMapSvg(assessment, spatial, { drawingCode: "GIS-01", submissionLabel: "DA SUBMISSION", model: lastModel }),
+          "GIS Site Map",
+        ),
+        pinSvg ? rasterizeSvgToPngArrayBuffer(pinSvg, "Site Features Plan") : Promise.resolve(null),
+      ]);
+      return { gisPngBytes, pinMapPngBytes };
+    },
+    getAiHeaders,
+    getSharedContext: getSharedProjectContextSummary,
+    showToast,
+    markDirty,
+  });
 
   hydrateFormFromState();
   initWbMap();

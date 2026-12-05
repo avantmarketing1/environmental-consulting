@@ -18,6 +18,8 @@ import {
   DEFAULT_GEMINI_MODEL,
   draftCustomReportNarrativesWithGemini,
   draftCustomSeeNarrativesWithGemini,
+  draftSpecialistReportWithGemini,
+  extractCouncilRfiWithGemini,
   extractStructuredAssessmentWithGemini,
   type GeminiFilePart,
 } from "./gemini";
@@ -391,6 +393,29 @@ app.post("/consulting/api/enquiries/:id/convert", async (c) => {
   const applicantName = String(enq.full_name ?? "Client");
   const siteAddress = String(enq.site_address ?? `Lot ${lotNum} ${planLbl}, Lismore NSW`);
   const bedrooms = Number(enq.bedrooms ?? 3);
+  const serviceType = String(enq.service_type ?? "ossm_s68").toLowerCase();
+  const parsedSpatial = enq.spatial_precheck_json
+    ? (() => {
+        try {
+          return JSON.parse(String(enq.spatial_precheck_json)) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      })()
+    : null;
+  const blockSizeM2 = Number(parsedSpatial?.parcel_area_m2 ?? 10000) || 10000;
+  const deliverables = {
+    ossm: serviceType.includes("ossm") || serviceType.includes("septic") || serviceType.includes("bundle") || serviceType === "all",
+    see: serviceType.includes("see") || serviceType.includes("da") || serviceType.includes("bundle") || serviceType === "all",
+    secp: serviceType.includes("secp") || serviceType.includes("escp") || serviceType.includes("erosion") || serviceType.includes("bundle") || serviceType === "all",
+    vmp: serviceType.includes("vmp") || serviceType.includes("veg") || serviceType.includes("bundle") || serviceType === "all",
+    kpom: serviceType.includes("kpom") || serviceType.includes("koala") || serviceType.includes("bundle") || serviceType === "all",
+    rfi: serviceType.includes("rfi"),
+  };
+  if (!Object.values(deliverables).some(Boolean)) {
+    deliverables.ossm = true;
+    deliverables.see = true;
+  }
 
   const initialAssessment = {
     project_ref: projectRef,
@@ -398,9 +423,10 @@ app.post("/consulting/api/enquiries/:id/convert", async (c) => {
     site_address: siteAddress,
     lot_number: lotNum,
     plan_label: planLbl,
-    lga: "Lismore City Council",
+    lga: String(parsedSpatial?.lga_name ?? "Lismore City Council"),
+    deliverables,
     is_multiple_occupancy: false,
-    block_size_m2: 10000,
+    block_size_m2: Math.round(blockSizeM2),
     development_description: "Combined Secondary On-Site Wastewater Treatment and Disposal System",
     bedrooms,
     water_supply: "roof_full_water_saving",
@@ -485,7 +511,7 @@ app.post("/consulting/api/enquiries/:id/convert", async (c) => {
       licence_number: null,
       company: "Field To Forest",
       phone: "",
-      email: "consulting@fieldtoforestfarm.com",
+      email: "hello@fieldtoforestfarm.com.au",
       postal_address: "Lismore NSW 2480",
     },
   };
@@ -968,6 +994,76 @@ app.post("/consulting/api/ai/draft-see", async (c) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return c.json({ error: "Gemini SEE drafting failed", detail: message }, 502);
+  }
+});
+
+app.post("/consulting/api/ai/draft-specialist", async (c) => {
+  const apiKey = (c.env.GEMINI_API_KEY || c.req.header("x-gemini-api-key") || "").trim();
+  if (!apiKey) {
+    return c.json({ error: "GEMINI_API_KEY is not configured." }, 400);
+  }
+  const body = await c.req.json<Record<string, unknown>>();
+  const reportKind = String(body.report_kind ?? "").toLowerCase();
+  if (!["secp", "vmp", "kpom"].includes(reportKind)) {
+    return c.json({ error: "Invalid report_kind (expected 'secp', 'vmp', or 'kpom')." }, 400);
+  }
+  try {
+    const { custom_narratives, modelUsed } = await draftSpecialistReportWithGemini({
+      apiKey,
+      model: body.model ? String(body.model).trim() : c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+      reportKind: reportKind as "secp" | "vmp" | "kpom",
+      reportInput: (body.report_input ?? {}) as Record<string, unknown>,
+      spatial: (body.spatial ?? null) as Record<string, unknown> | null,
+      documentSummary: body.document_summary ? String(body.document_summary) : undefined,
+      customInstructions: body.custom_instructions ? String(body.custom_instructions) : undefined,
+    });
+    return c.json({ ok: true, model_used: modelUsed, custom_narratives });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: `Gemini ${reportKind.toUpperCase()} drafting failed`, detail: message }, 502);
+  }
+});
+
+app.post("/consulting/api/ai/extract-rfi", async (c) => {
+  const apiKey = (c.env.GEMINI_API_KEY || c.req.header("x-gemini-api-key") || "").trim();
+  if (!apiKey) {
+    return c.json({ error: "GEMINI_API_KEY is not configured." }, 400);
+  }
+  const form = await c.req.formData();
+  const notes = form.get("notes") ? String(form.get("notes")) : "";
+  const modelOverride = form.get("model") ? String(form.get("model")).trim() : "";
+  const ctxRaw = form.get("project_context") ? String(form.get("project_context")) : "";
+  let projectContext: Record<string, unknown> | undefined;
+  try {
+    if (ctxRaw) projectContext = JSON.parse(ctxRaw) as Record<string, unknown>;
+  } catch {
+    projectContext = undefined;
+  }
+
+  const uploadedEntries = [...form.getAll("files"), ...form.getAll("file")];
+  const fileParts: GeminiFilePart[] = [];
+  for (const entry of uploadedEntries) {
+    if (entry instanceof File && entry.size > 0 && entry.size <= 18 * 1024 * 1024) {
+      const buf = await entry.arrayBuffer();
+      const mimeType = entry.type || (entry.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "application/octet-stream");
+      fileParts.push({ filename: entry.name, mimeType, data: buf });
+    }
+  }
+  if (!notes.trim() && fileParts.length === 0) {
+    return c.json({ error: "Attach a Council RFI PDF/letter or paste the RFI items to extract." }, 400);
+  }
+  try {
+    const { rfi, modelUsed } = await extractCouncilRfiWithGemini({
+      apiKey,
+      model: modelOverride || c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+      notes,
+      files: fileParts,
+      projectContext,
+    });
+    return c.json({ ok: true, model_used: modelUsed, rfi });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: "Gemini Council RFI extraction failed", detail: message }, 502);
   }
 });
 

@@ -20,6 +20,12 @@ export interface SpatialPreCheckPayload {
   contours_geojson: GeoJsonFeature[];
   land_zoning: string[];
   min_lot_size: string[];
+  height_of_building: string[];
+  floor_space_ratio: string[];
+  heritage_items: string[];
+  lga_name: string | null;
+  locality_suburb: string | null;
+  dcp_part_b_precinct: string | null;
   flood_planning: boolean;
   flood_details: string[];
   landslide_risk: boolean;
@@ -29,6 +35,11 @@ export interface SpatialPreCheckPayload {
   riparian_land: boolean;
   wetlands: boolean;
   terrestrial_biodiversity: boolean;
+  airport_noise_anef: string[];
+  obstacle_limitation_surface: boolean;
+  scenic_protection: boolean;
+  koala_management_area: string[];
+  in_lismore_ckpom_area: boolean;
   bushfire_prone_land: string[];
   nearest_watercourse_m: number | null;
   pre_site_flags: string[];
@@ -60,6 +71,50 @@ const PROTECTION_BASE =
   "https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/Planning/Protection/MapServer";
 const BUSHFIRE_LAYER =
   "https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/Fire/BFPL/MapServer/0";
+const KOALA_LAYER =
+  "https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/Planning/Koala_Management_Areas/MapServer/0";
+const ADMIN_BASE =
+  "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Administrative_Boundaries_Theme/MapServer";
+
+const SE_LISMORE_CKPOM_SUBURBS = new Set([
+  "GOONELLABAH",
+  "TREGEAGLE",
+  "TUCKI TUCKI",
+  "WYRALLAH",
+  "MONALTRIE",
+  "GUNDURIMBA",
+  "SOUTH GUNDURIMBA",
+  "MAROM CREEK",
+  "ROUS",
+  "ROUS MILL",
+  "LINDENDALE",
+  "MCLEANS RIDGES",
+  "CHILCOTTS GRASS",
+  "EAST LISMORE",
+  "LISMORE HEIGHTS",
+  "TUCKURIMBA",
+  "LOFTVILLE",
+  "RUTHVEN",
+  "WOLLONGBAR",
+  "BOAT HARBOUR",
+  "RICHMOND HILL",
+  "GIRARDS HILL",
+  "CANIABA",
+]);
+
+const DCP_PART_B_PRECINCTS: Record<string, string> = {
+  NIMBIN: "Part B — Nimbin Village",
+  DUNOON: "Part B — Dunoon Village",
+  CLUNES: "Part B — Clunes Village",
+  BEXHILL: "Part B — Bexhill Village",
+  "THE CHANNON": "Part B — The Channon Village",
+  MODANVILLE: "Part B — Modanville Village",
+  GOONELLABAH: "Part B — Goonellabah / Urban Release Area",
+  LISMORE: "Part B — Lismore CBD & Urban Centre",
+  "NORTH LISMORE": "Part B — North Lismore Precinct",
+  "SOUTH LISMORE": "Part B — South Lismore Precinct",
+  "EAST LISMORE": "Part B — East Lismore Precinct",
+};
 
 const DEG2RAD = Math.PI / 180;
 
@@ -576,6 +631,12 @@ export async function runNswSpatialPrecheck(
     contours_geojson: [],
     land_zoning: [],
     min_lot_size: [],
+    height_of_building: [],
+    floor_space_ratio: [],
+    heritage_items: [],
+    lga_name: null,
+    locality_suburb: null,
+    dcp_part_b_precinct: null,
     flood_planning: false,
     flood_details: [],
     landslide_risk: false,
@@ -585,6 +646,11 @@ export async function runNswSpatialPrecheck(
     riparian_land: false,
     wetlands: false,
     terrestrial_biodiversity: false,
+    airport_noise_anef: [],
+    obstacle_limitation_surface: false,
+    scenic_protection: false,
+    koala_management_area: [],
+    in_lismore_ckpom_area: false,
     bushfire_prone_land: [],
     nearest_watercourse_m: null,
     pre_site_flags: [],
@@ -640,37 +706,55 @@ export async function runNswSpatialPrecheck(
   // Build compact whole-parcel Esri polygon for exact statutory overlay intersection across the entire lot
   const parcelEsriPoly = buildEsriParcelPolygon(parcel.geometry, 48);
 
-  // Run all remaining 14 NSW Spatial & Planning Portal queries concurrently (15 total subrequests << 50 Free cap)
+  // Run all remaining 22 NSW Spatial & Planning Portal queries concurrently (23 total subrequests << 50 Free cap)
   const [
     neighboursRes,
     waterRes,
     contoursRes,
     zoningRes,
     lotSizeRes,
+    heritageRes,
+    fsrRes,
+    hobRes,
     floodRes,
     landslideRes,
     assRes,
+    anefRes,
     dwcRes,
     gwvRes,
+    olsRes,
     riparianRes,
+    scenicRes,
     bioRes,
     wetlandsRes,
     bfRes,
+    koalaRes,
+    suburbRes,
+    lgaRes,
   ] = await Promise.allSettled([
     queryGeoJson(CADASTRE_LOT_URL, { ...spatialParams, outFields: "lotnumber,planlabel,lotidstring" }),
     queryGeoJson(HYDRO_LINE_URL, { ...spatialParams, outFields: "hydroname,perenniality,classsubtype" }),
     queryGeoJson(CONTOUR_URL, { ...spatialParams, outFields: "elevation" }),
     queryOverlayAttrsForParcel(`${EPI_BASE}/2`, parcelEsriPoly, bbox),
     queryOverlayAttrsForParcel(`${EPI_BASE}/4`, parcelEsriPoly, bbox),
+    queryOverlayAttrsForParcel(`${EPI_BASE}/0`, parcelEsriPoly, bbox),
+    queryOverlayAttrsForParcel(`${EPI_BASE}/1`, parcelEsriPoly, bbox),
+    queryOverlayAttrsForParcel(`${EPI_BASE}/5`, parcelEsriPoly, bbox),
     queryOverlayAttrsForParcel(`${HAZARD_BASE}/1`, parcelEsriPoly, bbox),
     queryOverlayAttrsForParcel(`${HAZARD_BASE}/2`, parcelEsriPoly, bbox),
     queryOverlayAttrsForParcel(`${PROTECTION_BASE}/1`, parcelEsriPoly, bbox),
+    queryOverlayAttrsForParcel(`${PROTECTION_BASE}/2`, parcelEsriPoly, bbox),
     queryOverlayAttrsForParcel(`${PROTECTION_BASE}/3`, parcelEsriPoly, bbox),
     queryOverlayAttrsForParcel(`${PROTECTION_BASE}/4`, parcelEsriPoly, bbox),
+    queryOverlayAttrsForParcel(`${PROTECTION_BASE}/6`, parcelEsriPoly, bbox),
     queryOverlayAttrsForParcel(`${PROTECTION_BASE}/7`, parcelEsriPoly, bbox),
+    queryOverlayAttrsForParcel(`${PROTECTION_BASE}/9`, parcelEsriPoly, bbox),
     queryOverlayAttrsForParcel(`${PROTECTION_BASE}/10`, parcelEsriPoly, bbox),
     queryOverlayAttrsForParcel(`${PROTECTION_BASE}/11`, parcelEsriPoly, bbox),
     queryOverlayAttrsForParcel(BUSHFIRE_LAYER, parcelEsriPoly, bbox),
+    queryOverlayAttrsForParcel(KOALA_LAYER, parcelEsriPoly, bbox),
+    queryOverlayAttrsForParcel(`${ADMIN_BASE}/2`, parcelEsriPoly, bbox),
+    queryOverlayAttrsForParcel(`${ADMIN_BASE}/8`, parcelEsriPoly, bbox),
   ]);
 
   const clipBox: [number, number, number, number] = [
@@ -719,6 +803,15 @@ export async function runNswSpatialPrecheck(
   if (lotSizeRes.status === "fulfilled") {
     result.min_lot_size = uniqueLabels(lotSizeRes.value, ["LOT_SIZE", "UNITS"]);
   }
+  if (heritageRes.status === "fulfilled" && heritageRes.value.length > 0) {
+    result.heritage_items = uniqueLabels(heritageRes.value, ["H_ID", "LAY_CLASS", "SIGNIFICANCE"]);
+  }
+  if (fsrRes.status === "fulfilled" && fsrRes.value.length > 0) {
+    result.floor_space_ratio = uniqueLabels(fsrRes.value, ["FSR", "SYM_CODE"]);
+  }
+  if (hobRes.status === "fulfilled" && hobRes.value.length > 0) {
+    result.height_of_building = uniqueLabels(hobRes.value, ["MAX_B_H", "UNITS", "SYM_CODE"]);
+  }
   if (floodRes.status === "fulfilled" && floodRes.value.length > 0) {
     result.flood_planning = true;
     result.flood_details = uniqueLabels(floodRes.value, ["LAY_CLASS", "EPI_NAME"]);
@@ -729,14 +822,23 @@ export async function runNswSpatialPrecheck(
   if (assRes.status === "fulfilled" && assRes.value.length > 0) {
     result.acid_sulfate_soils = uniqueLabels(assRes.value, ["LAY_CLASS", "SYM_CODE"]);
   }
+  if (anefRes.status === "fulfilled" && anefRes.value.length > 0) {
+    result.airport_noise_anef = uniqueLabels(anefRes.value, ["LAY_CLASS", "ANEF", "SYM_CODE"]);
+  }
   if (dwcRes.status === "fulfilled" && dwcRes.value.length > 0) {
     result.drinking_water_catchment = true;
   }
   if (gwvRes.status === "fulfilled" && gwvRes.value.length > 0) {
     result.groundwater_vulnerability = true;
   }
+  if (olsRes.status === "fulfilled" && olsRes.value.length > 0) {
+    result.obstacle_limitation_surface = true;
+  }
   if (riparianRes.status === "fulfilled" && riparianRes.value.length > 0) {
     result.riparian_land = true;
+  }
+  if (scenicRes.status === "fulfilled" && scenicRes.value.length > 0) {
+    result.scenic_protection = true;
   }
   if (bioRes.status === "fulfilled" && bioRes.value.length > 0) {
     result.terrestrial_biodiversity = true;
@@ -747,6 +849,34 @@ export async function runNswSpatialPrecheck(
   if (bfRes.status === "fulfilled" && bfRes.value.length > 0) {
     const lbls = uniqueLabels(bfRes.value, ["CATEGORY", "Category", "LABEL", "d_Category"]);
     result.bushfire_prone_land = lbls.length ? lbls : ["Mapped Bushfire Prone Land"];
+  }
+  if (koalaRes.status === "fulfilled" && koalaRes.value.length > 0) {
+    result.koala_management_area = uniqueLabels(koalaRes.value, ["KMA_NAME", "NAME", "LAY_CLASS"]);
+  }
+  if (suburbRes.status === "fulfilled" && suburbRes.value.length > 0) {
+    const subLabels = uniqueLabels(suburbRes.value, ["suburbname", "SUBURBNAME", "name"]);
+    if (subLabels.length > 0) {
+      const subClean = subLabels[0].trim();
+      result.locality_suburb = subClean
+        .toLowerCase()
+        .replace(/\b\w/g, (m) => m.toUpperCase());
+      const subUpper = subClean.toUpperCase();
+      if (SE_LISMORE_CKPOM_SUBURBS.has(subUpper)) {
+        result.in_lismore_ckpom_area = true;
+      }
+      if (DCP_PART_B_PRECINCTS[subUpper]) {
+        result.dcp_part_b_precinct = DCP_PART_B_PRECINCTS[subUpper];
+      }
+    }
+  }
+  if (lgaRes.status === "fulfilled" && lgaRes.value.length > 0) {
+    const lgaLabels = uniqueLabels(lgaRes.value, ["councilname", "lganame", "COUNCILNAME", "LGANAME"]);
+    if (lgaLabels.length > 0) {
+      result.lga_name = lgaLabels[0]
+        .trim()
+        .toLowerCase()
+        .replace(/\b\w/g, (m) => m.toUpperCase());
+    }
   }
 
   // Synthesize Lismore Strategy 2013 Pre-Site Brief Flags
@@ -772,7 +902,19 @@ export async function runNswSpatialPrecheck(
     flags.push("RIPARIAN / WETLANDS OVERLAY: Maintain statutory buffer and secondary treatment safeguards.");
   }
   if (result.bushfire_prone_land.length > 0) {
-    flags.push(`BUSHFIRE PRONE LAND (${result.bushfire_prone_land.join(", ")}): Shield exposed poly pipework/tanks.`);
+    flags.push(`BUSHFIRE PRONE LAND (${result.bushfire_prone_land.join(", ")}): Shield exposed poly pipework/tanks & apply PBP 2019.`);
+  }
+  if (result.heritage_items.length > 0) {
+    flags.push(`HERITAGE OVERLAY (${result.heritage_items.join(", ")}): LEP Cl. 5.10 Statement of Heritage Impact triggered.`);
+  }
+  if (result.in_lismore_ckpom_area) {
+    flags.push(`SOUTH-EAST LISMORE CKPoM (${result.locality_suburb}): Lismore Comprehensive Koala Plan of Management (2013) applies.`);
+  }
+  if (result.airport_noise_anef.length > 0 || result.obstacle_limitation_surface) {
+    flags.push(`LISMORE AIRPORT OVERLAY (LEP Cl. 6.5/6.6): Verify OLS height limit & AS 2021 ANEF acoustic attenuation.`);
+  }
+  if (result.dcp_part_b_precinct) {
+    flags.push(`DCP LOCALITY CONTROLS: ${result.dcp_part_b_precinct} applies.`);
   }
   if (!flags.length) {
     flags.push("No major statutory hazard overlays intersected across parcel boundary; verify local gullies & domestic bores on site.");

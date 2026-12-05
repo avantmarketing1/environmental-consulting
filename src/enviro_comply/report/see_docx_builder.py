@@ -176,7 +176,7 @@ def build_see_docx_report(
             ["Section 3", "Description of Proposed Development & Operations", "Lismore DA Guide Appendix 1"],
             ["Section 4", "Statutory Assessment — EP&A Act 1979 s4.15 Scorecard & NSW SEPPs", "Resilience & Hazards, Housing, Primary Production, Biodiversity, BASIX"],
             ["Section 5", "Lismore Local Environmental Plan (LEP) 2012 Assessment", "Zone Objectives & Parts 4, 5 & 6"],
-            ["Section 6", "Lismore Development Control Plan (DCP) 2012 Assessment", "Part A Chapters 1, 7, 8, 11, 14 & 22"],
+            ["Section 6", "Lismore Development Control Plan (DCP) 2012 Assessment", "Part A Chapters 1, 6, 7, 8, 11, 14, 15, 22 & Part B"],
             ["Section 7", "Environmental, Amenity & Natural Hazard Impact Assessment", "EP&A Act s4.15(1)(b)"],
             ["Section 8", "Site Suitability, Public Interest & Environmental Mitigation Schedule", "EP&A Act s4.15(1)(c) & (e)"],
             ["Section 9", "Site Inspection Photographs", "Field Verification"],
@@ -237,12 +237,14 @@ def build_see_docx_report(
         [
             ("Cadastre Parcel ID", spatial.lot_id_string),
             ("Parcel Centroid (GDA2020 MGA56)", f"E {spatial.centroid_easting_mga56:.1f}, N {spatial.centroid_northing_mga56:.1f} (Lat {spatial.centroid_lat}, Lon {spatial.centroid_lon})" if spatial.centroid_easting_mga56 else "Verify on site"),
-            ("Land Zoning & Minimum Lot Size", f"{zone_str}  |  MLS: {mls_str}"),
+            ("Locality / LGA", f"{spatial.locality_suburb or 'Lismore Shire'}  |  {spatial.lga_name or inp.lga}"),
+            ("Land Zoning & Minimum Lot Size", f"{zone_str}  |  MLS: {mls_str}" + (f"  |  HOB: {', '.join(spatial.height_of_building)}" if spatial.height_of_building else "")),
+            ("Heritage Conservation (Cl. 5.10)", ", ".join(spatial.heritage_items) if spatial.heritage_items else "No mapped EPI heritage item"),
             ("Flood Planning / Landslide", f"Flood Planning: {'YES' if spatial.flood_planning else 'No'}  |  Landslide Risk: {'YES' if spatial.landslide_risk else 'No'}"),
             ("Bushfire Prone Land (BFPL)", ", ".join(spatial.bushfire_prone_land) if spatial.bushfire_prone_land else "None mapped"),
             ("Acid Sulfate Soils (ASS)", ", ".join(spatial.acid_sulfate_soils) if spatial.acid_sulfate_soils else "None mapped"),
             ("Drinking Water Catchment (Cl. 6.4)", "YES — Rous Water Guidelines Apply" if spatial.drinking_water_catchment else "No"),
-            ("Biodiversity / Riparian / Wetlands", f"Biodiversity: {'Yes' if spatial.terrestrial_biodiversity else 'No'} | Riparian: {'Yes' if spatial.riparian_land else 'No'} | Wetlands: {'Yes' if spatial.wetlands else 'No'}"),
+            ("Biodiversity / Koala CKPoM / Riparian", f"Biodiversity: {'Yes' if spatial.terrestrial_biodiversity else 'No'} | SE Lismore CKPoM: {'YES' if spatial.in_lismore_ckpom_area else 'No'} | Riparian/Wetlands: {'Yes' if (spatial.riparian_land or spatial.wetlands) else 'No'}"),
             ("Nearest Mapped Watercourse", f"{spatial.nearest_watercourse_m:.1f} m from parcel edge" if spatial.nearest_watercourse_m is not None else "None within 300 m"),
         ],
     )
@@ -346,12 +348,16 @@ def build_see_docx_report(
         "likely natural/built/social/economic impacts, site suitability, and the public interest."
     )
     _add_heading(doc, "4.1 EP&A Act 1979 Section 4.15(1) Matters for Consideration Scorecard", level=2)
+    dcp_checks_all = [c for c in audit.checks if c.instrument == "Lismore DCP 2012"]
+    dcp_has_fail = any(c.compliance == "NON-COMPLIANT" for c in dcp_checks_all)
+    dcp_has_cond = any(c.compliance in ("CONDITIONAL", "TRIGGERED") for c in dcp_checks_all)
+    dcp_score_status = "NON-COMPLIANT" if dcp_has_fail else ("CONDITIONAL" if dcp_has_cond else "COMPLIANT")
     _add_grid_table(
         doc,
         ["EP&A Act Subsection", "Statutory Matter", "Report Reference & Finding", "Status"],
         [
             ["s4.15(1)(a)(i)", "Environmental Planning Instruments (SEPPs & LEP 2012)", f"Sections 4 & 5 — Zone {zone_str}; {audit.da_pathway}", "COMPLIANT" if not has_non_compliant else "NON-COMPLIANT"],
-            ["s4.15(1)(a)(iii)", "Development Control Plan (Lismore DCP 2012)", "Section 6 — Part A Chapters 1, 7, 8, 11, 14 & 22 assessed", "COMPLIANT"],
+            ["s4.15(1)(a)(iii)", "Development Control Plan (Lismore DCP 2012)", f"Section 6 — {len(dcp_checks_all)} Part A & Part B DCP chapters assessed", dcp_score_status],
             ["s4.15(1)(b)", "Likely Impacts (Natural, Built, Social & Economic)", f"Section 7 — {'Specialist hazard reports triggered: ' + ', '.join(audit.key_triggers) if audit.key_triggers else 'Acceptable with standard safeguards'}", "CONDITIONAL" if audit.key_triggers else "COMPLIANT"],
             ["s4.15(1)(c)", "Suitability of the Site for Development", f"Section 8 — {inp.block_size_m2 / 10000:.2f} ha allotment with compliant access, stormwater & OSSM", "COMPLIANT"],
             ["s4.15(1)(d)", "Public Submissions", "To be considered by Lismore City Council following exhibition (if required)", "INFO"],
@@ -418,6 +424,17 @@ def build_see_docx_report(
         _add_bullet(doc, f"{inp.construction_waste_and_escp}", "Earthworks, Erosion, Sediment & Waste Control: ")
         _add_bullet(doc, f"{inp.neighbour_amenity_notes}", "Visual Bulk, Overshadowing, Noise & Neighbour Privacy: ")
         _add_bullet(doc, f"{inp.existing_access} ({inp.proposed_parking_spaces} spaces; ~{inp.vehicle_movements_per_day} movements/day).", "Traffic, Parking & Access: ")
+
+    _add_heading(doc, "7.1 Site Waste Minimisation & Management Plan (Lismore DCP Part A Ch. 15)", level=2)
+    _add_grid_table(
+        doc,
+        ["Development Stage", "Waste Stream & Management Pathway (Lismore Recycling & Recovery Centre)"],
+        [
+            ["Demolition / Clearing", inp.swmmp_demolition_waste],
+            ["Construction Works", inp.swmmp_construction_waste],
+            ["Ongoing Operation", inp.swmmp_ongoing_waste],
+        ],
+    )
 
     # =========================================================================
     # SECTION 8: SITE SUITABILITY, PUBLIC INTEREST & MITIGATION SCHEDULE

@@ -258,6 +258,7 @@ def audit_lismore_compliance(
         "secondary_reed_bed": "Secondary Rigid Reed Bed",
         "secondary_awts": "Secondary AWTS",
         "secondary_generic": "Secondary Treatment",
+        "composting_toilet_greywater": "NSW Health Accredited Composting Toilet + Greywater Reed Bed",
     }
     trt_label = trt_labels.get(inp.treatment_system.value, inp.treatment_system.value)
     is_secondary = inp.treatment_system != TreatmentSystemType.PRIMARY_SEPTIC
@@ -267,13 +268,82 @@ def audit_lismore_compliance(
     else:
         add("TRT-LEVEL", "Treatment", "Treatment Level", trt_label, "Appropriate for site/soil class", "LCC Strategy 2013 Appendix A", "PASS")
 
-    if inp.treatment_system == TreatmentSystemType.SECONDARY_REED_BED:
+    if inp.treatment_system in (
+        TreatmentSystemType.SECONDARY_REED_BED,
+        TreatmentSystemType.COMPOSTING_TOILET_GREYWATER,
+    ):
         if model.reed_bed_hrt_days < limits["reed_bed_min_hrt_days_secondary"]:
             departures.append(f"Reed bed HRT ({model.reed_bed_hrt_days} d) is below 5-day minimum for secondary treatment.")
             add("TRT-RB-HRT", "Treatment", "Reed Bed Hydraulic Retention Time", f"{model.reed_bed_hrt_days} days", ">= 5.0 days (7.0 days standard)", "LCC Strategy 2013 Appendix A s4.0", "FAIL", "Increase reed bed tray area or wetted depth.")
         else:
             st = "PASS" if model.reed_bed_hrt_days >= 5.0 else "LIMITATION"
             add("TRT-RB-HRT", "Treatment", "Reed Bed Hydraulic Retention Time", f"{model.reed_bed_hrt_days} days (N removal {model.n_removal_pct}%)", ">= 5.0 days & >= 50% N removal", "LCC Strategy 2013 Appendix A s4.0 & Reed Bed Guide s3.0", st)
+
+    if inp.treatment_system == TreatmentSystemType.COMPOSTING_TOILET_GREYWATER:
+        model_label = inp.composting_toilet_model or "NSW Health Accredited Waterless Composting System"
+        accred = inp.composting_accreditation_ref or "Attach NSW Health Accreditation Certificate"
+        st_accred = "PASS" if inp.composting_accreditation_ref else "LIMITATION"
+        add(
+            "COMP-ACCRED",
+            "Treatment",
+            "Composting Toilet NSW Health Accreditation",
+            f"{model_label} ({accred})",
+            "NSW Health Accredited dry/composting system + greywater split",
+            "Local Government (General) Reg 2021 & LCC Strategy Appendix A",
+            st_accred,
+            "Attach current NSW Health Accreditation Certificate and ensure greywater-only plumbing separation.",
+        )
+        burial_m = inp.composting_humus_burial_setback_m
+        if burial_m is not None:
+            st_burial = "PASS" if burial_m >= 40.0 else "LIMITATION"
+            add(
+                "COMP-BURIAL",
+                "Buffers",
+                "Compost Humus End-Product Burial Setback",
+                f"{burial_m:.1f} m from drainage/watercourse",
+                ">= 100 m perennial creek / >= 40 m gully / >= 6 m boundary",
+                "NSW Health Domestic Greywater & Composting Guidelines",
+                st_burial,
+                "Bury matured composted humus under >= 100 mm topsoil clear of food crops and drainage lines.",
+            )
+        else:
+            add(
+                "COMP-BURIAL",
+                "Buffers",
+                "Compost Humus End-Product Burial Area",
+                "Designated rural burial zone nominated",
+                ">= 100 m watercourse / >= 40 m gully / >= 6 m boundary",
+                "NSW Health Composting Toilet Guidelines",
+                "INFO",
+                "Mark dedicated humus burial zone on site plan clear of vegetable gardens and overland flow paths.",
+            )
+
+    if inp.is_existing_system_upgrade:
+        ex_tank = inp.existing_tank_capacity_l or 0
+        ex_laa = inp.existing_laa_area_m2 or 0.0
+        tank_ok = ex_tank >= model.septic_tank_min_l
+        laa_ok = ex_laa >= model.required_laa_m2
+        delta_laa = max(0.0, round(model.required_laa_m2 - ex_laa, 1))
+        add(
+            "UPG-TANK",
+            "Treatment",
+            "Existing Septic Tank Capacity vs Proposed Load",
+            f"Existing: {ex_tank} L (Ref: {inp.existing_s68_approval_ref or 'Verify Council s68'}) vs Min: {model.septic_tank_min_l} L",
+            f">= {model.septic_tank_min_l} L + structural baffle integrity",
+            "LCC Strategy 2013 Part B s2.0 (Alterations / Additions)",
+            "PASS" if tank_ok else "LIMITATION",
+            None if tank_ok else f"Install supplementary tank or upgrade septic capacity by {model.septic_tank_min_l - ex_tank} L; pump out & inspect existing baffles.",
+        )
+        add(
+            "UPG-LAA",
+            "Land Application",
+            "Existing LAA Area vs Proposed Required LAA",
+            f"Existing: {ex_laa:.1f} m² vs Required: {model.required_laa_m2:.1f} m² (Deficit: {delta_laa:.1f} m²)",
+            f">= {model.required_laa_m2:.1f} m² + 100% reserve area",
+            "LCC Strategy 2013 Part B s2.0 (Existing System Upgrade)",
+            "PASS" if laa_ok else "LIMITATION",
+            None if laa_ok else f"Extend land application area by minimum {delta_laa:.1f} m² (or install new dedicated secondary LAA) and confirm existing trenches show no hydraulic surcharge.",
+        )
 
     if is_eta:
         if model.trench_layout.exceeds_max_length_20m:
@@ -302,7 +372,27 @@ def audit_lismore_compliance(
     )
     if spatial.drinking_water_catchment:
         departures.append("Property lies within a mapped Drinking Water Catchment — Rous Water On-site Wastewater Management Guidelines (2008) apply.")
-        add("PLAN-DWC", "Planning", "Drinking Water Catchment", "Mapped Inside Catchment", "Comply with Rous Water Guidelines (2008)", "LCC Strategy 2013 Part B s1.1 & s5.1", "LIMITATION", "Include Rous Water Guidelines risk assessment and enhanced pathogen/nutrient barriers.")
+        add("PLAN-DWC", "Planning", "Drinking Water Catchment (Rous Water)", "Mapped Inside Catchment", "Comply with Rous Water Guidelines (2008) & LEP Cl. 6.4", "LCC Strategy 2013 Part B s1.1 & s5.1", "LIMITATION", "Include Rous Water Guidelines risk assessment, neutral-or-beneficial water quality effect (NorBE) verification, and Council/Rous County Council referral check.")
+        add(
+            "ROUS-TRT",
+            "Treatment",
+            "Rous Water Pathogen & Nutrient Barrier",
+            f"{trt_label} ({model.n_removal_pct}% N removal)",
+            "Secondary treatment + enhanced nutrient/pathogen barrier (disinfection or >=5-day reed bed + subsurface/ETA)",
+            "Rous Water On-site Wastewater Guidelines (2008) s4.2",
+            "PASS" if is_secondary else "FAIL",
+            None if is_secondary else "Primary septic alone is unacceptable inside a public drinking water catchment; upgrade to secondary treatment + enhanced pathogen/nutrient barrier.",
+        )
+        add(
+            "ROUS-BUF",
+            "Buffers",
+            "Rous Water Catchment Watercourse Buffer",
+            f"Stream: {se.dist_perennial_watercourse_m if se.dist_perennial_watercourse_m is not None else 'Verify'} m | Gully: {se.dist_gully_m if se.dist_gully_m is not None else 'Verify'} m",
+            ">= 100 m drinking-water tributary / >= 40 m drainage depression + downslope vegetated uptake strip",
+            "Rous Water Guidelines (2008) Table 2",
+            "PASS" if (se.dist_perennial_watercourse_m is None or se.dist_perennial_watercourse_m >= 100.0) else "LIMITATION",
+            "Maintain dense downslope perennial vegetation filter strip and zero wet-weather surface surcharge.",
+        )
     else:
         add("PLAN-DWC", "Planning", "Drinking Water Catchment", "Outside mapped catchment", "Rous Water Guidelines if inside", "LCC Strategy 2013 Part B s1.1", "PASS")
 

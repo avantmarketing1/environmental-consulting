@@ -17,12 +17,17 @@ from enviro_comply.schemas.ossm import ConsultantDetails
 
 class SEEDevelopmentType(str, Enum):
     DWELLING_HOUSE = "dwelling_house"
+    DWELLING_ALTERATIONS_ADDITIONS = "dwelling_alterations_additions"
     SECONDARY_DWELLING = "secondary_dwelling"
     DUAL_OCCUPANCY = "dual_occupancy"
+    DETACHED_DUAL_OCCUPANCY_RU1 = "detached_dual_occupancy_ru1"
+    DETACHED_DUAL_OCCUPANCY_R5 = "detached_dual_occupancy_r5"
     SHED_OUTBUILDING = "shed_outbuilding"
     AGRITOURISM_FARM_STAY = "agritourism_farm_stay"
     FARM_GATE_FOOD_PROCESSING = "farm_gate_food_processing"
     SUBDIVISION_RURAL = "subdivision_rural"
+    BOUNDARY_ADJUSTMENT = "boundary_adjustment"
+    RURAL_LANDSHARING_COMMUNITY = "rural_landsharing_community"
     COMMERCIAL_CHANGE_OF_USE = "commercial_change_of_use"
     OTHER = "other"
 
@@ -63,8 +68,40 @@ class SEEAssessmentInput(BaseModel):
     cut_max_m: float = Field(default=0.8, ge=0.0)
     fill_max_m: float = Field(default=0.6, ge=0.0)
     disturbed_area_m2: float = Field(default=450.0, ge=0.0)
+    clearing_area_ha: float = Field(default=0.0, ge=0.0)
     native_trees_removed: int = Field(default=0, ge=0)
     vegetation_notes: str = "Sited in cleared pasture area avoiding remnant native vegetation and Koala feed trees"
+
+    # Setbacks, Dual Occupancy & Dwelling Entitlement (Lismore LEP Cl. 4.2B/4.2C/6.7 & DCP Ch. 1)
+    front_setback_m: Optional[float] = Field(default=None, ge=0.0)
+    side_setback_m: Optional[float] = Field(default=None, ge=0.0)
+    rear_setback_m: Optional[float] = Field(default=None, ge=0.0)
+    road_classification: Literal["local", "regional_rms"] = "local"
+    distance_between_dwellings_m: Optional[float] = Field(default=None, ge=0.0)
+    shared_vehicular_access: bool = True
+    dwelling_entitlement_confirmed: Optional[bool] = None
+    dwelling_entitlement_basis: Optional[str] = None
+    proposed_lots_count: int = Field(default=2, ge=1)
+
+    # DCP Ch. 11 Buffer Areas (Agricultural, Cattle Dip & Watercourses) & Integrated Dev Triggers
+    adjoining_land_use: Literal[
+        "none_pasture",
+        "macadamia_horticulture",
+        "macadamia_dehusking",
+        "cattle_yards",
+        "rural_industry",
+    ] = "none_pasture"
+    distance_to_adjoining_ag_m: Optional[float] = Field(default=None, ge=0.0)
+    biological_buffer_width_m: float = Field(default=0.0, ge=0.0)
+    near_legacy_cattle_dip: bool = False
+    distance_to_cattle_dip_m: Optional[float] = Field(default=None, ge=0.0)
+    works_within_40m_waterfront: bool = False
+    new_or_upgraded_driveway_crossover: bool = False
+
+    # DCP Ch. 15 Site Waste Minimisation & Management Plan (SWMMP)
+    swmmp_demolition_waste: str = "No significant demolition proposed; any minor green waste chipped/mulched on site."
+    swmmp_construction_waste: str = "Segregated on-site skip bins for timber offcuts, scrap metal, cardboard, and concrete; lawful disposal at Lismore Recycling & Recovery Centre (Wyrallah Rd)."
+    swmmp_ongoing_waste: str = "Lismore City Council 3-bin kerbside/rural collection (or transfer station drop-off) plus on-site organic composting."
 
     # Access, Parking & Operations
     existing_access: str = "Existing rural vehicular crossover onto sealed/formed public road with compliant sightlines"
@@ -92,7 +129,7 @@ class SEEAssessmentInput(BaseModel):
             qualification="B.App.Sci. (Natural Resource Management)",
             licence_number=None,
             company="Field To Forest",
-            email="consulting@fieldtoforestfarm.com",
+            email="hello@fieldtoforestfarm.com.au",
             postal_address="Lismore NSW 2480",
         )
     )
@@ -104,7 +141,7 @@ class SEEComplianceCheck(BaseModel):
     clause: str
     topic: str
     site_status: str
-    compliance: Literal["COMPLIANT", "CONDITIONAL", "TRIGGERED", "N/A"]
+    compliance: Literal["COMPLIANT", "CONDITIONAL", "TRIGGERED", "NON-COMPLIANT", "N/A"]
     assessment_note: str
 
 

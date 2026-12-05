@@ -189,7 +189,9 @@ export function runLismoreModelJS(inp, rules, climate) {
   let persons = Math.max(bedrooms + 1, Number(inp.persons_override || 0));
   const flowLpd = Number(rules.water_supply_flows_lpd[inp.water_supply]?.lpd ?? 120);
   const src = rules.wastewater_source_fractions;
-  const comp = inp.wastewater_components || { toilet: true, bathroom: true, laundry: true, kitchen: true };
+  const compRaw = inp.wastewater_components || { toilet: true, bathroom: true, laundry: true, kitchen: true };
+  const isComposting = inp.treatment_system === "composting_toilet_greywater";
+  const comp = { ...compRaw, toilet: isComposting ? false : compRaw.toilet };
 
   let fW = 0, fN = 0, fP = 0, fB = 0;
   for (const k of ["toilet", "bathroom", "laundry", "kitchen"]) {
@@ -335,7 +337,7 @@ export function runLismoreModelJS(inp, rules, climate) {
   let rbArea = 0, rbHrt = 0, nRem = 0, bodOut = bodIn, tnOut = tnIn;
   let rbModel = null, rbCount = 0, rbProvided = 0, rbDims = null;
 
-  if (inp.treatment_system === "secondary_reed_bed") {
+  if (inp.treatment_system === "secondary_reed_bed" || inp.treatment_system === "composting_toilet_greywater") {
     if (inp.reed_bed_area_override_m2 != null && Number(inp.reed_bed_area_override_m2) > 0) {
       rbArea = Number(inp.reed_bed_area_override_m2);
       rbHrt = (rbArea * 0.4 * wettedDepth) / qM3d;
@@ -766,6 +768,7 @@ export function auditLismoreComplianceJS(inp, spatial, model, rules) {
   const TRT_LABELS = {
     primary_septic: "Primary Septic Tank",
     secondary_reed_bed: "Secondary Rigid Reed Bed",
+    composting_toilet_greywater: "Composting Toilet + Greywater Reed Bed",
     secondary_awts: "Secondary AWTS",
     secondary_generic: "Secondary Treatment",
   };
@@ -778,13 +781,35 @@ export function auditLismoreComplianceJS(inp, spatial, model, rules) {
     add("TRT-LEVEL", "Treatment", "Treatment Level", trtLabel, "Appropriate for site/soil class", "LCC Strategy 2013 Appendix A", "PASS");
   }
 
-  if (inp.treatment_system === "secondary_reed_bed") {
+  if (inp.treatment_system === "secondary_reed_bed" || inp.treatment_system === "composting_toilet_greywater") {
     if (model.reed_bed_hrt_days < limits.reed_bed_min_hrt_days_secondary) {
       departures.push(`Reed bed HRT (${model.reed_bed_hrt_days} d) is below 5-day minimum for secondary treatment.`);
       add("TRT-RB-HRT", "Treatment", "Reed Bed Hydraulic Retention Time", `${model.reed_bed_hrt_days} days`, ">= 5.0 days (7.0 days standard)", "LCC Strategy 2013 Appendix A s4.0", "FAIL", "Increase reed bed tray area or wetted depth.");
     } else {
       add("TRT-RB-HRT", "Treatment", "Reed Bed Hydraulic Retention Time", `${model.reed_bed_hrt_days} days (N removal ${model.n_removal_pct}%)`, ">= 5.0 days & >= 50% N removal", "LCC Strategy 2013 Appendix A s4.0 & Reed Bed Guide s3.0", "PASS");
     }
+  }
+
+  if (inp.treatment_system === "composting_toilet_greywater") {
+    const modelLabel = inp.composting_toilet_model || "NSW Health Accredited Waterless Composting System";
+    const accred = inp.composting_accreditation_ref || "Attach NSW Health Accreditation Certificate";
+    add("COMP-ACCRED", "Treatment", "Composting Toilet NSW Health Accreditation", `${modelLabel} (${accred})`, "NSW Health Accredited dry/composting system + greywater split", "Local Government (General) Reg 2021 & LCC Strategy Appendix A", inp.composting_accreditation_ref ? "PASS" : "LIMITATION", "Attach current NSW Health Accreditation Certificate and ensure greywater-only plumbing separation.");
+    const burialM = inp.composting_humus_burial_setback_m;
+    if (burialM != null) {
+      add("COMP-BURIAL", "Buffers", "Compost Humus End-Product Burial Setback", `${Number(burialM).toFixed(1)} m from drainage/watercourse`, ">= 100 m perennial creek / >= 40 m gully / >= 6 m boundary", "NSW Health Domestic Greywater & Composting Guidelines", Number(burialM) >= 40 ? "PASS" : "LIMITATION", "Bury matured composted humus under >= 100 mm topsoil clear of food crops and drainage lines.");
+    } else {
+      add("COMP-BURIAL", "Buffers", "Compost Humus End-Product Burial Area", "Designated rural burial zone nominated", ">= 100 m watercourse / >= 40 m gully / >= 6 m boundary", "NSW Health Composting Toilet Guidelines", "INFO", "Mark dedicated humus burial zone on site plan clear of vegetable gardens and overland flow paths.");
+    }
+  }
+
+  if (inp.is_existing_system_upgrade) {
+    const exTank = Number(inp.existing_tank_capacity_l || 0);
+    const exLaa = Number(inp.existing_laa_area_m2 || 0);
+    const tankOk = exTank >= model.septic_tank_min_l;
+    const laaOk = exLaa >= model.required_laa_m2;
+    const deltaLaa = Math.max(0, Math.round((model.required_laa_m2 - exLaa) * 10) / 10);
+    add("UPG-TANK", "Treatment", "Existing Septic Tank Capacity vs Proposed Load", `Existing: ${exTank} L (Ref: ${inp.existing_s68_approval_ref || "Verify Council s68"}) vs Min: ${model.septic_tank_min_l} L`, `>= ${model.septic_tank_min_l} L + structural baffle integrity`, "LCC Strategy 2013 Part B s2.0 (Alterations / Additions)", tankOk ? "PASS" : "LIMITATION", tankOk ? null : `Install supplementary tank or upgrade septic capacity by ${model.septic_tank_min_l - exTank} L; pump out & inspect existing baffles.`);
+    add("UPG-LAA", "Land Application", "Existing LAA Area vs Proposed Required LAA", `Existing: ${exLaa.toFixed(1)} m² vs Required: ${model.required_laa_m2.toFixed(1)} m² (Deficit: ${deltaLaa.toFixed(1)} m²)`, `>= ${model.required_laa_m2.toFixed(1)} m² + 100% reserve area`, "LCC Strategy 2013 Part B s2.0 (Existing System Upgrade)", laaOk ? "PASS" : "LIMITATION", laaOk ? null : `Extend land application area by minimum ${deltaLaa.toFixed(1)} m² (or install new dedicated secondary LAA) and confirm existing trenches show no hydraulic surcharge.`);
   }
 
   if (isEta) {
@@ -816,7 +841,10 @@ export function auditLismoreComplianceJS(inp, spatial, model, rules) {
   const requiresCidp = !isEta;
   if (sp.drinking_water_catchment) {
     departures.push("Property lies within a mapped Drinking Water Catchment — Rous Water On-site Wastewater Management Guidelines (2008) apply.");
-    add("PLAN-DWC", "Planning", "Drinking Water Catchment", "Mapped Inside Catchment", "Comply with Rous Water Guidelines (2008)", "LCC Strategy 2013 Part B s1.1 & s5.1", "LIMITATION", "Include Rous Water Guidelines risk assessment and enhanced pathogen/nutrient barriers.");
+    add("PLAN-DWC", "Planning", "Drinking Water Catchment (Rous Water)", "Mapped Inside Catchment", "Comply with Rous Water Guidelines (2008) & LEP Cl. 6.4", "LCC Strategy 2013 Part B s1.1 & s5.1", "LIMITATION", "Include Rous Water Guidelines risk assessment, neutral-or-beneficial water quality effect (NorBE) verification, and Council/Rous County Council referral check.");
+    add("ROUS-TRT", "Treatment", "Rous Water Pathogen & Nutrient Barrier", `${trtLabel} (${model.n_removal_pct}% N removal)`, "Secondary treatment + enhanced nutrient/pathogen barrier (disinfection or >=5-day reed bed + subsurface/ETA)", "Rous Water On-site Wastewater Guidelines (2008) s4.2", isSecondary ? "PASS" : "FAIL", isSecondary ? null : "Primary septic alone is unacceptable inside a public drinking water catchment; upgrade to secondary treatment + enhanced pathogen/nutrient barrier.");
+    const streamD = se.dist_perennial_watercourse_m;
+    add("ROUS-BUF", "Buffers", "Rous Water Catchment Watercourse Buffer", `Stream: ${streamD ?? "Verify"} m | Gully: ${se.dist_gully_m ?? "Verify"} m`, ">= 100 m drinking-water tributary / >= 40 m drainage depression + downslope vegetated uptake strip", "Rous Water Guidelines (2008) Table 2", streamD == null || Number(streamD) >= 100 ? "PASS" : "LIMITATION", "Maintain dense downslope perennial vegetation filter strip and zero wet-weather surface surcharge.");
   } else {
     add("PLAN-DWC", "Planning", "Drinking Water Catchment", "Outside mapped catchment", "Rous Water Guidelines if inside", "LCC Strategy 2013 Part B s1.1", "PASS");
   }
@@ -901,7 +929,7 @@ function aspectToBearingDeg(aspectStr) {
 
 export function renderCadLayoutSvg(inp, model) {
   const tr = model.trench_layout;
-  const hasRb = inp.treatment_system === "secondary_reed_bed";
+  const hasRb = inp.treatment_system === "secondary_reed_bed" || inp.treatment_system === "composting_toilet_greywater";
   const isIrrig = inp.land_application_type !== "eta_beds";
   const W = 740;
   const cx = W / 2;
