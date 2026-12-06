@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="/consulting/styles/ftf.css?v=24" />
+  <link rel="stylesheet" href="/consulting/styles/ftf.css?v=25" />
   <script>
     // Apply saved theme immediately before paint to prevent light/dark flash
     (function () {
@@ -317,6 +317,16 @@
               <option value="water_tank">Water Tank / Bore</option>
               <option value="swale">Diversion Swale</option>
               <option value="tree">Significant Tree</option>
+              <option value="koala_food_tree">Koala Food Tree (PKFT)</option>
+              <option value="vmp_zone">VMP Restoration Zone</option>
+              <option value="bio_buffer">Ch. 11 Bio-Buffer (30m)</option>
+              <option value="photopoint">VMP Photopoint</option>
+              <option value="sediment_fence">Silt Fence (SD 6-8)</option>
+              <option value="diversion_bank">Clean-Water Diversion</option>
+              <option value="stabilised_entry">Stabilised Access (SD 7-1)</option>
+              <option value="stockpile">Bunded Stockpile (SD 4-1)</option>
+              <option value="sediment_basin">Sediment Basin (SD 6-4)</option>
+              <option value="concrete_washout">Concrete Washout Bay</option>
               <option value="custom">Site Feature</option>
             </select>
 
@@ -746,8 +756,9 @@
             <p>Independent DA planning workbench — automatically reads GIS overlays, photos, vault docs &amp; linked OSSM sizing.</p>
           </div>
           <div class="report-subtabs" role="tablist" aria-label="SEE report sections">
-            <button type="button" class="report-subtab-btn active" data-subtab="panel-see-plan">Proposal, LEP &amp; DCP</button>
-            <button type="button" class="report-subtab-btn" data-subtab="panel-see-export">Draft &amp; Export (.DOCX)</button>
+            <button type="button" class="report-subtab-btn active" data-subtab="panel-see-plan">1. Proposal &amp; Controls</button>
+            <button type="button" class="report-subtab-btn" data-subtab="panel-see-matrix">2. Live LEP/DCP &amp; Maps</button>
+            <button type="button" class="report-subtab-btn" data-subtab="panel-see-export">3. Draft &amp; Export (.DOCX)</button>
           </div>
         </div>
 
@@ -819,6 +830,7 @@
               <div class="grid-3" style="gap:8px; margin-top:10px;">
                 <div class="field" style="margin:0;"><label style="font-size:0.72rem;">Front Setback (m)</label><input id="seeSetbackFront" type="number" step="1" min="0" placeholder="15m local / 28m RMS" /></div>
                 <div class="field" style="margin:0;"><label style="font-size:0.72rem;">Side Setback (m)</label><input id="seeSetbackSide" type="number" step="1" min="0" placeholder="e.g. 10" /></div>
+                <div class="field" style="margin:0;"><label style="font-size:0.72rem;">Rear Setback (m)</label><input id="seeSetbackRear" type="number" step="1" min="0" placeholder="e.g. 15" /></div>
                 <div class="field" style="margin:0;"><label style="font-size:0.72rem;">Road Class (Ch. 1)</label>
                   <select id="seeRoadClass">
                     <option value="local">Local Road (15 m rural)</option>
@@ -839,6 +851,8 @@
                 <div class="field" style="margin:0;"><label style="font-size:0.72rem;">Dwelling Separation (m)</label><input id="seeDualDist" type="number" step="5" min="0" placeholder="<=100m RU1 / <=80m R5" /></div>
                 <div class="field" style="margin:0;"><label style="font-size:0.72rem;">Native Veg Clearing (ha)</label><input id="seeClearingHa" type="number" step="0.05" min="0" value="0" /></div>
                 <div class="field" style="margin:0;"><label style="font-size:0.72rem;">Subdivision Lots</label><input id="seeSubLots" type="number" min="1" value="2" /></div>
+                <div class="field" style="margin:0;"><label style="font-size:0.72rem;">Dist. to Cattle Dip (m)</label><input id="seeCattleDipDist" type="number" step="10" min="0" placeholder="> 200 m clear" /></div>
+                <div class="field" style="margin:0;"><label style="font-size:0.72rem;">Cl. 4.2B Entitlement Basis</label><input id="seeEntBasis" placeholder="e.g. Existing holding / prior consent" /></div>
               </div>
               <div class="grid-2" style="gap:8px; margin-top:8px;">
                 <label style="display:flex; align-items:center; gap:6px; font-size:0.78rem; font-weight:600;"><input id="seeSharedAccess" type="checkbox" checked style="width:auto;" /> Shared Vehicular Access (Cl. 4.2C / 6.7)</label>
@@ -848,12 +862,40 @@
                 <label style="display:flex; align-items:center; gap:6px; font-size:0.78rem; font-weight:600;"><input id="seeNewCrossover" type="checkbox" style="width:auto;" /> New / Upgraded Driveway Crossover (s.138)</label>
               </div>
             </details>
+
+            <details style="margin-top:10px; border:1px solid var(--border); border-radius:9px; padding:10px 12px; background:var(--surface-alt);">
+              <summary style="cursor:pointer; font-weight:700; font-size:0.84rem; color:var(--heading);">
+                Essential Services (Cl. 6.9) &amp; DCP Ch. 15 Waste Plan (SWMMP)
+              </summary>
+              <div style="margin-top:10px;">
+                <div class="field"><label style="font-size:0.74rem;">Water Supply &amp; 20,000 L Firefighting Reserve</label><input id="seeWaterSupply" value="On-site rainwater harvesting tanks (minimum 45,000 L domestic + dedicated 20,000 L static bushfire reserve where applicable)" /></div>
+                <div class="field"><label style="font-size:0.74rem;">Electricity &amp; Telecommunications</label><input id="seeElecComms" value="Connection to existing rural electricity supply / off-grid solar battery system and wireless telecommunications" /></div>
+                <div class="field"><label style="font-size:0.74rem;">Heritage &amp; Aboriginal Cultural Check (Cl. 5.10)</label><input id="seeHeritageCheck" value="No mapped heritage items on site; standard unexpected finds protocol adopted for all earthworks" /></div>
+                <div class="field"><label style="font-size:0.74rem;">SWMMP — Demolition / Clearing Waste</label><input id="seeSwmmpDemo" value="No significant demolition proposed; any minor green waste chipped/mulched on site." /></div>
+                <div class="field"><label style="font-size:0.74rem;">SWMMP — Construction Waste</label><input id="seeSwmmpConst" value="Segregated on-site skip bins for timber, metal, cardboard &amp; concrete; lawful disposal at Lismore Recycling &amp; Recovery Centre." /></div>
+                <div class="field" style="margin:0;"><label style="font-size:0.74rem;">SWMMP — Ongoing Operational Waste</label><input id="seeSwmmpOngoing" value="Lismore City Council 3-bin kerbside/rural collection (or transfer station drop-off) plus on-site organic composting." /></div>
+              </div>
+            </details>
           </div>
         </div>
 
         <div class="ws-step-footer">
           <button type="button" class="btn btn-outline btn-sm" data-goto="panel-hub">← Shared Project Hub</button>
-          <button type="button" class="btn btn-primary" data-goto="panel-see-export">Next: Draft &amp; Export SEE (.DOCX) →</button>
+          <button type="button" class="btn btn-primary" data-goto="panel-see-matrix">Next: Live LEP/DCP Matrix &amp; Maps →</button>
+        </div>
+      </div>
+
+      <div id="panel-see-matrix" class="report-subpanel">
+        <div class="card" style="margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <h3 style="margin:0;">Live Lismore LEP 2012, DCP Part A/B &amp; SEPP Compliance Scorecard</h3>
+            <div id="seeLivePathwayBox" style="font-size:0.82rem; font-weight:600;"></div>
+          </div>
+          <div id="seeLiveMatrixBox" class="table-scroll"></div>
+        </div>
+        <div class="ws-step-footer">
+          <button type="button" class="btn btn-outline btn-sm" data-goto="panel-see-plan">← 1. Proposal &amp; Controls</button>
+          <button type="button" class="btn btn-primary" data-goto="panel-see-export">Next: 3. Draft &amp; Export SEE (.DOCX) →</button>
         </div>
       </div>
 
@@ -937,14 +979,14 @@
       <section id="panel-report-secp" class="tab-panel">
         <div class="report-tab-header">
           <div>
-            <span class="badge badge-info">NSW Blue Book Vol. 1 · Lismore DCP Ch. 22 · Northern Rivers Spec D7</span>
+            <span class="badge badge-info">NSW Blue Book Vol. 1 · POEO Act s.120 · Lismore DCP Ch. 22 · Spec D7</span>
             <h2>Soil &amp; Erosion Control Plan (ESCP / SWMP)</h2>
-            <p>Deterministic RUSLE soil loss calculation, &lt;2,500 m² ESCP vs &ge;2,500 m² SWMP tiering &amp; sediment basin sizer.</p>
+            <p>Deterministic RUSLE soil loss calculation, Blue Book SD 6-8/7-1/5-5/6-4 details &amp; GIS map embedding.</p>
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button id="btnSyncSecpFromHub" type="button" class="btn btn-outline btn-sm">↻ Sync Soils &amp; Earthworks from OSSM/SEE</button>
-            <button id="btnCompileSecp" type="button" class="btn btn-accent btn-sm">Compile SECP .DOCX</button>
-            <button id="btnDownloadSecp" type="button" class="btn btn-primary btn-sm" style="display:none;">Download SECP .DOCX</button>
+          <div class="report-subtabs" role="tablist" aria-label="SECP report sections">
+            <button type="button" class="report-subtab-btn active" data-subtab="panel-secp-inputs">1. Inputs &amp; Sync</button>
+            <button type="button" class="report-subtab-btn" data-subtab="panel-secp-diagrams">2. Diagrams &amp; Maps</button>
+            <button type="button" class="report-subtab-btn" data-subtab="panel-secp-export">3. Draft &amp; Export</button>
           </div>
         </div>
 
@@ -955,21 +997,25 @@
           <div class="kpi"><div class="kpi-label">Silt Fence &amp; Soil</div><div class="kpi-value" id="secpKpiFence" style="font-size:1.05rem;">—</div><div class="kpi-sub">Blue Book SD 6-8</div></div>
         </div>
 
-        <div class="grid-2">
+        <div id="panel-secp-inputs" class="report-subpanel active">
+          <div class="spec-sync-bar">
+            <span>Auto-Sync available: Pulls Disturbed Area from SEE, Slope/Morand/Emerson Class from OSSM, and Creek Distance from NSW GIS.</span>
+            <button id="btnSyncSecpFromHub" type="button" class="btn btn-primary btn-sm">↻ Sync Soils &amp; Earthworks</button>
+          </div>
           <div class="card">
             <h3 style="margin-top:0;">Site Earthworks, Slope &amp; RUSLE Parameters</h3>
-            <div class="grid-2" style="gap:10px;">
-              <div class="field" style="grid-column:1/-1;"><label>Report Cover Title</label><input id="secpTitle" value="Proposed Rural Works — Soil &amp; Erosion Control Plan" /></div>
+            <div class="grid-3" style="gap:10px;">
+              <div class="field" style="grid-column:span 2;"><label>Report Cover Title</label><input id="secpTitle" value="Proposed Rural Works — Soil &amp; Erosion Control Plan" /></div>
               <div class="field"><label>Disturbed Area (m²)</label><input id="secpDisturbed" type="number" step="50" min="10" value="600" /></div>
               <div class="field"><label>Site Slope (%)</label><input id="secpSlope" type="number" step="0.5" min="0.5" max="60" value="7" /></div>
               <div class="field"><label>Slope Length (m)</label><input id="secpSlopeLen" type="number" step="5" min="5" value="40" /></div>
               <div class="field"><label>Emerson Dispersion Class (1–4)</label><input id="secpEmerson" type="number" min="1" max="4" value="2" /></div>
               <div class="field"><label>Rainfall Erosivity R (Lismore 4500–6000)</label><input id="secpRainfallR" type="number" step="100" value="5200" /></div>
               <div class="field"><label>Distance to Waterway (m)</label><input id="secpWaterDist" type="number" step="5" min="0" value="60" /></div>
-              <div class="field" style="grid-column:1/-1;"><label>Soil Texture Description</label><input id="secpSoilLabel" value="Red Ferrosol / Strongly Structured Clay Loam" /></div>
+              <div class="field"><label>Soil Texture Description</label><input id="secpSoilLabel" value="Red Ferrosol / Strongly Structured Clay Loam" /></div>
               <div class="field" style="grid-column:1/-1;"><label>Receiving Waterway / Catchment</label><input id="secpWaterway" value="Local unnamed drainage line / Wilsons River catchment" /></div>
             </div>
-            <div class="grid-2" style="gap:6px; margin-top:6px;">
+            <div class="grid-3" style="gap:8px; margin-top:8px;">
               <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600;"><input id="secpCtlAccess" type="checkbox" checked style="width:auto;" /> Stabilised Access Pad (SD 7-1)</label>
               <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600;"><input id="secpCtlFence" type="checkbox" checked style="width:auto;" /> Sediment Fencing (SD 6-8)</label>
               <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600;"><input id="secpCtlDivert" type="checkbox" checked style="width:auto;" /> Clean-Water Diversion (SD 5-5)</label>
@@ -977,16 +1023,57 @@
               <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600;"><input id="secpCtlWashout" type="checkbox" checked style="width:auto;" /> Bunded Concrete Washout</label>
             </div>
           </div>
+          <div class="ws-step-footer">
+            <button type="button" class="btn btn-outline btn-sm" data-goto="panel-hub">← Shared Project Hub</button>
+            <button type="button" class="btn btn-primary" data-goto="panel-secp-diagrams">Next: 2. Diagrams &amp; Maps →</button>
+          </div>
+        </div>
 
+        <div id="panel-secp-diagrams" class="report-subpanel">
+          <div class="grid-2" style="gap:14px;">
+            <div class="card">
+              <div class="kpi-label" style="margin-bottom:6px;">Figure 1 — RUSLE Soil Loss &amp; Basin Trigger (SECP-CHART-01 · Click to Zoom)</div>
+              <div class="drawing-frame" id="prevSecpChart" data-zoom-title="SECP RUSLE Soil Loss Analysis (SECP-CHART-01)"></div>
+            </div>
+            <div class="card">
+              <div class="kpi-label" style="margin-bottom:6px;">Figure 2 — NSW Blue Book Standard Construction Details (SECP-DET-01)</div>
+              <div class="drawing-frame" id="prevSecpDetails" data-zoom-title="NSW Blue Book Standard Details (SECP-DET-01)"></div>
+            </div>
+            <div class="card" style="grid-column:1/-1;">
+              <div class="kpi-label" style="margin-bottom:6px;">Figure 3 — GDA2020 Site Topography &amp; Drainage Corridor Map (SECP-GIS-01 · Drop Silt Fence/Basin Pins in Hub!)</div>
+              <div class="drawing-frame" id="prevSecpGisMap" data-zoom-title="SECP GIS Topography & Drainage Map (SECP-GIS-01)"></div>
+            </div>
+          </div>
+          <div class="ws-step-footer">
+            <button type="button" class="btn btn-outline btn-sm" data-goto="panel-secp-inputs">← 1. Inputs &amp; Sync</button>
+            <button type="button" class="btn btn-primary" data-goto="panel-secp-export">Next: 3. Draft &amp; Export (.DOCX) →</button>
+          </div>
+        </div>
+
+        <div id="panel-secp-export" class="report-subpanel">
           <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
-              <h3 style="margin:0;">✨ Gemini SECP Narrative &amp; Export Console</h3>
-              <button id="btnAiDraftSecp" type="button" class="btn btn-primary btn-sm">Draft SECP with Gemini</button>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+              <div>
+                <h3 style="margin:0;">Draft &amp; Compile Council SECP / SWMP (.DOCX)</h3>
+                <p style="margin:2px 0 0; font-size:0.82rem; color:var(--muted);">Automatically embeds SECP-CHART-01, SECP-DET-01, GDA2020 GIS maps, RUSLE table, Blue Book schedule &amp; site photos.</p>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button id="btnAiDraftSecp" type="button" class="btn btn-outline btn-sm">✨ Draft Prose with Gemini</button>
+                <button id="btnCompileSecp" type="button" class="btn btn-accent btn-sm">Compile SECP .DOCX</button>
+                <button id="btnDownloadSecp" type="button" class="btn btn-primary btn-sm" style="display:none;">Download .DOCX</button>
+                <button id="btnArchiveSecpR2" type="button" class="btn btn-outline btn-sm" disabled>Save to R2</button>
+              </div>
             </div>
             <div id="secpAiStatus" style="font-size:0.8rem; color:var(--muted); margin-bottom:8px;"></div>
-            <div class="field"><label>Executive Summary</label><textarea id="secpNarExec" rows="4" placeholder="Optional custom executive summary (auto-generated if left blank)..."></textarea></div>
-            <div class="field"><label>Erosion &amp; Sediment Control Strategy</label><textarea id="secpNarStrategy" rows="4" placeholder="Site-specific staging, wet-weather hold points, and stabilisation strategy..."></textarea></div>
-            <div id="secpLog" class="console-box" style="margin-top:10px;">Ready to compile Council-ready SECP / SWMP (.DOCX) with RUSLE table &amp; GIS maps.</div>
+            <div class="grid-2" style="gap:10px;">
+              <div class="field"><label>Executive Summary</label><textarea id="secpNarExec" rows="4" placeholder="Optional custom executive summary (auto-generated if left blank)..."></textarea></div>
+              <div class="field"><label>Erosion &amp; Sediment Control Strategy</label><textarea id="secpNarStrategy" rows="4" placeholder="Site-specific staging, wet-weather hold points, and stabilisation strategy..."></textarea></div>
+            </div>
+            <div id="secpLog" class="console-box" style="margin-top:10px;">Ready to compile Council-ready SECP / SWMP (.DOCX) with embedded Blue Book diagrams &amp; GIS maps.</div>
+          </div>
+          <div class="ws-step-footer">
+            <button type="button" class="btn btn-outline btn-sm" data-goto="panel-secp-diagrams">← 2. Diagrams &amp; Maps</button>
+            <button type="button" class="btn btn-outline btn-sm" data-goto="panel-dashboard">Return to Dashboard</button>
           </div>
         </div>
       </section>
@@ -997,14 +1084,14 @@
       <section id="panel-report-vmp" class="tab-panel">
         <div class="report-tab-header">
           <div>
-            <span class="badge badge-pass">Lismore DCP Part A Ch. 14 &amp; Ch. 11 Bio-Buffers · Big Scrub Restoration</span>
+            <span class="badge badge-pass">Lismore DCP Part A Ch. 14 &amp; Ch. 11 · Biosecurity Act 2015 · BC Act 2016</span>
             <h2>Vegetation Management Plan (VMP)</h2>
-            <p>Multi-zone revegetation stem calculator, Northern Rivers weed control matrix, APZ guardrail &amp; 5-year KPI schedule.</p>
+            <p>Multi-zone revegetation stem calculator, Big Scrub weed matrix, planting cross-section &amp; 5-year KPI chart.</p>
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button id="btnAddVmpZone" type="button" class="btn btn-outline btn-sm">+ Add Management Zone</button>
-            <button id="btnCompileVmp" type="button" class="btn btn-accent btn-sm">Compile VMP .DOCX</button>
-            <button id="btnDownloadVmp" type="button" class="btn btn-primary btn-sm" style="display:none;">Download VMP .DOCX</button>
+          <div class="report-subtabs" role="tablist" aria-label="VMP report sections">
+            <button type="button" class="report-subtab-btn active" data-subtab="panel-vmp-inputs">1. Zones &amp; Species</button>
+            <button type="button" class="report-subtab-btn" data-subtab="panel-vmp-diagrams">2. Diagrams &amp; Maps</button>
+            <button type="button" class="report-subtab-btn" data-subtab="panel-vmp-export">3. Draft &amp; Export</button>
           </div>
         </div>
 
@@ -1014,41 +1101,85 @@
           <div class="kpi"><div class="kpi-label">Hardwood Mulch Allowance</div><div class="kpi-value" id="vmpKpiMulch">12 m³</div><div class="kpi-sub">100 mm ring depth</div></div>
         </div>
 
-        <div class="card" style="margin-bottom:14px;">
-          <div class="grid-3" style="gap:10px;">
-            <div class="field" style="grid-column:span 2;"><label>VMP Report Title</label><input id="vmpTitle" value="Vegetation Management Plan — Native Restoration &amp; Weed Control" /></div>
-            <div class="field"><label>Statutory Trigger</label>
-              <select id="vmpTrigger">
-                <option value="dcp_ch14_clearing_offset">DCP Ch. 14 Clearing / Offset</option>
-                <option value="dcp_ch11_biological_buffer">DCP Ch. 11 Agricultural Bio-Buffer (30 m)</option>
-                <option value="riparian_corridor_restoration">Riparian / 50 m Creek Corridor</option>
-                <option value="lep_6_8_rural_landsharing">LEP Cl. 6.8 Rural Landsharing Community</option>
-                <option value="kpom_koala_offset">KPoM Koala Food Tree Offset</option>
-              </select>
+        <div id="panel-vmp-inputs" class="report-subpanel active">
+          <div class="card" style="margin-bottom:14px;">
+            <div class="grid-3" style="gap:10px;">
+              <div class="field" style="grid-column:span 2;"><label>VMP Report Title</label><input id="vmpTitle" value="Vegetation Management Plan — Native Restoration &amp; Weed Control" /></div>
+              <div class="field"><label>Statutory Trigger</label>
+                <select id="vmpTrigger">
+                  <option value="dcp_ch14_clearing_offset">DCP Ch. 14 Clearing / Offset</option>
+                  <option value="dcp_ch11_biological_buffer">DCP Ch. 11 Agricultural Bio-Buffer (30 m)</option>
+                  <option value="riparian_corridor_restoration">Riparian / 50 m Creek Corridor</option>
+                  <option value="lep_6_8_rural_landsharing">LEP Cl. 6.8 Rural Landsharing Community</option>
+                  <option value="kpom_koala_offset">KPoM Koala Food Tree Offset</option>
+                </select>
+              </div>
+              <div class="field"><label>Maintenance Term (Years)</label><input id="vmpYears" type="number" min="3" max="10" value="5" /></div>
+              <div class="field"><label>Linked KPoM Offset Trees (Auto-Synced)</label><input id="vmpLinkedKpom" type="number" min="0" value="0" /></div>
+              <div class="field"><label>Bushfire APZ Setback (m)</label><input id="vmpApzDist" type="number" min="0" value="0" /></div>
             </div>
-            <div class="field"><label>Maintenance Term (Years)</label><input id="vmpYears" type="number" min="3" max="10" value="5" /></div>
-            <div class="field"><label>Linked KPoM Offset Trees (Auto-Synced)</label><input id="vmpLinkedKpom" type="number" min="0" value="0" /></div>
-            <div class="field"><label>Bushfire APZ Setback (m)</label><input id="vmpApzDist" type="number" min="0" value="0" /></div>
+            <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600; margin-top:4px;">
+              <input id="vmpApzPresent" type="checkbox" style="width:auto;" /> Enforce RFS PBP 2019 Bushfire APZ Exclusion Guardrail (No infill planting inside APZ)
+            </label>
           </div>
-          <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600; margin-top:4px;">
-            <input id="vmpApzPresent" type="checkbox" style="width:auto;" /> Enforce RFS PBP 2019 Bushfire APZ Exclusion Guardrail (No infill planting inside APZ)
-          </label>
-        </div>
-
-        <div class="grid-2">
           <div class="card">
-            <h3 style="margin-top:0;">Management Zones &amp; Stem Density</h3>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+              <h3 style="margin:0;">Management Zones &amp; Stem Density</h3>
+              <button id="btnAddVmpZone" type="button" class="btn btn-outline btn-sm">+ Add Management Zone</button>
+            </div>
             <div id="vmpZonesBox"></div>
           </div>
+          <div class="ws-step-footer">
+            <button type="button" class="btn btn-outline btn-sm" data-goto="panel-hub">← Shared Project Hub</button>
+            <button type="button" class="btn btn-primary" data-goto="panel-vmp-diagrams">Next: 2. Diagrams &amp; Maps →</button>
+          </div>
+        </div>
+
+        <div id="panel-vmp-diagrams" class="report-subpanel">
+          <div class="grid-2" style="gap:14px;">
+            <div class="card">
+              <div class="kpi-label" style="margin-bottom:6px;">Figure 1 — Revegetation Stratum &amp; APZ Cross-Section (VMP-DET-01)</div>
+              <div class="drawing-frame" id="prevVmpDetails" data-zoom-title="VMP Planting Stratum & Bio-Buffer Cross-Section (VMP-DET-01)"></div>
+            </div>
+            <div class="card">
+              <div class="kpi-label" style="margin-bottom:6px;">Figure 2 — 5-Year Weed Reduction &amp; Survival KPI Chart (VMP-CHART-01)</div>
+              <div class="drawing-frame" id="prevVmpChart" data-zoom-title="VMP 5-Year Restoration KPI Chart (VMP-CHART-01)"></div>
+            </div>
+            <div class="card" style="grid-column:1/-1;">
+              <div class="kpi-label" style="margin-bottom:6px;">Figure 3 — GDA2020 Whole-Parcel Vegetation Corridor Map (VMP-GIS-01 · Drop VMP/Bio-Buffer/Photopoint Pins in Hub!)</div>
+              <div class="drawing-frame" id="prevVmpGisMap" data-zoom-title="VMP Site Corridor Map (VMP-GIS-01)"></div>
+            </div>
+          </div>
+          <div class="ws-step-footer">
+            <button type="button" class="btn btn-outline btn-sm" data-goto="panel-vmp-inputs">← 1. Zones &amp; Species</button>
+            <button type="button" class="btn btn-primary" data-goto="panel-vmp-export">Next: 3. Draft &amp; Export (.DOCX) →</button>
+          </div>
+        </div>
+
+        <div id="panel-vmp-export" class="report-subpanel">
           <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
-              <h3 style="margin:0;">✨ Gemini VMP Narrative &amp; Export</h3>
-              <button id="btnAiDraftVmp" type="button" class="btn btn-primary btn-sm">Draft VMP with Gemini</button>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+              <div>
+                <h3 style="margin:0;">Draft &amp; Compile Vegetation Management Plan (.DOCX)</h3>
+                <p style="margin:2px 0 0; font-size:0.82rem; color:var(--muted);">Embeds VMP-DET-01, VMP-CHART-01, GDA2020 maps, Northern Rivers weed matrix &amp; 5-year Council KPI schedule.</p>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button id="btnAiDraftVmp" type="button" class="btn btn-outline btn-sm">✨ Draft Prose with Gemini</button>
+                <button id="btnCompileVmp" type="button" class="btn btn-accent btn-sm">Compile VMP .DOCX</button>
+                <button id="btnDownloadVmp" type="button" class="btn btn-primary btn-sm" style="display:none;">Download .DOCX</button>
+                <button id="btnArchiveVmpR2" type="button" class="btn btn-outline btn-sm" disabled>Save to R2</button>
+              </div>
             </div>
             <div id="vmpAiStatus" style="font-size:0.8rem; color:var(--muted); margin-bottom:8px;"></div>
-            <div class="field"><label>Executive Summary</label><textarea id="vmpNarExec" rows="4"></textarea></div>
-            <div class="field"><label>Restoration &amp; Planting Methodology</label><textarea id="vmpNarMethod" rows="4"></textarea></div>
-            <div id="vmpLog" class="console-box" style="margin-top:10px;">Ready to compile Council-ready Vegetation Management Plan (.DOCX).</div>
+            <div class="grid-2" style="gap:10px;">
+              <div class="field"><label>Executive Summary</label><textarea id="vmpNarExec" rows="4"></textarea></div>
+              <div class="field"><label>Restoration &amp; Planting Methodology</label><textarea id="vmpNarMethod" rows="4"></textarea></div>
+            </div>
+            <div id="vmpLog" class="console-box" style="margin-top:10px;">Ready to compile Council-ready Vegetation Management Plan (.DOCX) with embedded diagrams.</div>
+          </div>
+          <div class="ws-step-footer">
+            <button type="button" class="btn btn-outline btn-sm" data-goto="panel-vmp-diagrams">← 2. Diagrams &amp; Maps</button>
+            <button type="button" class="btn btn-outline btn-sm" data-goto="panel-dashboard">Return to Dashboard</button>
           </div>
         </div>
       </section>
@@ -1061,12 +1192,12 @@
           <div>
             <span class="badge badge-warn">Lismore CKPoM (2013) South-East Lismore · SEPP Biodiversity &amp; Conservation Ch. 4</span>
             <h2>Koala Plan of Management (KPoM)</h2>
-            <p>Auto-routes CKPoM vs Koala SEPP, tracks Preferred Koala Food Trees (DBH), calculates s4.5 offsets &amp; syncs to VMP.</p>
+            <p>Auto-routes CKPoM vs Koala SEPP, calculates s4.5 DBH offsets, generates koala-safe design diagrams &amp; syncs to VMP.</p>
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button id="btnAddKpomTree" type="button" class="btn btn-outline btn-sm">+ Add Surveyed Tree</button>
-            <button id="btnCompileKpom" type="button" class="btn btn-accent btn-sm">Compile KPoM .DOCX</button>
-            <button id="btnDownloadKpom" type="button" class="btn btn-primary btn-sm" style="display:none;">Download KPoM .DOCX</button>
+          <div class="report-subtabs" role="tablist" aria-label="KPoM report sections">
+            <button type="button" class="report-subtab-btn active" data-subtab="panel-kpom-inputs">1. PKFT Survey &amp; Safeguards</button>
+            <button type="button" class="report-subtab-btn" data-subtab="panel-kpom-diagrams">2. Diagrams &amp; Maps</button>
+            <button type="button" class="report-subtab-btn" data-subtab="panel-kpom-export">3. Draft &amp; Export</button>
           </div>
         </div>
 
@@ -1076,58 +1207,103 @@
           <div class="kpi"><div class="kpi-label">CKPoM s4.5 Offsets</div><div class="kpi-value" id="kpomKpiOffsets" style="font-size:1.15rem;">0 PKFTs</div><div class="kpi-sub">Auto-synced to VMP tab</div></div>
         </div>
 
-        <div class="card" style="margin-bottom:14px;">
-          <div class="grid-4" style="gap:10px;">
-            <div class="field" style="grid-column:span 2;"><label>KPoM Report Title</label><input id="kpomTitle" value="Koala Plan of Management &amp; Preferred Food Tree Assessment" /></div>
-            <div class="field"><label>Statutory Pathway</label>
-              <select id="kpomPathwayOverride">
-                <option value="auto">Auto-Detect from Live NSW GIS Locality</option>
-                <option value="true">Force South-East Lismore CKPoM (2013)</option>
-                <option value="false">Force SEPP Biodiversity Ch. 4 (Outside CKPoM)</option>
-              </select>
+        <div id="panel-kpom-inputs" class="report-subpanel active">
+          <div class="card" style="margin-bottom:14px;">
+            <div class="grid-4" style="gap:10px;">
+              <div class="field" style="grid-column:span 2;"><label>KPoM Report Title</label><input id="kpomTitle" value="Koala Plan of Management &amp; Preferred Food Tree Assessment" /></div>
+              <div class="field"><label>Statutory Pathway</label>
+                <select id="kpomPathwayOverride">
+                  <option value="auto">Auto-Detect from Live NSW GIS Locality</option>
+                  <option value="true">Force South-East Lismore CKPoM (2013)</option>
+                  <option value="false">Force SEPP Biodiversity Ch. 4 (Outside CKPoM)</option>
+                </select>
+              </div>
+              <div class="field"><label>Habitat Class</label>
+                <select id="kpomHabitatClass">
+                  <option value="Primary Koala Habitat">Primary Koala Habitat</option>
+                  <option value="Secondary Koala Habitat" selected>Secondary Koala Habitat</option>
+                  <option value="Scattered Paddock Trees">Scattered Paddock Trees</option>
+                  <option value="Cleared / Non-Habitat">Cleared / Non-Habitat</option>
+                </select>
+              </div>
+              <div class="field"><label>Contiguous Native Veg (ha)</label><input id="kpomContigHa" type="number" step="0.1" min="0" value="0.5" /></div>
             </div>
-            <div class="field"><label>Habitat Class</label>
-              <select id="kpomHabitatClass">
-                <option value="Primary Koala Habitat">Primary Koala Habitat</option>
-                <option value="Secondary Koala Habitat" selected>Secondary Koala Habitat</option>
-                <option value="Scattered Paddock Trees">Scattered Paddock Trees</option>
-                <option value="Cleared / Non-Habitat">Cleared / Non-Habitat</option>
-              </select>
+            <div style="display:flex; gap:14px; flex-wrap:wrap; margin-top:6px;">
+              <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600;"><input id="kpomFencing" type="checkbox" checked style="width:auto;" /> Koala-Friendly Fencing (&ge;300 mm gap)</label>
+              <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600;"><input id="kpomDogs" type="checkbox" checked style="width:auto;" /> Domestic Dog Night Containment</label>
+              <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600;"><input id="kpomPool" type="checkbox" style="width:auto;" /> Pool Escape Rope</label>
+              <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600;"><input id="kpomDriveway" type="checkbox" checked style="width:auto;" /> &le;20 km/h Driveway Signage</label>
+              <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600;"><input id="kpomSpotter" type="checkbox" checked style="width:auto;" /> Pre-Clearing Spotter-Catcher</label>
             </div>
-            <div class="field"><label>Contiguous Native Veg (ha)</label><input id="kpomContigHa" type="number" step="0.1" min="0" value="0.5" /></div>
           </div>
-          <div style="display:flex; gap:14px; flex-wrap:wrap; margin-top:6px;">
-            <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600;"><input id="kpomFencing" type="checkbox" checked style="width:auto;" /> Koala-Friendly Fencing (&ge;300 mm gap)</label>
-            <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600;"><input id="kpomDogs" type="checkbox" checked style="width:auto;" /> Domestic Dog Night Containment</label>
-            <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600;"><input id="kpomPool" type="checkbox" style="width:auto;" /> Pool Escape Rope</label>
-            <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600;"><input id="kpomDriveway" type="checkbox" checked style="width:auto;" /> &le;20 km/h Driveway Signage</label>
-            <label style="display:flex; align-items:center; gap:6px; font-size:0.8rem; font-weight:600;"><input id="kpomSpotter" type="checkbox" checked style="width:auto;" /> Pre-Clearing Spotter-Catcher</label>
+
+          <datalist id="pkftSpeciesList">
+            <option value="Eucalyptus tereticornis (Forest Red Gum)"></option>
+            <option value="Eucalyptus microcorys (Tallowwood)"></option>
+            <option value="Eucalyptus robusta (Swamp Mahogany)"></option>
+            <option value="Eucalyptus propinqua (Small-fruited Grey Gum)"></option>
+            <option value="Eucalyptus tindaliae (Tindale's Stringybark)"></option>
+            <option value="Eucalyptus siderophloia (Northern Grey Ironbark)"></option>
+          </datalist>
+
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+              <h3 style="margin:0;">Preferred Koala Food Tree (PKFT) Survey Table</h3>
+              <button id="btnAddKpomTree" type="button" class="btn btn-outline btn-sm">+ Add Surveyed Tree</button>
+            </div>
+            <div id="kpomTreesBox"></div>
+          </div>
+          <div class="ws-step-footer">
+            <button type="button" class="btn btn-outline btn-sm" data-goto="panel-hub">← Shared Project Hub</button>
+            <button type="button" class="btn btn-primary" data-goto="panel-kpom-diagrams">Next: 2. Diagrams &amp; Maps →</button>
           </div>
         </div>
 
-        <datalist id="pkftSpeciesList">
-          <option value="Eucalyptus tereticornis (Forest Red Gum)"></option>
-          <option value="Eucalyptus microcorys (Tallowwood)"></option>
-          <option value="Eucalyptus robusta (Swamp Mahogany)"></option>
-          <option value="Eucalyptus propinqua (Small-fruited Grey Gum)"></option>
-          <option value="Eucalyptus tindaliae (Tindale's Stringybark)"></option>
-          <option value="Eucalyptus siderophloia (Northern Grey Ironbark)"></option>
-        </datalist>
-
-        <div class="grid-2">
-          <div class="card">
-            <h3 style="margin-top:0;">Preferred Koala Food Tree (PKFT) Survey Table</h3>
-            <div id="kpomTreesBox"></div>
+        <div id="panel-kpom-diagrams" class="report-subpanel">
+          <div class="grid-2" style="gap:14px;">
+            <div class="card">
+              <div class="kpi-label" style="margin-bottom:6px;">Figure 1 — PKFT DBH Survey &amp; CKPoM s4.5 Offset Chart (KPOM-CHART-01)</div>
+              <div class="drawing-frame" id="prevKpomChart" data-zoom-title="PKFT DBH Size-Class & Offset Chart (KPOM-CHART-01)"></div>
+            </div>
+            <div class="card">
+              <div class="kpi-label" style="margin-bottom:6px;">Figure 2 — Koala-Safe Fencing, Pool &amp; Driveway Details (KPOM-DET-01)</div>
+              <div class="drawing-frame" id="prevKpomDetails" data-zoom-title="Koala-Safe Site Design Details (KPOM-DET-01)"></div>
+            </div>
+            <div class="card" style="grid-column:1/-1;">
+              <div class="kpi-label" style="margin-bottom:6px;">Figure 3 — GDA2020 Site Koala Habitat Map (KPOM-GIS-01 · Drop PKFT Pins in Hub!)</div>
+              <div class="drawing-frame" id="prevKpomGisMap" data-zoom-title="KPoM Site Habitat Map (KPOM-GIS-01)"></div>
+            </div>
           </div>
+          <div class="ws-step-footer">
+            <button type="button" class="btn btn-outline btn-sm" data-goto="panel-kpom-inputs">← 1. PKFT Survey</button>
+            <button type="button" class="btn btn-primary" data-goto="panel-kpom-export">Next: 3. Draft &amp; Export (.DOCX) →</button>
+          </div>
+        </div>
+
+        <div id="panel-kpom-export" class="report-subpanel">
           <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
-              <h3 style="margin:0;">✨ Gemini KPoM Narrative &amp; Export</h3>
-              <button id="btnAiDraftKpom" type="button" class="btn btn-primary btn-sm">Draft KPoM with Gemini</button>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+              <div>
+                <h3 style="margin:0;">Draft &amp; Compile Koala Plan of Management (.DOCX)</h3>
+                <p style="margin:2px 0 0; font-size:0.82rem; color:var(--muted);">Embeds KPOM-CHART-01, KPOM-DET-01, GDA2020 habitat maps, PKFT DBH table, s4.5 offset ratios &amp; mitigation conditions.</p>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button id="btnAiDraftKpom" type="button" class="btn btn-outline btn-sm">✨ Draft Prose with Gemini</button>
+                <button id="btnCompileKpom" type="button" class="btn btn-accent btn-sm">Compile KPoM .DOCX</button>
+                <button id="btnDownloadKpom" type="button" class="btn btn-primary btn-sm" style="display:none;">Download .DOCX</button>
+                <button id="btnArchiveKpomR2" type="button" class="btn btn-outline btn-sm" disabled>Save to R2</button>
+              </div>
             </div>
             <div id="kpomAiStatus" style="font-size:0.8rem; color:var(--muted); margin-bottom:8px;"></div>
-            <div class="field"><label>Executive Summary</label><textarea id="kpomNarExec" rows="4"></textarea></div>
-            <div class="field"><label>Impact Minimisation &amp; Offset Strategy</label><textarea id="kpomNarOffset" rows="4"></textarea></div>
-            <div id="kpomLog" class="console-box" style="margin-top:10px;">Ready to compile Council-ready Koala Plan of Management (.DOCX).</div>
+            <div class="grid-2" style="gap:10px;">
+              <div class="field"><label>Executive Summary</label><textarea id="kpomNarExec" rows="4"></textarea></div>
+              <div class="field"><label>Impact Minimisation &amp; Offset Strategy</label><textarea id="kpomNarOffset" rows="4"></textarea></div>
+            </div>
+            <div id="kpomLog" class="console-box" style="margin-top:10px;">Ready to compile Council-ready Koala Plan of Management (.DOCX) with embedded diagrams.</div>
+          </div>
+          <div class="ws-step-footer">
+            <button type="button" class="btn btn-outline btn-sm" data-goto="panel-kpom-diagrams">← 2. Diagrams &amp; Maps</button>
+            <button type="button" class="btn btn-outline btn-sm" data-goto="panel-dashboard">Return to Dashboard</button>
           </div>
         </div>
       </section>
@@ -1145,7 +1321,8 @@
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button id="btnAddRfiItem" type="button" class="btn btn-outline btn-sm">+ Add RFI Item</button>
             <button id="btnCompileRfi" type="button" class="btn btn-accent btn-sm">Compile RFI Response .DOCX</button>
-            <button id="btnDownloadRfi" type="button" class="btn btn-primary btn-sm" style="display:none;">Download RFI .DOCX</button>
+            <button id="btnDownloadRfi" type="button" class="btn btn-primary btn-sm" style="display:none;">Download .DOCX</button>
+            <button id="btnArchiveRfiR2" type="button" class="btn btn-outline btn-sm" disabled>Save to R2</button>
           </div>
         </div>
 
@@ -1298,6 +1475,6 @@
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/consulting/app/app.js?v=24"></script>
+  <script type="module" src="/consulting/app/app.js?v=25"></script>
 </body>
 </html>

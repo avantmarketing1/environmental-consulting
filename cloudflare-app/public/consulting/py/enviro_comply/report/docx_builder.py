@@ -95,7 +95,11 @@ def build_ossm_docx_report(
 
     tr = model.trench_layout
     se = inp.site_eval
-    has_rb = inp.treatment_system == TreatmentSystemType.SECONDARY_REED_BED
+    has_rb = inp.treatment_system in (
+        TreatmentSystemType.SECONDARY_REED_BED,
+        TreatmentSystemType.COMPOSTING_TOILET_GREYWATER,
+    )
+    is_composting = inp.treatment_system == TreatmentSystemType.COMPOSTING_TOILET_GREYWATER
     is_awts = inp.treatment_system == TreatmentSystemType.SECONDARY_AWTS
     is_primary = inp.treatment_system == TreatmentSystemType.PRIMARY_SEPTIC
     is_irrig = inp.land_application_type != LandApplicationType.ETA_BEDS
@@ -108,11 +112,15 @@ def build_ossm_docx_report(
         works_lines.append(
             f"Install 1 × {model.grease_arrestor_min_l} L Commercial Grease Arrestor (AS/NZS 3500.2) upstream of primary treatment for kitchen/food-processing FOG capture"
         )
+    if is_composting:
+        works_lines.append(
+            f"Install NSW Health Accredited Waterless Composting Toilet ({inp.composting_toilet_model or 'Dry Composting System'}; Ref: {inp.composting_accreditation_ref or 'Attach Certificate'}) — blackwater diverted; greywater only routed to septic/reed-bed train"
+        )
     if is_awts:
         works_lines.append("Install 1 × NSW Health Accredited Aerated Wastewater Treatment System (AWTS) with chlorination/disinfection")
     else:
         works_lines.append(
-            f"Install 1 × {model.septic_tank_min_l} L NSW Health Accredited Septic Tank (baffle + external effluent filter; {model.septic_retention_days:.1f} d retention)"
+            f"Install 1 × {model.septic_tank_min_l} L NSW Health Accredited {'Greywater ' if is_composting else ''}Septic Tank (baffle + external effluent filter; {model.septic_retention_days:.1f} d retention)"
         )
     if model.surge_tank_min_l > 0:
         works_lines.append(
@@ -1061,9 +1069,41 @@ def build_ossm_docx_report(
     # =========================================================================
     # CONDITIONALLY TRIGGERED STATUTORY APPENDICES
     # =========================================================================
-    if audit.requires_rous_water_assessment or audit.requires_certified_irrigation_design or audit.requires_commercial_assessment:
+    if (
+        audit.requires_rous_water_assessment
+        or audit.requires_certified_irrigation_design
+        or audit.requires_commercial_assessment
+        or inp.is_existing_system_upgrade
+        or is_composting
+    ):
         doc.add_page_break()
         _add_heading(doc, "Triggered Statutory Compliance Appendices", level=1)
+
+        if is_composting:
+            _add_heading(doc, "Appendix D — Composting Toilet & Greywater Split Compliance (LG Reg 2021 / NSW Health)", level=2)
+            _add_grid_table(
+                doc,
+                ["Composting Toilet & Greywater Requirement", "Site Provision & Statutory Reference"],
+                [
+                    ["Accredited Composting System", f"{inp.composting_toilet_model or 'NSW Health Accredited Dry Toilet'} ({inp.composting_accreditation_ref or 'Attach NSW Health Accreditation Certificate'})"],
+                    ["Plumbing Segregation", "100% blackwater diverted to waterless composting chamber; bathroom, laundry & kitchen greywater routed to greywater septic tank & reed bed per AS/NZS 3500.2."],
+                    ["Humus End-Product Burial Setback", f"{inp.composting_humus_burial_setback_m if inp.composting_humus_burial_setback_m is not None else 'Verify >=40 m gully / >=100 m creek'} m (buried >= 100 mm below topsoil, clear of edible crops & drainage paths per NSW Health Guidelines)."],
+                ],
+            )
+
+        if inp.is_existing_system_upgrade:
+            _add_heading(doc, "Appendix E — Existing Section 68 System Upgrade & Capacity Delta (LCC Strategy Part B s2.0)", level=2)
+            ex_tank = inp.existing_tank_capacity_l or 0
+            ex_laa = inp.existing_laa_area_m2 or 0.0
+            _add_grid_table(
+                doc,
+                ["System Component", "Existing Installation", "Proposed Design Requirement", "Delta / Action Required"],
+                [
+                    ["Council Approval Reference", inp.existing_s68_approval_ref or "Verify Council s68 Register", "Section 68 Modification / Upgrade", "Lodge s68 upgrade with inspection report"],
+                    ["Primary Septic Tank", f"{ex_tank:,} L", f">= {model.septic_tank_min_l:,} L", "Sufficient (inspect baffles)" if ex_tank >= model.septic_tank_min_l else f"Add/upgrade +{model.septic_tank_min_l - ex_tank:,} L"],
+                    ["Land Application Area (LAA)", f"{ex_laa:.1f} m²", f"{model.required_laa_m2:.1f} m² (+100% Reserve)", "Sufficient" if ex_laa >= model.required_laa_m2 else f"Extend LAA by +{model.required_laa_m2 - ex_laa:.1f} m²"],
+                ],
+            )
 
         if audit.requires_rous_water_assessment:
             _add_heading(doc, "Appendix A — Rous Water Guidelines (2008) Drinking Water Catchment Assessment", level=2)

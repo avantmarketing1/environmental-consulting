@@ -34,6 +34,8 @@ def build_kpom_docx_report(
     out_docx: Path,
     gis_map_png: Path | None = None,
     pin_map_png: Path | None = None,
+    detail_png: Path | None = None,
+    chart_png: Path | None = None,
     photo_items: list[tuple[Path, str]] | None = None,
 ) -> Path:
     out_docx.parent.mkdir(parents=True, exist_ok=True)
@@ -126,10 +128,26 @@ def build_kpom_docx_report(
         for para in [p.strip() for p in cn.site_habitat_and_pkft_assessment.split("\n\n") if p.strip()]:
             doc.add_paragraph(para)
 
+    _add_heading(doc, "1.1 Statutory Koala Planning Framework", level=2)
+    _add_grid_table(
+        doc,
+        ["Statutory Instrument", "Application to Subject Development"],
+        [
+            ["Lismore CKPoM (2013) — South-East Lismore", "Applies within the South-East Lismore CKPoM Study Area: mandates PKFT avoidance, > 200 mm DBH protection, and Section 4.5 tiered replacement ratios."],
+            ["SEPP (Biodiversity and Conservation) 2021 — Ch. 4", "Koala Habitat Protection 2021: applies outside the CKPoM study area for lots >= 1 ha (or contiguous native vegetation >= 1 ha)."],
+            ["Biodiversity Conservation Act 2016 & EP&A Act s.4.15", "Protection of Endangered NSW Koala (Phascolarctos cinereus) habitat corridors, BOS clearing threshold verification & threat abatement."],
+            ["Lismore DCP 2012 Part A Ch. 14", "Tree protection, TPZ safeguarding (AS 4970-2009: 12 × DBH), and compensatory local-provenance offset planting."],
+        ],
+    )
+
+    if chart_png and chart_png.exists():
+        _add_figure(doc, chart_png, "Figure 1: Surveyed PKFT DBH Size-Class Distribution & CKPoM s4.5 Offset Calculation (Drawing KPOM-CHART-01).", width_in=6.4)
+    if detail_png and detail_png.exists():
+        _add_figure(doc, detail_png, "Figure 2: Koala-Safe Site Design, Fencing (>= 300 mm Clearance) & Traffic Calming Details (Drawing KPOM-DET-01).", width_in=6.4)
     if gis_map_png and gis_map_png.exists():
-        _add_figure(doc, gis_map_png, "Figure 1: GDA2020 Site Habitat Context & Corridor Map (KPOM-GIS-01).", width_in=6.4)
+        _add_figure(doc, gis_map_png, "Figure 3: GDA2020 Site Habitat Context & Corridor Map (KPOM-GIS-01).", width_in=6.4)
     if pin_map_png and pin_map_png.exists():
-        _add_figure(doc, pin_map_png, "Figure 2: Surveyed Preferred Koala Food Trees & Offset Zone Plan (KPOM-GIS-02).", width_in=6.4)
+        _add_figure(doc, pin_map_png, "Figure 4: Surveyed Preferred Koala Food Trees & Offset Zone Plan (KPOM-GIS-02).", width_in=6.4)
 
     _add_heading(doc, "2. Preferred Koala Food Tree (PKFT) Field Survey Schedule", level=1)
     _add_grid_table(

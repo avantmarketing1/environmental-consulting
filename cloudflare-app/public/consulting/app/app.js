@@ -5,7 +5,7 @@ import {
   renderCadLayoutSvg,
   runLismoreModelJS,
   wgs84ToMga56,
-} from "./lismore-engine.js";
+} from "./lismore-engine.js?v=25";
 import {
   PIN_FEATURE_SPECS,
   computePinMapViewport,
@@ -20,7 +20,7 @@ import {
   renderSepticCrossSectionSvg,
   renderSizingAndWaterBalanceSvg,
   renderTreatmentTrainSvg,
-} from "./diagrams.js";
+} from "./diagrams.js?v=25";
 import {
   deleteOfflineDraft,
   deleteOfflinePhoto,
@@ -39,8 +39,10 @@ import {
   ensureSpecialistState,
   hydrateSpecialistTabsFromState,
   initSpecialistReports,
+  refreshAllSpecialistPreviews,
+  renderSeeLiveComplianceMatrix,
   syncSpecialistTabsToState,
-} from "./specialist-reports.js?v=24";
+} from "./specialist-reports.js?v=25";
 
 // ============================================================================
 // STATE & OFFLINE LOCAL MIRROR
@@ -223,7 +225,7 @@ const pyPending = new Map();
 
 function getPyWorker() {
   if (!pyWorker) {
-    pyWorker = new Worker("/consulting/app/pyodide-worker.js?v=24");
+    pyWorker = new Worker("/consulting/app/pyodide-worker.js?v=25");
     pyWorker.onmessage = (e) => {
       const msg = e.data;
       if (msg.type === "status") {
@@ -336,7 +338,17 @@ const SUBTAB_PARENTS = {
   "panel-ossm-model": "panel-report-ossm",
   "panel-ossm-export": "panel-report-ossm",
   "panel-see-plan": "panel-report-see",
+  "panel-see-matrix": "panel-report-see",
   "panel-see-export": "panel-report-see",
+  "panel-secp-inputs": "panel-report-secp",
+  "panel-secp-diagrams": "panel-report-secp",
+  "panel-secp-export": "panel-report-secp",
+  "panel-vmp-inputs": "panel-report-vmp",
+  "panel-vmp-diagrams": "panel-report-vmp",
+  "panel-vmp-export": "panel-report-vmp",
+  "panel-kpom-inputs": "panel-report-kpom",
+  "panel-kpom-diagrams": "panel-report-kpom",
+  "panel-kpom-export": "panel-report-kpom",
 };
 
 function switchReportSubtab(subpanelId) {
@@ -715,6 +727,7 @@ function hydrateFormFromState() {
     setV("seeContam", s.contamination_history);
     setV("seeSetbackFront", s.front_setback_m ?? "");
     setV("seeSetbackSide", s.side_setback_m ?? "");
+    setV("seeSetbackRear", s.rear_setback_m ?? "");
     setV("seeRoadClass", s.road_classification || "local");
     setV("seeAdjoiningAg", s.adjoining_land_use || "none_pasture");
     setV("seeDistAg", s.distance_to_adjoining_ag_m ?? "");
@@ -722,6 +735,14 @@ function hydrateFormFromState() {
     setV("seeDualDist", s.distance_between_dwellings_m ?? "");
     setV("seeClearingHa", s.clearing_area_ha ?? 0);
     setV("seeSubLots", s.proposed_lots_count ?? 2);
+    setV("seeCattleDipDist", s.distance_to_cattle_dip_m ?? "");
+    setV("seeEntBasis", s.dwelling_entitlement_basis || "");
+    setV("seeWaterSupply", s.water_supply_method);
+    setV("seeElecComms", s.electricity_and_comms);
+    setV("seeHeritageCheck", s.heritage_and_aboriginal_check);
+    setV("seeSwmmpDemo", s.swmmp_demolition_waste);
+    setV("seeSwmmpConst", s.swmmp_construction_waste);
+    setV("seeSwmmpOngoing", s.swmmp_ongoing_waste);
     const setC = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
     setC("seeSharedAccess", s.shared_vehicular_access !== false);
     setC("seeDwellingEntConfirmed", s.dwelling_entitlement_confirmed);
@@ -817,6 +838,7 @@ function syncStateFromForm() {
   const briefEl = document.getElementById("aiNotesInput");
   if (briefEl) a.project_brief = briefEl.value.trim();
   a.see_state = buildSeeInputFromForm();
+  renderSeeLiveComplianceMatrix(a.see_state, spatial);
   syncSpecialistTabsToState();
 
   try {
@@ -1327,6 +1349,16 @@ const PALETTE_TYPES = [
   { type: "borehole", label: "Borehole" },
   { type: "water_tank", label: "Water Tank" },
   { type: "swale", label: "Swale" },
+  { type: "koala_food_tree", label: "PKFT (Koala)" },
+  { type: "vmp_zone", label: "VMP Zone" },
+  { type: "bio_buffer", label: "Bio-Buffer" },
+  { type: "photopoint", label: "Photopoint" },
+  { type: "sediment_fence", label: "Silt Fence" },
+  { type: "diversion_bank", label: "Diversion" },
+  { type: "stabilised_entry", label: "Site Entry" },
+  { type: "stockpile", label: "Stockpile" },
+  { type: "sediment_basin", label: "Sed. Basin" },
+  { type: "concrete_washout", label: "Washout" },
   { type: "custom", label: "Custom" },
 ];
 
@@ -2047,11 +2079,18 @@ function renderSpatialOnMap() {
   box.innerHTML = `
     <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
       <span class="badge badge-info">${spatial.lot_id_string} (${spatial.parcel_area_ha} ha)</span>
+      ${spatial.locality_suburb ? `<span class="badge badge-info">${spatial.locality_suburb}${spatial.lga_name ? ` · ${spatial.lga_name}` : ""}</span>` : ""}
       <span class="badge badge-info">Zone: ${(spatial.land_zoning || []).join(", ") || "Verify"}</span>
+      ${spatial.min_lot_size?.length ? `<span class="badge badge-info">MLS: ${spatial.min_lot_size[0]}</span>` : ""}
+      ${spatial.height_of_building?.length ? `<span class="badge badge-info">HOB: ${spatial.height_of_building[0]}</span>` : ""}
+      <span class="badge ${spatial.heritage_items?.length ? "badge-warn" : "badge-pass"}">Heritage: ${spatial.heritage_items?.length ? spatial.heritage_items[0] : "Clear"}</span>
       <span class="badge ${spatial.drinking_water_catchment ? "badge-warn" : "badge-pass"}">Rous Water: ${spatial.drinking_water_catchment ? "YES" : "No"}</span>
       <span class="badge ${spatial.flood_planning ? "badge-warn" : "badge-pass"}">Flood: ${spatial.flood_planning ? "YES" : "No"}</span>
       <span class="badge ${spatial.acid_sulfate_soils?.length ? "badge-warn" : "badge-pass"}">ASS: ${spatial.acid_sulfate_soils?.length ? spatial.acid_sulfate_soils[0] : "None"}</span>
       <span class="badge ${spatial.bushfire_prone_land?.length ? "badge-warn" : "badge-pass"}">BFPL: ${spatial.bushfire_prone_land?.length ? "Yes" : "No"}</span>
+      <span class="badge ${spatial.in_lismore_ckpom_area ? "badge-warn" : "badge-pass"}">SE Lismore CKPoM: ${spatial.in_lismore_ckpom_area ? "YES" : "No"}</span>
+      ${spatial.airport_noise_anef?.length || spatial.obstacle_limitation_surface ? `<span class="badge badge-warn">Airport Cl. 6.5/6.6</span>` : ""}
+      ${spatial.dcp_part_b_precinct ? `<span class="badge badge-info">${spatial.dcp_part_b_precinct}</span>` : ""}
     </div>
     <ul style="margin:0; padding-left:18px;">${(spatial.pre_site_flags || []).map((f) => `<li>${f}</li>`).join("")}</ul>
   `;
@@ -2088,6 +2127,8 @@ function renderSpatialOnMap() {
   syncMapOverlayVisibility();
   renderEmbeddedDrawingsPreview();
   renderSeeTriggerBanner();
+  renderSeeLiveComplianceMatrix(buildSeeInputFromForm(), spatial);
+  refreshAllSpecialistPreviews();
   updateSidebarProgress();
 }
 
@@ -3216,9 +3257,31 @@ document.getElementById("btnAiApply")?.addEventListener("click", () => {
     };
   }
 
-  // Also pre-fill SEE proposal fields cleanly from the shared extraction!
-  if (ex.development_description) document.getElementById("seeTitle").value = ex.development_description;
-  if (ex.document_summary) document.getElementById("seeSummary").value = ex.document_summary;
+  // Also pre-fill SEE, SECP, VMP & KPoM fields cleanly from the shared extraction!
+  const sh = ex.see_hints || {};
+  const setIf = (id, v) => { const el = document.getElementById(id); if (el && v != null && v !== "") el.value = v; };
+  setIf("seeTitle", sh.proposal_title || ex.development_description);
+  setIf("seeSummary", sh.proposal_summary || ex.document_summary);
+  setIf("seeCost", sh.estimated_cost_aud);
+  setIf("seeGfa", sh.gross_floor_area_m2);
+  setIf("seeHeight", sh.building_height_m);
+  setIf("seeStoreys", sh.storeys);
+  setIf("seeCut", sh.cut_max_m);
+  setIf("seeFill", sh.fill_max_m);
+  setIf("seeDisturbed", sh.disturbed_area_m2);
+  setIf("seeClearingHa", sh.clearing_area_ha);
+  setIf("seeTrees", sh.native_trees_removed);
+  setIf("seeSetbackFront", sh.front_setback_m);
+  setIf("seeSetbackSide", sh.side_setback_m);
+  setIf("seeSetbackRear", sh.rear_setback_m);
+  setIf("seeParking", sh.proposed_parking_spaces);
+  setIf("seeHours", sh.operating_hours);
+  setIf("seeStaffGuests", sh.staff_or_guests_max);
+  if (sh.adjoining_land_use) setIf("seeAdjoiningAg", sh.adjoining_land_use);
+  if (sh.near_legacy_cattle_dip != null && document.getElementById("seeCattleDip")) document.getElementById("seeCattleDip").checked = Boolean(sh.near_legacy_cattle_dip);
+  if (sh.works_within_40m_waterfront != null && document.getElementById("seeWaterfront40")) document.getElementById("seeWaterfront40").checked = Boolean(sh.works_within_40m_waterfront);
+  if (sh.new_or_upgraded_driveway_crossover != null && document.getElementById("seeNewCrossover")) document.getElementById("seeNewCrossover").checked = Boolean(sh.new_or_upgraded_driveway_crossover);
+
   const catMap = {
     single_dwelling: "dwelling_house",
     dual_occupancy: "dual_occupancy",
@@ -3226,14 +3289,37 @@ document.getElementById("btnAiApply")?.addEventListener("click", () => {
     food_processing_commercial: "farm_gate_food_processing",
     mixed_farm_development: "agritourism_farm_stay",
   };
-  if (ex.development_category && catMap[ex.development_category]) {
-    document.getElementById("seeDevType").value = catMap[ex.development_category];
+  if (sh.development_type) {
+    setIf("seeDevType", sh.development_type);
+  } else if (ex.development_category && catMap[ex.development_category]) {
+    setIf("seeDevType", catMap[ex.development_category]);
+  }
+
+  ensureSpecialistState(assessment);
+  if (sh.disturbed_area_m2 != null) assessment.secp_state.disturbed_area_m2 = Number(sh.disturbed_area_m2);
+  if (h.slope_pct != null) assessment.secp_state.slope_pct = Number(h.slope_pct);
+  if (sh.proposal_title || ex.development_description) {
+    assessment.secp_state.proposal_title = `${sh.proposal_title || ex.development_description} — SECP`;
+  }
+  if (ex.recommended_deliverables && typeof ex.recommended_deliverables === "object") {
+    const rec = ex.recommended_deliverables;
+    if (Object.values(rec).some(Boolean)) {
+      assessment.deliverables = {
+        ossm: Boolean(rec.ossm),
+        see: Boolean(rec.see),
+        secp: Boolean(rec.secp),
+        vmp: Boolean(rec.vmp),
+        kpom: Boolean(rec.kpom),
+        rfi: Boolean(rec.rfi),
+      };
+    }
   }
 
   hydrateFormFromState();
-  const { ossm } = getScope();
-  document.getElementById("aiExtractStatus").textContent = "Applied to Project (Shared across OSSM & SEE) ✓";
-  switchTab(ossm ? "panel-ossm-model" : "panel-see-plan");
+  const sc = getScope();
+  const firstTab = SCOPE_KEYS.find((k) => sc[k]) || "ossm";
+  document.getElementById("aiExtractStatus").textContent = "Applied across Shared Hub + All Active Report Tabs ✓";
+  switchTab(`panel-report-${firstTab}`);
 });
 
 function getSharedProjectContextSummary() {
@@ -3356,6 +3442,7 @@ function buildSeeInputFromForm() {
     vegetation_notes: (document.getElementById("seeVeg")?.value || "").trim(),
     front_setback_m: document.getElementById("seeSetbackFront")?.value ? Number(document.getElementById("seeSetbackFront").value) : null,
     side_setback_m: document.getElementById("seeSetbackSide")?.value ? Number(document.getElementById("seeSetbackSide").value) : null,
+    rear_setback_m: document.getElementById("seeSetbackRear")?.value ? Number(document.getElementById("seeSetbackRear").value) : null,
     road_classification: document.getElementById("seeRoadClass")?.value || "local",
     adjoining_land_use: document.getElementById("seeAdjoiningAg")?.value || "none_pasture",
     distance_to_adjoining_ag_m: document.getElementById("seeDistAg")?.value ? Number(document.getElementById("seeDistAg").value) : null,
@@ -3363,10 +3450,18 @@ function buildSeeInputFromForm() {
     distance_between_dwellings_m: document.getElementById("seeDualDist")?.value ? Number(document.getElementById("seeDualDist").value) : null,
     shared_vehicular_access: document.getElementById("seeSharedAccess")?.checked !== false,
     dwelling_entitlement_confirmed: document.getElementById("seeDwellingEntConfirmed")?.checked ? true : null,
+    dwelling_entitlement_basis: (document.getElementById("seeEntBasis")?.value || "").trim() || null,
     proposed_lots_count: Number(document.getElementById("seeSubLots")?.value || 2),
     near_legacy_cattle_dip: Boolean(document.getElementById("seeCattleDip")?.checked),
+    distance_to_cattle_dip_m: document.getElementById("seeCattleDipDist")?.value ? Number(document.getElementById("seeCattleDipDist").value) : null,
     works_within_40m_waterfront: Boolean(document.getElementById("seeWaterfront40")?.checked),
     new_or_upgraded_driveway_crossover: Boolean(document.getElementById("seeNewCrossover")?.checked),
+    water_supply_method: (document.getElementById("seeWaterSupply")?.value || "").trim() || undefined,
+    electricity_and_comms: (document.getElementById("seeElecComms")?.value || "").trim() || undefined,
+    heritage_and_aboriginal_check: (document.getElementById("seeHeritageCheck")?.value || "").trim() || undefined,
+    swmmp_demolition_waste: (document.getElementById("seeSwmmpDemo")?.value || "").trim() || undefined,
+    swmmp_construction_waste: (document.getElementById("seeSwmmpConst")?.value || "").trim() || undefined,
+    swmmp_ongoing_waste: (document.getElementById("seeSwmmpOngoing")?.value || "").trim() || undefined,
     existing_access: (document.getElementById("seeAccess")?.value || "").trim(),
     proposed_parking_spaces: Number(document.getElementById("seeParking")?.value || 2),
     vehicle_movements_per_day: Number(document.getElementById("seeTraffic")?.value || 6),
@@ -3607,18 +3702,24 @@ async function boot() {
     getSpatial: () => spatial,
     getPhotos: () => localPhotos.map((p) => ({ caption: p.caption, ext: p.ext, bytes: p.bytes.slice(0) })),
     callPyWorker,
-    renderMapPngs: async () => {
+    rasterizeSvg: rasterizeSvgToPngArrayBuffer,
+    renderMapPngs: async (prefix = "GIS") => {
       const hasPins = Boolean(computePinMapViewport(assessment, spatial));
-      const pinSvg = hasPins ? await buildPinDetailSvgWithBackdrop("GIS-02", "DA SUBMISSION") : null;
+      const pinSvg = hasPins ? await buildPinDetailSvgWithBackdrop(`${prefix}-GIS-02`, "DA SUBMISSION") : null;
       const [gisPngBytes, pinMapPngBytes] = await Promise.all([
         rasterizeSvgToPngArrayBuffer(
-          renderGisSiteMapSvg(assessment, spatial, { drawingCode: "GIS-01", submissionLabel: "DA SUBMISSION", model: lastModel }),
-          "GIS Site Map",
+          renderGisSiteMapSvg(assessment, spatial, { drawingCode: `${prefix}-GIS-01`, submissionLabel: "DA SUBMISSION", model: lastModel }),
+          `${prefix} GIS Site Map`,
         ),
-        pinSvg ? rasterizeSvgToPngArrayBuffer(pinSvg, "Site Features Plan") : Promise.resolve(null),
+        pinSvg ? rasterizeSvgToPngArrayBuffer(pinSvg, `${prefix} Site Features Plan`) : Promise.resolve(null),
       ]);
       return { gisPngBytes, pinMapPngBytes };
     },
+    ensureSavedJobId: async () => {
+      if (!activeJobId) await saveActiveJobToD1();
+      return activeJobId;
+    },
+    reloadJobFiles: (jid) => loadJobFiles(jid),
     getAiHeaders,
     getSharedContext: getSharedProjectContextSummary,
     showToast,
@@ -3626,6 +3727,7 @@ async function boot() {
   });
 
   hydrateFormFromState();
+  renderSeeLiveComplianceMatrix(buildSeeInputFromForm(), spatial);
   initWbMap();
   if (spatial) {
     renderSpatialOnMap();

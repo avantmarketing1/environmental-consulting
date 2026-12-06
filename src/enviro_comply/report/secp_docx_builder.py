@@ -34,6 +34,8 @@ def build_secp_docx_report(
     out_docx: Path,
     gis_map_png: Path | None = None,
     pin_map_png: Path | None = None,
+    detail_png: Path | None = None,
+    chart_png: Path | None = None,
     photo_items: list[tuple[Path, str]] | None = None,
 ) -> Path:
     out_docx.parent.mkdir(parents=True, exist_ok=True)
@@ -133,6 +135,19 @@ def build_secp_docx_report(
         for para in [p.strip() for p in cn.site_soils_and_drainage_context.split("\n\n") if p.strip()]:
             doc.add_paragraph(para)
 
+    _add_heading(doc, "1.1 Statutory & Technical Compliance Framework", level=2)
+    _add_grid_table(
+        doc,
+        ["Legislation / Guideline", "Applicable Clauses & Compliance Mandate"],
+        [
+            ["EP&A Act 1979 (NSW) s.4.15", "Consideration of likely environmental impacts (soil stability, runoff & receiving waterway quality)."],
+            ["Protection of the Environment Operations Act 1997 s.120", "Strict statutory prohibition against polluting waters (turbid sediment, cement slurry or washout runoff)."],
+            ["NSW Blue Book Vol. 1 (Landcom 2004)", "Managing Urban Stormwater: Soils and Construction — < 2,500 m² ESCP vs >= 2,500 m² RUSLE SWMP, SD 5-5, SD 6-4, SD 6-8, SD 7-1."],
+            ["Lismore DCP 2012 Part A Ch. 22 & Spec D7", "Water Sensitive Design & Northern Rivers Local Government Development & Design Manual Spec D7 (Erosion Control)."],
+            ["Lismore LEP 2012 Cl. 6.1, Cl. 6.2 & Cl. 6.4", "Acid Sulfate Soils disturbance, Earthworks stability/drainage & Drinking Water Catchment (Rous Water) NorBE safeguards."],
+        ],
+    )
+
     # Section 2: Deterministic RUSLE Calculation
     _add_heading(doc, "2. Deterministic RUSLE Soil Loss & Basin Sizing (NSW Blue Book Vol. 1)", level=1)
     _add_grid_table(
@@ -151,10 +166,14 @@ def build_secp_docx_report(
         ],
     )
 
+    if chart_png and chart_png.exists():
+        _add_figure(doc, chart_png, "Figure 1: Deterministic RUSLE Soil Loss & Sediment Basin Trigger Analysis (Drawing SECP-CHART-01).", width_in=6.4)
+    if detail_png and detail_png.exists():
+        _add_figure(doc, detail_png, "Figure 2: NSW Blue Book Vol. 1 Standard Construction Details — SD 6-8, SD 7-1, SD 5-5 & Basin/Stockpile (Drawing SECP-DET-01).", width_in=6.4)
     if gis_map_png and gis_map_png.exists():
-        _add_figure(doc, gis_map_png, "Figure 1: GDA2020 Site Topography, Contours & Receiving Drainage Corridor (SECP-GIS-01).", width_in=6.4)
+        _add_figure(doc, gis_map_png, "Figure 3: GDA2020 Site Topography, Contours & Receiving Drainage Corridor (SECP-GIS-01).", width_in=6.4)
     if pin_map_png and pin_map_png.exists():
-        _add_figure(doc, pin_map_png, "Figure 2: Site Layout & Erosion/Sediment Control Placement Plan (SECP-GIS-02).", width_in=6.4)
+        _add_figure(doc, pin_map_png, "Figure 4: Site Layout & Erosion/Sediment Control Placement Plan (SECP-GIS-02).", width_in=6.4)
 
     doc.add_page_break()
 

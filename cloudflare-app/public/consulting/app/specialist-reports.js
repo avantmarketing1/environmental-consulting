@@ -1,9 +1,20 @@
 /**
- * Specialist Report Tabs Controller (SECP / SWMP, VMP, KPoM & Council RFI Response)
- * Zero-latency deterministic JS live previews + Cross-report auto-sync + Gemini drafting + Pyodide .DOCX export.
+ * Specialist Report Tabs Controller (SEE Live Matrix, SECP / SWMP, VMP, KPoM & Council RFI Response)
+ * Zero-latency deterministic JS live previews + Programmatic SVG Engineering/Ecological Diagrams
+ * + Cross-report auto-sync + Gemini drafting + Pyodide .DOCX export + Cloudflare R2 archiving.
  */
 
-let ctx = null; // { getAssessment, getSpatial, getPhotos, callPyWorker, renderMapPngs, getAiHeaders, getSharedContext, showToast, markDirty, saveD1 }
+import {
+  renderGisSiteMapSvg,
+  renderKpomMitigationDetailsSvg,
+  renderKpomOffsetChartSvg,
+  renderSecpBlueBookDetailsSvg,
+  renderSecpRusleChartSvg,
+  renderVmpKpiTimelineSvg,
+  renderVmpStratumCrossSectionSvg,
+} from "./diagrams.js?v=25";
+
+let ctx = null;
 const compiledSpec = { secp: null, vmp: null, kpom: null, rfi: null };
 
 const MORAND_K = {
@@ -12,6 +23,14 @@ const MORAND_K = {
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+}
+
+function badgeCls(status) {
+  const s = String(status || "").toUpperCase();
+  if (s === "COMPLIANT" || s === "PASS" || s === "ADDRESSED") return "badge-pass";
+  if (s === "NON-COMPLIANT" || s === "FAIL") return "badge-fail";
+  if (s === "TRIGGERED" || s === "CONDITIONAL" || s === "LIMITATION") return "badge-warn";
+  return "badge-info";
 }
 
 function downloadBlob(blob, filename) {
@@ -106,7 +125,107 @@ export function ensureSpecialistState(a) {
 }
 
 // ============================================================================
-// 1. DETERMINISTIC SECP / RUSLE LIVE ENGINE
+// 0. LIVE IN-BROWSER SEE STATUTORY MATRIX (LISMORE LEP 2012 & DCP PART A/B)
+// ============================================================================
+export function renderSeeLiveComplianceMatrix(seeInput, spatial) {
+  const box = document.getElementById("seeLiveMatrixBox");
+  const pathwayBox = document.getElementById("seeLivePathwayBox");
+  if (!box || !seeInput) return;
+  const sp = spatial || {};
+  const zoneRaw = (sp.land_zoning || [])[0] || "VERIFY_LEP";
+  const zone = zoneRaw.toUpperCase().split(/[\s—-]/)[0] || "VERIFY_LEP";
+  const isRural = ["RU1", "RU2", "RU4", "C2", "C3", "C4", "R5"].includes(zone);
+  const dt = seeInput.development_type || "dwelling_house";
+  const blockM2 = Number(seeInput.block_size_m2 || 10000);
+
+  // Parse mapped MLS
+  let mlsM2 = null;
+  for (const m of sp.min_lot_size || []) {
+    const hit = String(m).toLowerCase().match(/([0-9]+(?:\.[0-9]+)?)/);
+    if (hit) {
+      const val = Number(hit[1]);
+      mlsM2 = String(m).toLowerCase().includes("ha") || val < 200 ? val * 10000 : val;
+      break;
+    }
+  }
+  let hobM = null;
+  for (const h of sp.height_of_building || []) {
+    const hit = String(h).match(/([0-9]+(?:\.[0-9]+)?)/);
+    if (hit) { hobM = Number(hit[1]); break; }
+  }
+
+  const rows = [];
+  const add = (code, clause, status, note) => rows.push({ code, clause, status, note });
+
+  // Integrated Dev check
+  const refs = [];
+  if ((sp.bushfire_prone_land || []).length && ["subdivision_rural", "agritourism_farm_stay", "rural_landsharing_community"].includes(dt)) {
+    refs.push("NSW RFS s.100B Rural Fires Act 1997");
+  }
+  if (seeInput.works_within_40m_waterfront) refs.push("NSW DCCEEW Water s.91 Water Management Act 2000");
+  if (seeInput.new_or_upgraded_driveway_crossover && seeInput.road_classification === "regional_rms") refs.push("TfNSW s.138 Roads Act 1993");
+  if (pathwayBox) {
+    pathwayBox.innerHTML = refs.length
+      ? `<span class="badge badge-warn">Integrated Development (EP&amp;A Act s.4.46)</span> ${esc(refs.join(" · "))}`
+      : `<span class="badge badge-pass">Local Development Application (Part 4 EP&amp;A Act 1979)</span> Standard Lismore City Council DA pathway`;
+  }
+
+  // Zone & RU1 trap
+  if (zone === "RU1" && dt === "secondary_dwelling") {
+    add("LEP-ZONE", "LEP 2012 Part 2 / Cl. 4.2C", "CONDITIONAL", "RU1 Trap: Secondary dwellings are generally not standard in RU1 — switch Development Type to 'Detached Dual Occupancy — Zone RU1 (LEP Cl. 4.2C)'.");
+  } else {
+    add("LEP-ZONE", "LEP 2012 Part 2 Land Use Table", zone === "VERIFY_LEP" ? "CONDITIONAL" : "COMPLIANT", `Zone: ${esc(zoneRaw)} — confirm permissibility & zone objectives.`);
+  }
+
+  // Cl. 4.2B Dwelling Entitlement
+  if (["RU1", "RU2"].includes(zone) && mlsM2 && blockM2 < mlsM2 && !["shed_outbuilding", "boundary_adjustment"].includes(dt)) {
+    const ok = Boolean(seeInput.dwelling_entitlement_confirmed);
+    add("LEP-4.2B", "LEP 2012 Cl. 4.1 & Cl. 4.2B", ok ? "COMPLIANT" : "CONDITIONAL", ok ? "Dwelling entitlement confirmed below mapped MLS." : `Lot (${(blockM2 / 10000).toFixed(2)} ha) < MLS (${(mlsM2 / 10000).toFixed(1)} ha) — attach Council Dwelling Entitlement / Existing Holding verification.`);
+  } else {
+    add("LEP-4.1", "LEP 2012 Cl. 4.1 MLS", "COMPLIANT", `Lot ${(blockM2 / 10000).toFixed(2)} ha | MLS: ${esc((sp.min_lot_size || ["Verify"])[0])}.`);
+  }
+
+  if (hobM != null) {
+    const ok = Number(seeInput.building_height_m || 0) <= hobM;
+    add("LEP-4.3", "LEP 2012 Cl. 4.3 Height of Buildings", ok ? "COMPLIANT" : "NON-COMPLIANT", `Proposed ${seeInput.building_height_m} m vs mapped ${hobM} m limit${ok ? "" : " — Clause 4.6 Variation required!"}.`);
+  }
+  add("LEP-5.10", "LEP 2012 Cl. 5.10 Heritage", (sp.heritage_items || []).length ? "TRIGGERED" : (sp.fetched_live ? "COMPLIANT" : "CONDITIONAL"), (sp.heritage_items || []).length ? `Mapped: ${esc(sp.heritage_items.join(", "))} — Statement of Heritage Impact required.` : "No mapped EPI heritage item on parcel.");
+  add("LEP-5.21", "LEP 2012 Cl. 5.21 Flood Planning", sp.flood_planning ? "TRIGGERED" : "COMPLIANT", sp.flood_planning ? "Flood Planning Area — 1% AEP + 500 mm freeboard & DCP Ch. 8 assessment required." : "Outside mapped Flood Planning Area.");
+  add("LEP-6.1", "LEP 2012 Cl. 6.1 Acid Sulfate Soils", (sp.acid_sulfate_soils || []).length ? "TRIGGERED" : "COMPLIANT", (sp.acid_sulfate_soils || []).length ? `Mapped ${esc(sp.acid_sulfate_soils.join(", "))} — verify excavation depth trigger.` : "No ASS class mapped.");
+  add("LEP-6.4", "LEP 2012 Cl. 6.4 Drinking Water Catchment", sp.drinking_water_catchment ? "TRIGGERED" : "COMPLIANT", sp.drinking_water_catchment ? "Inside Rous Water Catchment — NorBE & Rous Water Guidelines (2008) apply." : "Outside mapped catchment.");
+  if ((sp.airport_noise_anef || []).length || sp.obstacle_limitation_surface) {
+    add("LEP-6.6", "LEP 2012 Cl. 6.5 / 6.6 Airport OLS & ANEF", "TRIGGERED", "Lismore Airport noise/airspace overlay intersected — AS 2021 acoustic check required.");
+  }
+  add("WMA-91", "Water Management Act 2000 s.91 & DCP Ch. 11", seeInput.works_within_40m_waterfront ? "TRIGGERED" : ((sp.nearest_watercourse_m != null && sp.nearest_watercourse_m < 40) ? "CONDITIONAL" : "COMPLIANT"), seeInput.works_within_40m_waterfront ? "Works within 40 m waterfront land → Integrated Dev Controlled Activity Approval (DCCEEW Water)." : "Clear of 40 m waterfront Controlled Activity zone (maintain 50 m DCP Ch. 11 setback).");
+  add("RFS-PBP", "EP&A Act s.4.14 / PBP 2019 Bushfire", (sp.bushfire_prone_land || []).length ? "TRIGGERED" : "COMPLIANT", (sp.bushfire_prone_land || []).length ? `BFPL (${esc(sp.bushfire_prone_land.join(", "))}) — BAL / APZ & 20,000 L static water required.` : "Not mapped Bushfire Prone Land.");
+  add("SEPP-RH4", "SEPP Resilience & Hazards Ch. 4", seeInput.near_legacy_cattle_dip ? "TRIGGERED" : "COMPLIANT", seeInput.near_legacy_cattle_dip ? "Within 200 m of legacy Cattle Tick Dip — Preliminary Site Investigation (PSI) required." : "No cattle dip conflict flagged; verify Council register.");
+
+  const reqFront = isRural && seeInput.road_classification === "regional_rms" ? 28 : isRural ? 15 : 6;
+  const frontOk = seeInput.front_setback_m == null || Number(seeInput.front_setback_m) >= reqFront;
+  add("DCP-CH1", "Lismore DCP Part A Ch. 1 Setbacks", frontOk ? "COMPLIANT" : "CONDITIONAL", seeInput.front_setback_m != null ? `Front ${seeInput.front_setback_m} m vs ${reqFront} m requirement.` : `Confirm >= ${reqFront} m front setback on architectural site plan.`);
+  const agUse = seeInput.adjoining_land_use || "none_pasture";
+  let agOk = true;
+  if (agUse !== "none_pasture") {
+    const d = seeInput.distance_to_adjoining_ag_m;
+    const bw = Number(seeInput.biological_buffer_width_m || 0);
+    agOk = agUse === "macadamia_horticulture" ? (d != null && (d >= 150 || (d >= 80 && bw >= 30))) : (d != null && d >= (agUse === "macadamia_dehusking" ? 300 : agUse === "cattle_yards" ? 50 : 150));
+  }
+  add("DCP-CH11", "Lismore DCP Part A Ch. 11 Buffers", agOk ? "COMPLIANT" : "CONDITIONAL", agUse === "none_pasture" ? "No adjoining intensive horticulture / stockyard conflict." : `Adjoining ${agUse.replace(/_/g, " ")} — ${agOk ? "buffer satisfied" : "requires Ch. 11 biological buffer (30 m wide) or increased setback"}.`);
+  add("DCP-CH15", "Lismore DCP Part A Ch. 15 SWMMP", "COMPLIANT", "Demolition, construction & ongoing waste management table embedded in Section 7.1.");
+  const distM2 = Number(seeInput.disturbed_area_m2 || 450);
+  add("DCP-CH22", "Lismore DCP Ch. 22 & NSW Blue Book", distM2 >= 2500 ? "TRIGGERED" : "COMPLIANT", distM2 >= 2500 ? `Disturbed ${distM2} m² >= 2,500 m² → Full SWMP & RUSLE required.` : `Disturbed ${distM2} m² < 2,500 m² → Standard Blue Book ESCP required.`);
+  if (sp.dcp_part_b_precinct) {
+    add("DCP-PARTB", `Lismore DCP ${sp.dcp_part_b_precinct}`, "CONDITIONAL", `Verify locality character & village controls for ${sp.locality_suburb || sp.dcp_part_b_precinct}.`);
+  }
+
+  box.innerHTML = `<table class="data-table" style="font-size:0.79rem;">
+    <thead><tr><th>Code</th><th>Statutory Instrument / Clause</th><th>Status</th><th>Assessment Finding</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr><td style="white-space:nowrap;"><code>${r.code}</code></td><td><strong>${esc(r.clause)}</strong></td><td style="white-space:nowrap;"><span class="badge ${badgeCls(r.status)}">${r.status}</span></td><td>${r.note}</td></tr>`).join("")}</tbody>
+  </table>`;
+}
+
+// ============================================================================
+// 1. DETERMINISTIC SECP / RUSLE LIVE ENGINE + DIAGRAMS
 // ============================================================================
 function computeSecpLive(s, spatial) {
   const areaM2 = Math.max(10, Number(s.disturbed_area_m2 || 600));
@@ -146,7 +265,8 @@ function renderSecpLive() {
   if (!a) return;
   ensureSpecialistState(a);
   const s = a.secp_state;
-  const r = computeSecpLive(s, ctx.getSpatial());
+  const sp = ctx.getSpatial();
+  const r = computeSecpLive(s, sp);
   const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
   setT("secpKpiTier", r.isSwmp ? "SWMP (RUSLE)" : "ESCP (<2,500 m²)");
   setT("secpKpiLoss", `${r.soilLossTHa} t/ha/yr`);
@@ -155,10 +275,17 @@ function renderSecpLive() {
   setT("secpKpiFence", `Max ${r.fenceSpacing} m · ${r.soilType}`);
   const badge = document.getElementById("navSecpBadge");
   if (badge) badge.textContent = r.isSwmp ? "SWMP" : "ESCP";
+
+  const chartBox = document.getElementById("prevSecpChart");
+  if (chartBox) chartBox.innerHTML = renderSecpRusleChartSvg(s, r);
+  const detBox = document.getElementById("prevSecpDetails");
+  if (detBox) detBox.innerHTML = renderSecpBlueBookDetailsSvg(s, r);
+  const gisBox = document.getElementById("prevSecpGisMap");
+  if (gisBox) gisBox.innerHTML = renderGisSiteMapSvg(a, sp, { drawingCode: "SECP-GIS-01", submissionLabel: "BLUE BOOK ESC" });
 }
 
 // ============================================================================
-// 2. DETERMINISTIC VMP LIVE ENGINE & ZONE EDITOR
+// 2. DETERMINISTIC VMP LIVE ENGINE, ZONE EDITOR & DIAGRAMS
 // ============================================================================
 function renderVmpZonesEditor() {
   const a = ctx?.getAssessment();
@@ -237,10 +364,17 @@ function renderVmpZonesEditor() {
   setT("vmpKpiMulch", `${Math.round(totalMulch * 10) / 10} m³`);
   const badge = document.getElementById("navVmpBadge");
   if (badge) badge.textContent = `${totalStems} stems`;
+
+  const detBox = document.getElementById("prevVmpDetails");
+  if (detBox) detBox.innerHTML = renderVmpStratumCrossSectionSvg(a.vmp_state, { totalArea, totalStems, totalMulch });
+  const chartBox = document.getElementById("prevVmpChart");
+  if (chartBox) chartBox.innerHTML = renderVmpKpiTimelineSvg(a.vmp_state);
+  const gisBox = document.getElementById("prevVmpGisMap");
+  if (gisBox) gisBox.innerHTML = renderGisSiteMapSvg(a, ctx.getSpatial(), { drawingCode: "VMP-GIS-01", submissionLabel: "DCP CH. 14 VMP" });
 }
 
 // ============================================================================
-// 3. DETERMINISTIC KPOM PKFT SURVEY & OFFSET CALCULATOR
+// 3. DETERMINISTIC KPOM PKFT SURVEY, OFFSET CALCULATOR & DIAGRAMS
 // ============================================================================
 function ckpomRatio(dbh) {
   if (dbh < 200) return 2;
@@ -330,7 +464,6 @@ function renderKpomTreesEditor() {
     });
   });
 
-  // Sync replacement count directly into VMP linked offset field!
   a.vmp_state.linked_kpom_offset_trees = totalOffsets;
   const vmpLinkEl = document.getElementById("vmpLinkedKpom");
   if (vmpLinkEl) vmpLinkEl.value = totalOffsets;
@@ -341,6 +474,13 @@ function renderKpomTreesEditor() {
   setT("kpomKpiOffsets", `${totalOffsets} PKFTs (${totalOffsets * 16} m²)`);
   const badge = document.getElementById("navKpomBadge");
   if (badge) badge.textContent = totalOffsets > 0 ? `${totalOffsets} offsets` : (inCkpom ? "CKPoM" : "SEPP");
+
+  const chartBox = document.getElementById("prevKpomChart");
+  if (chartBox) chartBox.innerHTML = renderKpomOffsetChartSvg(a.kpom_state);
+  const detBox = document.getElementById("prevKpomDetails");
+  if (detBox) detBox.innerHTML = renderKpomMitigationDetailsSvg(a.kpom_state);
+  const gisBox = document.getElementById("prevKpomGisMap");
+  if (gisBox) gisBox.innerHTML = renderGisSiteMapSvg(a, sp, { drawingCode: "KPOM-GIS-01", submissionLabel: "KOALA HABITAT" });
 }
 
 // ============================================================================
@@ -406,6 +546,13 @@ function renderRfiItemsEditor() {
 // ============================================================================
 // HYDRATE & SYNC HELPERS
 // ============================================================================
+export function refreshAllSpecialistPreviews() {
+  renderSecpLive();
+  renderVmpZonesEditor();
+  renderKpomTreesEditor();
+  renderRfiItemsEditor();
+}
+
 export function hydrateSpecialistTabsFromState() {
   const a = ctx?.getAssessment();
   if (!a) return;
@@ -461,10 +608,7 @@ export function hydrateSpecialistTabsFromState() {
   setV("rfiSummary", r.cover_summary);
   setV("rfiAttachments", (r.attached_documents || []).join("\n"));
 
-  renderSecpLive();
-  renderVmpZonesEditor();
-  renderKpomTreesEditor();
-  renderRfiItemsEditor();
+  refreshAllSpecialistPreviews();
 }
 
 export function syncSpecialistTabsToState() {
@@ -541,7 +685,6 @@ export function syncSpecialistTabsToState() {
 export function initSpecialistReports(contextBridge) {
   ctx = contextBridge;
 
-  // Live SECP recalculation on change
   ["secpDisturbed", "secpSlope", "secpSlopeLen", "secpEmerson", "secpRainfallR"].forEach((id) => {
     document.getElementById(id)?.addEventListener("input", () => {
       syncSpecialistTabsToState();
@@ -550,7 +693,22 @@ export function initSpecialistReports(contextBridge) {
     });
   });
 
-  // Cross-report Auto-Sync buttons
+  ["vmpApzPresent", "vmpApzDist", "vmpYears"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", () => {
+      syncSpecialistTabsToState();
+      renderVmpZonesEditor();
+      ctx.markDirty();
+    });
+  });
+
+  ["kpomPathwayOverride", "kpomPool"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", () => {
+      syncSpecialistTabsToState();
+      renderKpomTreesEditor();
+      ctx.markDirty();
+    });
+  });
+
   document.getElementById("btnSyncSecpFromHub")?.addEventListener("click", () => {
     const a = ctx.getAssessment();
     ensureSpecialistState(a);
@@ -603,11 +761,6 @@ export function initSpecialistReports(contextBridge) {
     renderKpomTreesEditor();
   });
 
-  document.getElementById("kpomPathwayOverride")?.addEventListener("change", () => {
-    syncSpecialistTabsToState();
-    renderKpomTreesEditor();
-  });
-
   document.getElementById("btnAddRfiItem")?.addEventListener("click", () => {
     const a = ctx.getAssessment();
     ensureSpecialistState(a);
@@ -625,7 +778,6 @@ export function initSpecialistReports(contextBridge) {
     renderRfiItemsEditor();
   });
 
-  // Gemini AI Drafters for SECP, VMP, KPoM
   async function runGeminiSpecialist(kind, statusElId, btnId, onFill) {
     syncSpecialistTabsToState();
     const a = ctx.getAssessment();
@@ -683,7 +835,6 @@ export function initSpecialistReports(contextBridge) {
     }),
   );
 
-  // Gemini Council RFI Extractor
   document.getElementById("btnAiExtractRfi")?.addEventListener("click", async () => {
     const a = ctx.getAssessment();
     ensureSpecialistState(a);
@@ -719,36 +870,53 @@ export function initSpecialistReports(contextBridge) {
     }
   });
 
-  // Pyodide .DOCX compilers for SECP, VMP, KPoM & RFI
-  async function compileSpecialistDocx(kind, action, btnId, logId, dlBtnId, suffix) {
+  // Pyodide .DOCX compilers (embedding ALL high-DPI SVG diagrams + GIS maps + photos!)
+  async function compileSpecialistDocx(kind, action, btnId, logId, dlBtnId, r2BtnId, suffix) {
     syncSpecialistTabsToState();
     const a = ctx.getAssessment();
+    const sp = ctx.getSpatial();
     const btn = document.getElementById(btnId);
     const log = document.getElementById(logId);
     const dlBtn = document.getElementById(dlBtnId);
+    const r2Btn = document.getElementById(r2BtnId);
     btn.disabled = true;
-    log.textContent = `Compiling ${kind.toUpperCase()} .DOCX in Browser Pyodide WebAssembly...`;
+    log.textContent = `Rasterizing high-DPI diagrams & maps, then compiling ${kind.toUpperCase()} .DOCX in Pyodide...`;
     try {
       let res;
       if (kind === "rfi") {
         res = await ctx.callPyWorker("generate_rfi", { rfiInput: buildRfiPayload(a) });
       } else {
-        const { gisPngBytes, pinMapPngBytes } = await ctx.renderMapPngs();
+        const [{ gisPngBytes, pinMapPngBytes }, detailPngBytes, chartPngBytes] = await Promise.all([
+          ctx.renderMapPngs(kind.toUpperCase()),
+          (async () => {
+            if (kind === "secp") return ctx.rasterizeSvg(renderSecpBlueBookDetailsSvg(a.secp_state, computeSecpLive(a.secp_state, sp)), "SECP Details");
+            if (kind === "vmp") return ctx.rasterizeSvg(renderVmpStratumCrossSectionSvg(a.vmp_state, {}), "VMP Cross-Section");
+            return ctx.rasterizeSvg(renderKpomMitigationDetailsSvg(a.kpom_state), "KPoM Details");
+          })(),
+          (async () => {
+            if (kind === "secp") return ctx.rasterizeSvg(renderSecpRusleChartSvg(a.secp_state, computeSecpLive(a.secp_state, sp)), "SECP RUSLE Chart");
+            if (kind === "vmp") return ctx.rasterizeSvg(renderVmpKpiTimelineSvg(a.vmp_state), "VMP KPI Chart");
+            return ctx.rasterizeSvg(renderKpomOffsetChartSvg(a.kpom_state), "KPoM Offset Chart");
+          })(),
+        ]);
         const reportInput = kind === "secp" ? buildSecpPayload(a) : kind === "vmp" ? buildVmpPayload(a) : buildKpomPayload(a);
         res = await ctx.callPyWorker(action, {
           reportInput,
-          spatial: ctx.getSpatial(),
+          spatial: sp,
           gisPngBytes,
           pinMapPngBytes,
+          detailPngBytes,
+          chartPngBytes,
           photos: ctx.getPhotos(),
         });
       }
       const blob = new Blob([res.docxBuffer], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
       const slug = `Lot${a.lot_number}_${a.plan_label}_${suffix}.docx`.replace(/[^a-zA-Z0-9._-]/g, "_");
       compiledSpec[kind] = { blob, slug };
-      dlBtn.style.display = "inline-flex";
-      log.textContent = `Compiled ${slug} (${Math.round(blob.size / 1024)} KB, ${res.embeddedCount} embedded figures/items) ✓`;
-      ctx.showToast(`${suffix} Word report compiled ready for download!`, "pass");
+      if (dlBtn) dlBtn.style.display = "inline-flex";
+      if (r2Btn) r2Btn.disabled = false;
+      log.textContent = `Compiled ${slug} (${Math.round(blob.size / 1024)} KB · ${res.embeddedCount} embedded maps/diagrams/items) ✓`;
+      ctx.showToast(`${suffix} Word report compiled with embedded diagrams!`, "pass");
       downloadBlob(blob, slug);
     } catch (err) {
       log.textContent = `Compilation Error: ${err.message}`;
@@ -758,33 +926,45 @@ export function initSpecialistReports(contextBridge) {
     }
   }
 
-  document.getElementById("btnCompileSecp")?.addEventListener("click", () =>
-    compileSpecialistDocx("secp", "generate_secp", "btnCompileSecp", "secpLog", "btnDownloadSecp", "Lismore_SECP"),
-  );
-  document.getElementById("btnDownloadSecp")?.addEventListener("click", () => {
-    if (compiledSpec.secp) downloadBlob(compiledSpec.secp.blob, compiledSpec.secp.slug);
-  });
+  async function archiveSpecToR2(kind, btnId, logId, label) {
+    const item = compiledSpec[kind];
+    if (!item) return;
+    const btn = document.getElementById(btnId);
+    const log = document.getElementById(logId);
+    btn.disabled = true;
+    try {
+      const jobId = await ctx.ensureSavedJobId();
+      const fd = new FormData();
+      fd.append("file", item.blob, item.slug);
+      fd.append("kind", "docx");
+      fd.append("caption", label);
+      const r = await fetch(`/consulting/api/jobs/${jobId}/files`, { method: "POST", body: fd });
+      if (!r.ok) throw new Error("R2 upload failed");
+      log.textContent = `Archived ${item.slug} to Cloudflare R2 & linked to D1 Job ✓`;
+      ctx.reloadJobFiles(jobId);
+      ctx.showToast(`Saved ${label} to Cloudflare R2.`, "pass");
+    } catch (err) {
+      log.textContent = `R2 archive error: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  }
 
-  document.getElementById("btnCompileVmp")?.addEventListener("click", () =>
-    compileSpecialistDocx("vmp", "generate_vmp", "btnCompileVmp", "vmpLog", "btnDownloadVmp", "Lismore_VMP"),
-  );
-  document.getElementById("btnDownloadVmp")?.addEventListener("click", () => {
-    if (compiledSpec.vmp) downloadBlob(compiledSpec.vmp.blob, compiledSpec.vmp.slug);
-  });
+  document.getElementById("btnCompileSecp")?.addEventListener("click", () => compileSpecialistDocx("secp", "generate_secp", "btnCompileSecp", "secpLog", "btnDownloadSecp", "btnArchiveSecpR2", "Lismore_SECP"));
+  document.getElementById("btnDownloadSecp")?.addEventListener("click", () => { if (compiledSpec.secp) downloadBlob(compiledSpec.secp.blob, compiledSpec.secp.slug); });
+  document.getElementById("btnArchiveSecpR2")?.addEventListener("click", () => archiveSpecToR2("secp", "btnArchiveSecpR2", "secpLog", "Soil & Erosion Control Plan (SECP/SWMP)"));
 
-  document.getElementById("btnCompileKpom")?.addEventListener("click", () =>
-    compileSpecialistDocx("kpom", "generate_kpom", "btnCompileKpom", "kpomLog", "btnDownloadKpom", "Lismore_KPoM"),
-  );
-  document.getElementById("btnDownloadKpom")?.addEventListener("click", () => {
-    if (compiledSpec.kpom) downloadBlob(compiledSpec.kpom.blob, compiledSpec.kpom.slug);
-  });
+  document.getElementById("btnCompileVmp")?.addEventListener("click", () => compileSpecialistDocx("vmp", "generate_vmp", "btnCompileVmp", "vmpLog", "btnDownloadVmp", "btnArchiveVmpR2", "Lismore_VMP"));
+  document.getElementById("btnDownloadVmp")?.addEventListener("click", () => { if (compiledSpec.vmp) downloadBlob(compiledSpec.vmp.blob, compiledSpec.vmp.slug); });
+  document.getElementById("btnArchiveVmpR2")?.addEventListener("click", () => archiveSpecToR2("vmp", "btnArchiveVmpR2", "vmpLog", "Vegetation Management Plan (VMP)"));
 
-  document.getElementById("btnCompileRfi")?.addEventListener("click", () =>
-    compileSpecialistDocx("rfi", "generate_rfi", "btnCompileRfi", "rfiLog", "btnDownloadRfi", "Council_RFI_Response"),
-  );
-  document.getElementById("btnDownloadRfi")?.addEventListener("click", () => {
-    if (compiledSpec.rfi) downloadBlob(compiledSpec.rfi.blob, compiledSpec.rfi.slug);
-  });
+  document.getElementById("btnCompileKpom")?.addEventListener("click", () => compileSpecialistDocx("kpom", "generate_kpom", "btnCompileKpom", "kpomLog", "btnDownloadKpom", "btnArchiveKpomR2", "Lismore_KPoM"));
+  document.getElementById("btnDownloadKpom")?.addEventListener("click", () => { if (compiledSpec.kpom) downloadBlob(compiledSpec.kpom.blob, compiledSpec.kpom.slug); });
+  document.getElementById("btnArchiveKpomR2")?.addEventListener("click", () => archiveSpecToR2("kpom", "btnArchiveKpomR2", "kpomLog", "Koala Plan of Management (KPoM)"));
+
+  document.getElementById("btnCompileRfi")?.addEventListener("click", () => compileSpecialistDocx("rfi", "generate_rfi", "btnCompileRfi", "rfiLog", "btnDownloadRfi", "btnArchiveRfiR2", "Council_RFI_Response"));
+  document.getElementById("btnDownloadRfi")?.addEventListener("click", () => { if (compiledSpec.rfi) downloadBlob(compiledSpec.rfi.blob, compiledSpec.rfi.slug); });
+  document.getElementById("btnArchiveRfiR2")?.addEventListener("click", () => archiveSpecToR2("rfi", "btnArchiveRfiR2", "rfiLog", "Council RFI Response Letter"));
 }
 
 function buildBaseMeta(a, suffix) {

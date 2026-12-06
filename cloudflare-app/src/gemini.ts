@@ -91,11 +91,11 @@ async function callGeminiJson(
   }
 }
 
-const EXTRACTION_PROMPT = `You are a senior NSW Environmental & Wastewater Consulting intake analyst specialising in Lismore City Council Section 68 On-Site Sewage Management (OSSM) approvals, AS/NZS 1547:2012, and AS/NZS 3500.2.
+const EXTRACTION_PROMPT = `You are a senior NSW Environmental & Town Planning intake analyst specialising in Lismore City Council Section 68 OSSM approvals, Development Application Statements of Environmental Effects (LEP 2012 & DCP Part A/B), NSW Blue Book Soil & Erosion Control Plans (SECP/SWMP), Vegetation Management Plans (VMP), and Koala Plans of Management (CKPoM 2013 / Koala SEPP Ch. 4).
 
-Inspect ALL attached files (which may include architectural PDF floor/site plans, Statements of Environmental Effects (SEE), DA documentation, site photos, audio notes, or emails) and any pasted unstructured notes.
+Inspect ALL attached files (which may include architectural PDF floor/site plans, Statements of Environmental Effects (SEE), DA documentation, survey plans, existing septic approvals, site photos, audio notes, or emails) and any pasted unstructured notes.
 
-Extract structured engineering intake data strictly matching this JSON schema:
+Extract structured engineering & planning intake data strictly matching this JSON schema (so ONE upload pre-fills OSSM, SEE, SECP, VMP & KPoM simultaneously):
 {
   "applicant_name": string | null,
   "site_address": string | null,
@@ -106,7 +106,7 @@ Extract structured engineering intake data strictly matching this JSON schema:
   "development_description": string,
   "bedrooms": number,
   "water_supply": "roof_full_water_saving" | "roof_standard" | "reticulated_full_water_saving" | "reticulated_standard",
-  "treatment_system": "secondary_reed_bed" | "secondary_awts" | "primary_septic" | "secondary_generic",
+  "treatment_system": "secondary_reed_bed" | "composting_toilet_greywater" | "secondary_awts" | "primary_septic" | "secondary_generic",
   "land_application_type": "eta_beds" | "subsurface_drip_irrigation" | "surface_spray_irrigation",
   "wastewater_sources": [
     {
@@ -133,6 +133,38 @@ Extract structured engineering intake data strictly matching this JSON schema:
     "dist_gully_m": number | null,
     "dist_perennial_watercourse_m": number | null,
     "dist_property_boundary_m": number | null
+  },
+  "see_hints": {
+    "development_type": "dwelling_house" | "dwelling_alterations_additions" | "detached_dual_occupancy_ru1" | "detached_dual_occupancy_r5" | "dual_occupancy" | "secondary_dwelling" | "shed_outbuilding" | "agritourism_farm_stay" | "farm_gate_food_processing" | "subdivision_rural" | "boundary_adjustment" | "rural_landsharing_community" | "commercial_change_of_use" | "other",
+    "proposal_title": string | null,
+    "proposal_summary": string | null,
+    "estimated_cost_aud": number | null,
+    "gross_floor_area_m2": number | null,
+    "building_height_m": number | null,
+    "storeys": number | null,
+    "cut_max_m": number | null,
+    "fill_max_m": number | null,
+    "disturbed_area_m2": number | null,
+    "clearing_area_ha": number | null,
+    "native_trees_removed": number | null,
+    "front_setback_m": number | null,
+    "side_setback_m": number | null,
+    "rear_setback_m": number | null,
+    "proposed_parking_spaces": number | null,
+    "operating_hours": string | null,
+    "staff_or_guests_max": string | null,
+    "adjoining_land_use": "none_pasture" | "macadamia_horticulture" | "macadamia_dehusking" | "cattle_yards" | "rural_industry",
+    "near_legacy_cattle_dip": boolean,
+    "works_within_40m_waterfront": boolean,
+    "new_or_upgraded_driveway_crossover": boolean
+  },
+  "recommended_deliverables": {
+    "ossm": boolean,
+    "see": boolean,
+    "secp": boolean,
+    "vmp": boolean,
+    "kpom": boolean,
+    "rfi": boolean
   },
   "document_summary": string,
   "missing_info_flags": [string],

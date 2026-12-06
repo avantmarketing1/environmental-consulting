@@ -34,6 +34,8 @@ def build_vmp_docx_report(
     out_docx: Path,
     gis_map_png: Path | None = None,
     pin_map_png: Path | None = None,
+    detail_png: Path | None = None,
+    chart_png: Path | None = None,
     photo_items: list[tuple[Path, str]] | None = None,
 ) -> Path:
     out_docx.parent.mkdir(parents=True, exist_ok=True)
@@ -130,10 +132,27 @@ def build_vmp_docx_report(
         for para in [p.strip() for p in cn.site_vegetation_and_weed_context.split("\n\n") if p.strip()]:
             doc.add_paragraph(para)
 
+    _add_heading(doc, "1.1 Statutory & Ecological Compliance Framework", level=2)
+    _add_grid_table(
+        doc,
+        ["Legislation / Instrument", "Applicable Provisions Addressed in This VMP"],
+        [
+            ["Lismore DCP 2012 Part A Ch. 14", "Vegetation Protection — native vegetation retention, replacement plantings, local provenance tubestock & 5-year maintenance KPIs."],
+            ["Lismore DCP 2012 Part A Ch. 11", "Buffer Areas — 30 m biological agricultural buffers (staggered 4–5 m spacing, >=50% permeability) & 50 m watercourse buffers."],
+            ["Lismore LEP 2012 Cl. 6.4 & Cl. 6.8", "Drinking Water Catchment NorBE vegetation protection & Rural Landsharing Community ecological enhancement."],
+            ["Biodiversity Conservation Act 2016 & Biosecurity Act 2015", "Protection of native flora/fauna habitat and General Biosecurity Duty control of Northern Rivers regional priority weeds."],
+            ["Water Management Act 2000 s.91 & PBP 2019", "40 m waterfront land riparian restoration standards & strict Bushfire Asset Protection Zone (APZ) infill exclusion."],
+        ],
+    )
+
+    if detail_png and detail_png.exists():
+        _add_figure(doc, detail_png, "Figure 1: Revegetation Stratum, Planting Spacing & APZ Exclusion Cross-Section (Drawing VMP-DET-01).", width_in=6.4)
+    if chart_png and chart_png.exists():
+        _add_figure(doc, chart_png, "Figure 2: Multi-Year Weed Reduction & Native Survival KPI Trajectory (Drawing VMP-CHART-01).", width_in=6.4)
     if gis_map_png and gis_map_png.exists():
-        _add_figure(doc, gis_map_png, "Figure 1: GDA2020 Whole-Parcel Context & Riparian / Vegetation Corridor Map (VMP-GIS-01).", width_in=6.4)
+        _add_figure(doc, gis_map_png, "Figure 3: GDA2020 Whole-Parcel Context & Riparian / Vegetation Corridor Map (VMP-GIS-01).", width_in=6.4)
     if pin_map_png and pin_map_png.exists():
-        _add_figure(doc, pin_map_png, "Figure 2: VMP Management Zones & Photopoint Reference Plan (VMP-GIS-02).", width_in=6.4)
+        _add_figure(doc, pin_map_png, "Figure 4: VMP Management Zones & Photopoint Reference Plan (VMP-GIS-02).", width_in=6.4)
 
     _add_heading(doc, "2. Management Zones & Deterministic Revegetation Schedule", level=1)
     if cn and cn.restoration_and_planting_methodology:
