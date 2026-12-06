@@ -1,20 +1,36 @@
 /**
- * Google Gemini API multimodal integration for Field To Forest Environmental Consulting.
+ * Google Gemini API multimodal + Managed File Search RAG integration
+ * for Field To Forest Environmental Consulting.
+ *
  * Default model: gemini-4-hydrogen (configurable via GEMINI_MODEL env var or per-request override).
+ * Statutory Knowledge Base: Google Gemini File Search Store (`models/gemini-embedding-2`)
+ * indexing 20 current Lismore City Council & NSW planning/wastewater/ecology reference PDFs
+ * via the Gemini Interactions API (`POST /v1beta/interactions`, `Api-Revision: 2026-05-20`).
  *
  * Core Compliance Guardrail:
  *   - Stage 1 (extractStructuredAssessment): Converts raw PDFs (architectural plans, SEEs, DA docs),
  *     images, audio notes, and unstructured text into structured JSON for human review.
- *   - Stage 3 (draftCustomReportNarratives): Synthesises bespoke, council-ready narrative sections
- *     strictly grounded in the deterministic OSmodel300614 / AS/NZS 1547 outputs — NEVER invents math.
+ *   - Stage 3 (draftCustom* / extractCouncilRfi / askLegislation): Grounded in BOTH deterministic
+ *     engineering/planning outputs AND the live Gemini File Search statutory library — NEVER alters
+ *     or invents deterministic OSmodel300614, RUSLE, VMP stem, or KPoM offset numbers.
  */
 
 export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
+const INTERACTIONS_API_REVISION = "2026-05-20";
 
 export interface GeminiFilePart {
   filename: string;
   mimeType: string;
   data: ArrayBuffer;
+}
+
+export interface RagCitation {
+  title: string;
+  doc_code: string | null;
+  category: string | null;
+  filename: string | null;
+  page_number: number | null;
+  source_excerpt: string | null;
 }
 
 /** Stack-safe chunked ArrayBuffer -> Base64 encoder (< 3 ms CPU on Cloudflare Workers). */
@@ -33,6 +49,16 @@ function stripMarkdownJsonFences(text: string): string {
   const trimmed = text.trim();
   const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
   return fenced ? fenced[1].trim() : trimmed;
+}
+
+function extractBalancedJson(text: string): string {
+  const cleaned = stripMarkdownJsonFences(text);
+  const firstBrace = cleaned.indexOf("{");
+  const lastBrace = cleaned.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return cleaned.slice(firstBrace, lastBrace + 1);
+  }
+  return cleaned;
 }
 
 async function callGeminiJson(
@@ -82,12 +108,248 @@ async function callGeminiJson(
     throw new Error("Gemini API returned an empty response.");
   }
 
-  const cleaned = stripMarkdownJsonFences(text);
+  const cleaned = extractBalancedJson(text);
   try {
     const parsed = JSON.parse(cleaned) as Record<string, unknown>;
     return { parsed, modelUsed: safeModel };
-  } catch (err) {
+  } catch {
     throw new Error(`Gemini output was not valid JSON: ${cleaned.slice(0, 260)}`);
+  }
+}
+
+function normalizeCustomMeta(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw) return out;
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (item && typeof item === "object") {
+        const rec = item as Record<string, unknown>;
+        const k = String(rec.key ?? "").trim();
+        const v = rec.string_value ?? rec.stringValue ?? rec.numeric_value ?? rec.numericValue ?? "";
+        if (k) out[k] = String(v);
+      }
+    }
+    return out;
+  }
+  if (typeof raw === "object") {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (v !== null && v !== undefined) out[k] = String(v);
+    }
+  }
+  return out;
+}
+
+function extractCitationsFromInteraction(data: Record<string, unknown>): {
+  text: string;
+  citations: RagCitation[];
+} {
+  const steps = Array.isArray(data.steps) ? (data.steps as Array<Record<string, unknown>>) : [];
+  const textChunks: string[] = [];
+  const citations: RagCitation[] = [];
+  const seen = new Set<string>();
+
+  const pushCitation = (raw: {
+    title?: unknown;
+    fileName?: unknown;
+    source?: unknown;
+    pageNumber?: unknown;
+    meta?: unknown;
+  }) => {
+    const meta = normalizeCustomMeta(raw.meta);
+    const title = String(raw.title || raw.fileName || meta.filename || "Lismore / NSW Reference Document").trim();
+    const pageNum = typeof raw.pageNumber === "number" && Number.isFinite(raw.pageNumber) ? raw.pageNumber : null;
+    const excerptRaw = raw.source ? String(raw.source).replace(/\s+/g, " ").trim() : "";
+    const excerpt = excerptRaw ? (excerptRaw.length > 240 ? `${excerptRaw.slice(0, 237)}...` : excerptRaw) : null;
+    const dedupeKey = `${title}|${pageNum ?? ""}|${meta.doc_code ?? ""}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    citations.push({
+      title,
+      doc_code: meta.doc_code || null,
+      category: meta.category || null,
+      filename: meta.filename || null,
+      page_number: pageNum,
+      source_excerpt: excerpt,
+    });
+  };
+
+  for (const step of steps) {
+    const stepType = String(step.type ?? "");
+    if (stepType === "model_output") {
+      const blocks = Array.isArray(step.content) ? (step.content as Array<Record<string, unknown>>) : [];
+      for (const block of blocks) {
+        if (block.type === "text") {
+          if (typeof block.text === "string") textChunks.push(block.text);
+          const annotations = Array.isArray(block.annotations)
+            ? (block.annotations as Array<Record<string, unknown>>)
+            : [];
+          for (const ann of annotations) {
+            if (ann.type === "file_citation") {
+              pushCitation({
+                title: ann.file_name,
+                fileName: ann.file_name,
+                source: ann.source,
+                pageNumber: ann.page_number,
+                meta: ann.custom_metadata,
+              });
+            }
+          }
+        }
+      }
+    } else if (stepType === "file_search_result") {
+      const results = Array.isArray(step.result) ? (step.result as Array<Record<string, unknown>>) : [];
+      for (const r of results) {
+        pushCitation({
+          title: r.title || r.file_name,
+          fileName: r.file_name,
+          source: r.text || r.content,
+          pageNumber: r.page_number,
+          meta: r.custom_metadata,
+        });
+      }
+    }
+  }
+
+  return { text: textChunks.join("").trim(), citations };
+}
+
+/**
+ * Calls the Gemini Interactions API with the managed File Search Store tool enabled
+ * and strict JSON response_format. Falls back cleanly to standard generateContent if
+ * fileSearchStoreName is unset or inaccessible for the supplied API key.
+ */
+async function callGeminiJsonWithRag(params: {
+  apiKey: string;
+  model: string;
+  fileSearchStoreName?: string;
+  textPrompt: string;
+  files?: GeminiFilePart[];
+  temperature?: number;
+  metadataFilter?: string;
+}): Promise<{
+  parsed: Record<string, unknown>;
+  modelUsed: string;
+  ragUsed: boolean;
+  ragCitations: RagCitation[];
+  ragFallbackReason?: string;
+}> {
+  const safeModel = (params.model || DEFAULT_GEMINI_MODEL).trim();
+  const storeName = (params.fileSearchStoreName || "").trim();
+  const temp = params.temperature ?? 0.2;
+
+  const fallbackParts = (): Array<Record<string, unknown>> => {
+    const parts: Array<Record<string, unknown>> = [{ text: params.textPrompt }];
+    for (const f of params.files || []) {
+      const mime = f.mimeType || "application/octet-stream";
+      if (mime.startsWith("text/") || mime === "application/json") {
+        parts.push({ text: `\n--- ATTACHED FILE: ${f.filename} ---\n${new TextDecoder("utf-8").decode(f.data).slice(0, 60_000)}` });
+      } else {
+        parts.push({ text: `\n[Attached File: ${f.filename} (${mime})]` });
+        parts.push({ inlineData: { mimeType: mime, data: arrayBufferToBase64(f.data) } });
+      }
+    }
+    return parts;
+  };
+
+  if (!storeName) {
+    const res = await callGeminiJson(params.apiKey, safeModel, fallbackParts(), temp);
+    return { ...res, ragUsed: false, ragCitations: [] };
+  }
+
+  // Build Interactions API input (string for text-only, typed content array when PDFs/images are attached)
+  let inputPayload: unknown = params.textPrompt;
+  if (params.files && params.files.length > 0) {
+    const blocks: Array<Record<string, unknown>> = [{ type: "text", text: params.textPrompt }];
+    for (const f of params.files) {
+      const mime = f.mimeType || "application/octet-stream";
+      if (mime.startsWith("text/") || mime === "application/json") {
+        blocks.push({
+          type: "text",
+          text: `\n--- ATTACHED FILE: ${f.filename} ---\n${new TextDecoder("utf-8").decode(f.data).slice(0, 60_000)}`,
+        });
+      } else if (mime.startsWith("image/")) {
+        blocks.push({ type: "text", text: `\n[Attached Image: ${f.filename}]` });
+        blocks.push({ type: "image", data: arrayBufferToBase64(f.data), mime_type: mime });
+      } else {
+        blocks.push({ type: "text", text: `\n[Attached Document: ${f.filename}]` });
+        blocks.push({ type: "document", data: arrayBufferToBase64(f.data), mime_type: mime });
+      }
+    }
+    inputPayload = blocks;
+  }
+
+  const fileSearchTool: Record<string, unknown> = {
+    type: "file_search",
+    file_search_store_names: [storeName],
+  };
+  if (params.metadataFilter) {
+    fileSearchTool.metadata_filter = params.metadataFilter;
+  }
+
+  try {
+    const resp = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": params.apiKey,
+        "Api-Revision": INTERACTIONS_API_REVISION,
+      },
+      body: JSON.stringify({
+        model: safeModel,
+        input: inputPayload,
+        tools: [fileSearchTool],
+        generation_config: {
+          temperature: temp,
+          thinking_level: "low",
+        },
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+        },
+        store: false,
+      }),
+    });
+
+    const rawBody = await resp.text();
+    if (!resp.ok) {
+      let detail = rawBody.slice(0, 350);
+      try {
+        const errJson = JSON.parse(rawBody);
+        detail = errJson?.error?.message || detail;
+      } catch (_) {}
+      // Fall back cleanly if the File Search Store belongs to a different key or temporarily errors
+      const res = await callGeminiJson(params.apiKey, safeModel, fallbackParts(), temp);
+      return {
+        ...res,
+        ragUsed: false,
+        ragCitations: [],
+        ragFallbackReason: `File Search HTTP ${resp.status}: ${detail}`,
+      };
+    }
+
+    const data = JSON.parse(rawBody) as Record<string, unknown>;
+    const { text, citations } = extractCitationsFromInteraction(data);
+    if (!text) {
+      throw new Error("Interactions API returned an empty text payload.");
+    }
+
+    const cleaned = extractBalancedJson(text);
+    const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+    return {
+      parsed,
+      modelUsed: safeModel,
+      ragUsed: true,
+      ragCitations: citations,
+    };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    const res = await callGeminiJson(params.apiKey, safeModel, fallbackParts(), temp);
+    return {
+      ...res,
+      ragUsed: false,
+      ragCitations: [],
+      ragFallbackReason: reason,
+    };
   }
 }
 
@@ -219,11 +481,14 @@ export async function extractStructuredAssessmentWithGemini(params: {
 
 const DRAFTING_PROMPT = `You are a Principal Environmental & Wastewater Consultant writing a formal Lismore City Council Section 68 Local Government Act 1993 On-Site Sewage Management (OSSM) Report for "Field To Forest Environmental Consulting".
 
+STATUTORY LIBRARY (FILE SEARCH TOOL):
+Search the attached Lismore & NSW statutory PDF library (Lismore OSSM Strategy 2013, NSW Silver Book 1998, Rous Water On-site Wastewater Management Guidelines 2008, NSW Health Domestic Reed Beds Guidelines, Lismore LEP 2012 Cl. 6.4 Drinking Water Catchments, and NSW s.68 Guide) to verify exact buffer rules, treatment requirements, and statutory clause references before drafting.
+
 STRICT ENGINEERING & COMPLIANCE RULES:
 1. NEVER change, recalculate, contradict, or invent ANY numeric value! Every flow rate (L/d), Equivalent Persons (EP), LAA area (m²), septic tank volume (L), reed bed area/count/HRT, grease arrestor volume (L), surge tank volume (L), DLR/DIR (mm/d), soil category, Morand unit, and setback distance MUST match the deterministic MODEL_RESULT and COMPLIANCE_AUDIT JSON verbatim.
-2. Tailor the prose specifically to the actual development (e.g., Single Dwelling, Dual Occupancy, Agritourism Cabins with weekend surge equalisation, On-Farm Food Processing with AS/NZS 3500.2 Grease Arrestor & FOG controls, or Mixed Farm Development) and incorporate any relevant planning/site context from the uploaded SEE / client documents.
+2. Tailor the prose specifically to the actual development (e.g., Single Dwelling, Dual Occupancy, Agritourism Cabins with weekend surge equalisation, On-Farm Food Processing with AS/NZS 3500.2 Grease Arrestor & FOG controls, Composting Toilet + Greywater Reed Bed, or Existing Septic Upgrade) and incorporate any relevant planning/site context from the uploaded SEE / client documents.
 3. Write in authoritative, crisp Australian environmental consulting prose (Australian spelling: metres, litres, amelioration, equalisation, programme, authorise, odour).
-4. Cite Lismore City Council OSSM Strategy (2013), AS/NZS 1547:2012, AS/NZS 1546.1, AS/NZS 3500.2, and NSW Liquid Trade Waste Guidelines where relevant.
+4. Cite exact verified sections from Lismore City Council OSSM Strategy (2013), NSW Silver Book (1998), Rous Water Guidelines (2008) where in Drinking Water Catchment, NSW Health Reed Bed Guidelines where applicable, AS/NZS 1547:2012, AS/NZS 1546.1, and AS/NZS 3500.2.
 5. Keep paragraphs concise (2–4 sentences each, separated by blank lines \\n\\n). Do not use markdown headers or bullet symbols inside prose paragraphs.
 
 Return ONLY valid JSON matching this exact schema:
@@ -244,14 +509,20 @@ Return ONLY valid JSON matching this exact schema:
 export async function draftCustomReportNarrativesWithGemini(params: {
   apiKey: string;
   model?: string;
+  fileSearchStoreName?: string;
   assessment: Record<string, unknown>;
   spatial: Record<string, unknown> | null;
   modelResult: Record<string, unknown>;
   auditResult: Record<string, unknown>;
   documentSummary?: string;
   customInstructions?: string;
-}): Promise<{ custom_narratives: Record<string, unknown>; modelUsed: string }> {
-  // Trim raw GeoJSON polygons from spatial context to keep tokens focused & fast
+}): Promise<{
+  custom_narratives: Record<string, unknown>;
+  modelUsed: string;
+  ragUsed: boolean;
+  ragCitations: RagCitation[];
+  ragFallbackReason?: string;
+}> {
   const spatialSummary = params.spatial
     ? {
         lot_id_string: params.spatial.lot_id_string,
@@ -281,17 +552,15 @@ export async function draftCustomReportNarrativesWithGemini(params: {
     2,
   );
 
-  const parts = [
-    { text: DRAFTING_PROMPT },
-    { text: `\n--- VERIFIED PROJECT DATA (SINGLE SOURCE OF TRUTH) ---\n${contextBlob}` },
-  ];
+  const fullPrompt = `${DRAFTING_PROMPT}\n\n--- VERIFIED PROJECT DATA (SINGLE SOURCE OF TRUTH) ---\n${contextBlob}`;
 
-  const { parsed, modelUsed } = await callGeminiJson(
-    params.apiKey,
-    params.model || DEFAULT_GEMINI_MODEL,
-    parts,
-    0.25,
-  );
+  const { parsed, modelUsed, ragUsed, ragCitations, ragFallbackReason } = await callGeminiJsonWithRag({
+    apiKey: params.apiKey,
+    model: params.model || DEFAULT_GEMINI_MODEL,
+    fileSearchStoreName: params.fileSearchStoreName,
+    textPrompt: fullPrompt,
+    temperature: 0.22,
+  });
 
   return {
     custom_narratives: {
@@ -304,16 +573,24 @@ export async function draftCustomReportNarrativesWithGemini(params: {
       custom_om_notes: parsed.custom_om_notes ?? null,
       source_documents_summary: params.documentSummary || null,
       ai_model_used: modelUsed,
+      rag_grounded: ragUsed,
+      rag_citations: ragCitations,
     },
     modelUsed,
+    ragUsed,
+    ragCitations,
+    ragFallbackReason,
   };
 }
 
 const SEE_DRAFTING_PROMPT = `You are a Principal NSW Town Planner & Environmental Consultant writing a formal Lismore City Council Statement of Environmental Effects (SEE) pursuant to Section 4.12 & Section 4.15 of the Environmental Planning and Assessment Act 1979 (NSW) for "Field To Forest Environmental Consulting".
 
+STATUTORY LIBRARY (FILE SEARCH TOOL):
+ALWAYS use your File Search tool over the indexed Lismore & NSW statutory library (Lismore LEP 2012, Lismore DCP Part A & Part B, EP&A Act 1979 Part 4, EP&A Regulation 2021, SEPP Housing 2021, SEPP Primary Production 2021, SEPP Resilience & Hazards 2021, SEPP Biodiversity & Conservation 2021, SEPP Sustainable Buildings 2022, SEPP Exempt & Complying 2008, BC Regulation 2017 Part 7.2, Planning for Bush Fire Protection 2019, Lismore CKPoM, NSW Blue Book Vol. 1) to verify exact zone objectives, clause numbers, subclauses, numeric controls, and exemptions before writing.
+
 STRICT PLANNING & COMPLIANCE RULES:
 1. NEVER change, contradict, or invent ANY property measurement, zoning code, hazard overlay, GFA, height, cut/fill depth, parking count, or OSSM wastewater figure! Cite exact figures from SEE_INPUT, SPATIAL_OVERLAYS, and LINKED_OSSM_SUMMARY verbatim.
-2. Address Lismore Local Environmental Plan (LEP) 2012 (Zone objectives, Cl. 4.1/4.2A/4.2B Dwelling Entitlement, Cl. 4.2C RU1 Detached Dual Occupancy, Cl. 4.2D Boundary Adj, Cl. 4.3 Height of Buildings, Cl. 5.4, Cl. 5.10 Heritage, Cl. 5.21 Flood Planning, Cl. 6.1 Acid Sulfate Soils, Cl. 6.2 Earthworks, Cl. 6.4 Drinking Water Catchments, Cl. 6.5 Airspace / Cl. 6.6 Aircraft Noise ONLY if near Lismore Airport — NEVER cite Cl. 6.6 for riparian/watercourses!, Cl. 6.7 R5 Detached Dual Occupancy, Cl. 6.8 Rural Landsharing Communities, Cl. 6.9 Essential Services) and Lismore DCP 2012 Part A (Ch. 1, 6, 7, 8, 11 Buffers, 14 Vegetation/CKPoM, 15 Waste SWMMP, 22 WSD/Blue Book) & Part B Locality Controls, plus Water Management Act 2000 s.91 (40 m waterfront land), Roads Act 1993 s.138, applicable SEPPs, and Planning for Bush Fire Protection 2019 where triggered.
+2. Address Lismore Local Environmental Plan (LEP) 2012 (Zone objectives, Cl. 4.1/4.2A/4.2B Dwelling Entitlement, Cl. 4.2C RU1 Detached Dual Occupancy, Cl. 4.2D Boundary Adj, Cl. 4.3 Height of Buildings, Cl. 5.4, Cl. 5.10 Heritage, Cl. 5.21 Flood Planning, Cl. 6.1 Acid Sulfate Soils, Cl. 6.2 Earthworks, Cl. 6.4 Drinking Water Catchments, Cl. 6.5 Airspace / Cl. 6.6 Aircraft Noise ONLY if near Lismore Airport — NEVER cite Cl. 6.6 for riparian/watercourses!, Cl. 6.7 R5 Detached Dual Occupancy, Cl. 6.8 Rural Landsharing Communities, Cl. 6.9 Essential Services) and Lismore DCP Part A (Ch. 1, 6, 7, 8, 11 Buffers, 14 Vegetation/CKPoM, 15 Waste SWMMP, 22 WSD/Blue Book) & Part B Locality Controls, plus Water Management Act 2000 s.91 (40 m waterfront land), Roads Act 1993 s.138, applicable SEPPs, and Planning for Bush Fire Protection 2019 where triggered.
 3. Write in authoritative, crisp Australian town planning prose (Australian spelling: metres, litres, neighbourhood, colour, minimise, equalisation, programme).
 4. Keep paragraphs concise (2–4 sentences each, separated by \\n\\n). Do not use markdown headings or bullet symbols inside prose paragraphs.
 
@@ -330,11 +607,18 @@ Return ONLY valid JSON matching this exact schema:
 export async function draftCustomSeeNarrativesWithGemini(params: {
   apiKey: string;
   model?: string;
+  fileSearchStoreName?: string;
   seeInput: Record<string, unknown>;
   spatial: Record<string, unknown> | null;
   documentSummary?: string;
   customInstructions?: string;
-}): Promise<{ custom_narratives: Record<string, unknown>; modelUsed: string }> {
+}): Promise<{
+  custom_narratives: Record<string, unknown>;
+  modelUsed: string;
+  ragUsed: boolean;
+  ragCitations: RagCitation[];
+  ragFallbackReason?: string;
+}> {
   const spatialSummary = params.spatial
     ? {
         lot_id_string: params.spatial.lot_id_string,
@@ -361,28 +645,24 @@ export async function draftCustomSeeNarrativesWithGemini(params: {
       }
     : null;
 
-  const parts = [
-    { text: SEE_DRAFTING_PROMPT },
+  const fullPrompt = `${SEE_DRAFTING_PROMPT}\n\n--- VERIFIED DA / SEE DATA (SINGLE SOURCE OF TRUTH) ---\n${JSON.stringify(
     {
-      text: `\n--- VERIFIED DA / SEE DATA (SINGLE SOURCE OF TRUTH) ---\n${JSON.stringify(
-        {
-          SEE_INPUT: params.seeInput,
-          SPATIAL_OVERLAYS: spatialSummary,
-          UPLOADED_CLIENT_DOCS_SUMMARY: params.documentSummary || null,
-          CONSULTANT_CUSTOM_INSTRUCTIONS: params.customInstructions || null,
-        },
-        null,
-        2,
-      )}`,
+      SEE_INPUT: params.seeInput,
+      SPATIAL_OVERLAYS: spatialSummary,
+      UPLOADED_CLIENT_DOCS_SUMMARY: params.documentSummary || null,
+      CONSULTANT_CUSTOM_INSTRUCTIONS: params.customInstructions || null,
     },
-  ];
+    null,
+    2,
+  )}`;
 
-  const { parsed, modelUsed } = await callGeminiJson(
-    params.apiKey,
-    params.model || DEFAULT_GEMINI_MODEL,
-    parts,
-    0.25,
-  );
+  const { parsed, modelUsed, ragUsed, ragCitations, ragFallbackReason } = await callGeminiJsonWithRag({
+    apiKey: params.apiKey,
+    model: params.model || DEFAULT_GEMINI_MODEL,
+    fileSearchStoreName: params.fileSearchStoreName,
+    textPrompt: fullPrompt,
+    temperature: 0.22,
+  });
 
   return {
     custom_narratives: {
@@ -394,22 +674,35 @@ export async function draftCustomSeeNarrativesWithGemini(params: {
       site_suitability_and_public_interest: parsed.site_suitability_and_public_interest ?? null,
       source_documents_summary: params.documentSummary || null,
       ai_model_used: modelUsed,
+      rag_grounded: ragUsed,
+      rag_citations: ragCitations,
     },
     modelUsed,
+    ragUsed,
+    ragCitations,
+    ragFallbackReason,
   };
 }
 
 export async function draftSpecialistReportWithGemini(params: {
   apiKey: string;
   model?: string;
+  fileSearchStoreName?: string;
   reportKind: "secp" | "vmp" | "kpom";
   reportInput: Record<string, unknown>;
   spatial: Record<string, unknown> | null;
   documentSummary?: string;
   customInstructions?: string;
-}): Promise<{ custom_narratives: Record<string, unknown>; modelUsed: string }> {
+}): Promise<{
+  custom_narratives: Record<string, unknown>;
+  modelUsed: string;
+  ragUsed: boolean;
+  ragCitations: RagCitation[];
+  ragFallbackReason?: string;
+}> {
   const prompts: Record<"secp" | "vmp" | "kpom", string> = {
-    secp: `You are an Accredited NSW Erosion & Sediment Control Practitioner (CPESC) preparing a Soil & Erosion Control Plan (ESCP / SWMP) for Lismore City Council under Lismore DCP Part A Ch. 22, Northern Rivers Spec D7, and the NSW Blue Book Vol. 1 (Landcom 2004).
+    secp: `You are an Accredited NSW Erosion & Sediment Control Practitioner (CPESC) preparing a Soil & Erosion Control Plan (ESCP / SWMP) for Lismore City Council under Lismore DCP Part A Ch. 22, Northern Rivers Erosion Control & Stormwater Guidelines (Spec D7), and the NSW Blue Book Vol. 1 (Landcom 2004).
+Search your File Search statutory library (NSW Blue Book Vol. 1, Northern Rivers Erosion Guidelines, Lismore DCP Ch. 22) to verify exact Standard Drawing numbers (SD 6-8, SD 7-1, SD 4-1), RUSLE management factors, sediment basin sizing rules, and dispersive soil controls.
 NEVER change any RUSLE numbers, disturbed area, soil K-factor, or sediment basin volumes — cite them verbatim. Australian spelling, crisp paragraphs separated by \\n\\n.
 Return ONLY valid JSON:
 {
@@ -418,7 +711,8 @@ Return ONLY valid JSON:
   "erosion_and_sediment_strategy": string,
   "inspection_and_stabilisation_notes": string
 }`,
-    vmp: `You are a Principal Northern Rivers Bush Regeneration & Ecological Consultant preparing a Vegetation Management Plan (VMP) for Lismore City Council under Lismore DCP Part A Ch. 14, Ch. 11 (Biological Buffers), and Big Scrub rainforest restoration best practice.
+    vmp: `You are a Principal Northern Rivers Bush Regeneration & Ecological Consultant preparing a Vegetation Management Plan (VMP) for Lismore City Council under Lismore DCP Part A Ch. 14, Ch. 11 (Biological Buffers), Biodiversity Conservation Regulation 2017 Part 7.2, SEPP (Biodiversity & Conservation) 2021, and Planning for Bush Fire Protection 2019 (APZ interface).
+Search your File Search statutory library to verify exact Lismore DCP Ch. 14 / Ch. 11 buffer widths, revegetation performance criteria, and PBP 2019 APZ separation rules.
 NEVER alter zone areas, stem counts, spacing, or APZ exclusions — cite them verbatim. Australian spelling, crisp paragraphs separated by \\n\\n.
 Return ONLY valid JSON:
 {
@@ -427,7 +721,8 @@ Return ONLY valid JSON:
   "restoration_and_planting_methodology": string,
   "maintenance_and_monitoring_framework": string
 }`,
-    kpom: `You are a Principal Northern Rivers Ecologist preparing a Koala Plan of Management (KPoM) for Lismore City Council under the Comprehensive Koala Plan of Management for South-East Lismore (CKPoM 2013) or SEPP (Biodiversity and Conservation) 2021 Chapter 4.
+    kpom: `You are a Principal Northern Rivers Ecologist preparing a Koala Plan of Management (KPoM) for Lismore City Council under the Comprehensive Koala Plan of Management for South-East Lismore (CKPoM) and SEPP (Biodiversity and Conservation) 2021 Chapter 4.
+Search your File Search statutory library (Lismore CKPoM Report, SEPP Biodiversity & Conservation 2021 Ch. 4, Lismore DCP Ch. 14, BC Regulation 2017 Part 7.2) to verify exact PKFT species rules, DBH offset ratios, dog/fencing/pool mitigation clauses, and statutory triggers.
 NEVER alter PKFT tree counts, DBH measurements, or offset replacement ratios — cite them verbatim. Australian spelling, crisp paragraphs separated by \\n\\n.
 Return ONLY valid JSON:
 {
@@ -438,49 +733,61 @@ Return ONLY valid JSON:
 }`,
   };
 
-  const parts = [
-    { text: prompts[params.reportKind] },
+  const fullPrompt = `${prompts[params.reportKind]}\n\n--- VERIFIED SPECIALIST REPORT DATA ---\n${JSON.stringify(
     {
-      text: `\n--- VERIFIED SPECIALIST REPORT DATA ---\n${JSON.stringify(
-        {
-          REPORT_INPUT: params.reportInput,
-          SPATIAL_OVERLAYS: params.spatial,
-          UPLOADED_CLIENT_DOCS_SUMMARY: params.documentSummary || null,
-          CONSULTANT_CUSTOM_INSTRUCTIONS: params.customInstructions || null,
-        },
-        null,
-        2,
-      )}`,
+      REPORT_INPUT: params.reportInput,
+      SPATIAL_OVERLAYS: params.spatial,
+      UPLOADED_CLIENT_DOCS_SUMMARY: params.documentSummary || null,
+      CONSULTANT_CUSTOM_INSTRUCTIONS: params.customInstructions || null,
     },
-  ];
+    null,
+    2,
+  )}`;
 
-  const { parsed, modelUsed } = await callGeminiJson(
-    params.apiKey,
-    params.model || DEFAULT_GEMINI_MODEL,
-    parts,
-    0.25,
-  );
+  const { parsed, modelUsed, ragUsed, ragCitations, ragFallbackReason } = await callGeminiJsonWithRag({
+    apiKey: params.apiKey,
+    model: params.model || DEFAULT_GEMINI_MODEL,
+    fileSearchStoreName: params.fileSearchStoreName,
+    textPrompt: fullPrompt,
+    temperature: 0.22,
+  });
 
   return {
     custom_narratives: {
       ...parsed,
       source_documents_summary: params.documentSummary || null,
       ai_model_used: modelUsed,
+      rag_grounded: ragUsed,
+      rag_citations: ragCitations,
     },
     modelUsed,
+    ragUsed,
+    ragCitations,
+    ragFallbackReason,
   };
 }
 
 export async function extractCouncilRfiWithGemini(params: {
   apiKey: string;
   model?: string;
+  fileSearchStoreName?: string;
   notes?: string;
   files: GeminiFilePart[];
   projectContext?: Record<string, unknown>;
-}): Promise<{ rfi: Record<string, unknown>; modelUsed: string }> {
-  const prompt = `You are a Principal NSW Town Planner & Environmental Consultant at Field To Forest Environmental Consulting responding to a Lismore City Council Request for Information (RFI) on a Development Application or Section 68 application.
+}): Promise<{
+  rfi: Record<string, unknown>;
+  modelUsed: string;
+  ragUsed: boolean;
+  ragCitations: RagCitation[];
+  ragFallbackReason?: string;
+}> {
+  const promptParts: string[] = [
+    `You are a Principal NSW Town Planner & Environmental Consultant at Field To Forest Environmental Consulting responding to a Lismore City Council Request for Information (RFI) on a Development Application or Section 68 application.
 
-Extract EVERY numbered Council RFI item from the attached letter/PDF/notes and draft a concise, authoritative clause-by-clause consultant response grounded in the supplied project context (OSSM, SEE, VMP, SECP, KPoM & GIS overlays).
+STATUTORY LIBRARY (FILE SEARCH TOOL):
+Use your File Search tool over the indexed Lismore & NSW statutory library (Lismore LEP 2012, Lismore DCP Part A & B, EP&A Act 1979, EP&A Regulation 2021, NSW SEPPs, PBP 2019, Blue Book Vol. 1, Lismore OSSM Strategy, Rous Water 2008, Silver Book 1998, CKPoM) to verify EVERY statutory clause referenced by Council and quote the exact applicable legal test or compliance pathway in each consultant response!
+
+Extract EVERY numbered Council RFI item from the attached letter/PDF/notes and draft a concise, authoritative clause-by-clause consultant response grounded in the supplied project context (OSSM, SEE, VMP, SECP, KPoM & GIS overlays) and verified statutory clauses.
 NEVER fabricate survey measurements or Council reference numbers. Australian spelling.
 
 Return ONLY valid JSON:
@@ -500,27 +807,100 @@ Return ONLY valid JSON:
       "status": "ADDRESSED" | "CLIENT_INPUT_NEEDED" | "SPECIALIST_PENDING"
     }
   ]
-}`;
+}`,
+  ];
 
-  const parts: Array<Record<string, unknown>> = [{ text: prompt }];
   if (params.notes?.trim()) {
-    parts.push({ text: `\n--- COUNCIL RFI TEXT / NOTES ---\n${params.notes.trim()}` });
+    promptParts.push(`\n--- COUNCIL RFI TEXT / NOTES ---\n${params.notes.trim()}`);
   }
   if (params.projectContext) {
-    parts.push({
-      text: `\n--- ACTIVE PROJECT CONTEXT ---\n${JSON.stringify(params.projectContext, null, 2)}`,
-    });
-  }
-  for (const f of params.files) {
-    parts.push({ text: `\n[Council RFI Attachment: ${f.filename} (${f.mimeType})]` });
-    parts.push({ inline_data: { mime_type: f.mimeType, data: arrayBufferToBase64(f.data) } });
+    promptParts.push(`\n--- ACTIVE PROJECT CONTEXT ---\n${JSON.stringify(params.projectContext, null, 2)}`);
   }
 
-  const { parsed, modelUsed } = await callGeminiJson(
-    params.apiKey,
-    params.model || DEFAULT_GEMINI_MODEL,
-    parts,
-    0.2,
-  );
-  return { rfi: parsed, modelUsed };
+  const { parsed, modelUsed, ragUsed, ragCitations, ragFallbackReason } = await callGeminiJsonWithRag({
+    apiKey: params.apiKey,
+    model: params.model || DEFAULT_GEMINI_MODEL,
+    fileSearchStoreName: params.fileSearchStoreName,
+    textPrompt: promptParts.join("\n"),
+    files: params.files,
+    temperature: 0.18,
+  });
+
+  return {
+    rfi: {
+      ...parsed,
+      rag_grounded: ragUsed,
+      rag_citations: ragCitations,
+    },
+    modelUsed,
+    ragUsed,
+    ragCitations,
+    ragFallbackReason,
+  };
+}
+
+const ASK_LEGISLATION_PROMPT = `You are a Senior NSW Environmental & Town Planning Statutory Research Assistant for "Field To Forest Environmental Consulting" (Lismore City Council & Northern Rivers NSW).
+
+Use your File Search tool over the indexed Lismore & NSW statutory library (20 current PDFs covering Lismore LEP 2012, Lismore DCP, EP&A Act 1979 Part 4, EP&A Regulation 2021, NSW SEPPs, BC Reg 2017 Part 7.2, PBP 2019, Blue Book Vol. 1, Northern Rivers Erosion Guidelines, Lismore CKPoM, Lismore OSSM Strategy 2013, NSW Silver Book 1998, Rous Water Guidelines 2008, NSW Health Reed Beds, and NSW s.68 Guide) to answer the consultant's question accurately and verbatim where possible.
+
+RULES:
+1. Ground every numeric control, setback, clause number, subclause, exemption, or technical standard directly in the retrieved PDF passages.
+2. If a matter depends on a site overlay or isn't specified in the indexed PDFs, explicitly state that — NEVER guess or hallucinate clause numbers.
+3. Use crisp Australian English and practical DA / Section 68 consulting framing.
+
+Return ONLY valid JSON matching this schema:
+{
+  "direct_answer": string,
+  "key_clauses": [
+    {
+      "instrument": string,
+      "clause": string,
+      "requirement": string
+    }
+  ],
+  "practical_advice": string
+}`;
+
+export async function askLegislationWithGeminiRag(params: {
+  apiKey: string;
+  model?: string;
+  fileSearchStoreName?: string;
+  question: string;
+  categoryFilter?: string;
+  projectSummary?: Record<string, unknown> | null;
+}): Promise<{
+  answer: Record<string, unknown>;
+  modelUsed: string;
+  ragUsed: boolean;
+  ragCitations: RagCitation[];
+  ragFallbackReason?: string;
+}> {
+  const promptLines = [ASK_LEGISLATION_PROMPT];
+  if (params.projectSummary) {
+    promptLines.push(
+      `\n--- ACTIVE SITE / PROJECT CONTEXT (OPTIONAL) ---\n${JSON.stringify(params.projectSummary, null, 2)}`,
+    );
+  }
+  promptLines.push(`\n--- CONSULTANT QUESTION ---\n${params.question.trim()}`);
+
+  const validCats = new Set(["LEP", "DCP", "ACT", "REG", "SEPP", "GUIDELINE", "OSSM"]);
+  const filterCat = (params.categoryFilter || "").trim().toUpperCase();
+  const metadataFilter = validCats.has(filterCat) ? `category="${filterCat}"` : undefined;
+
+  const { parsed, modelUsed, ragUsed, ragCitations, ragFallbackReason } = await callGeminiJsonWithRag({
+    apiKey: params.apiKey,
+    model: params.model || DEFAULT_GEMINI_MODEL,
+    fileSearchStoreName: params.fileSearchStoreName,
+    textPrompt: promptLines.join("\n"),
+    temperature: 0.15,
+    metadataFilter,
+  });
+
+  return {
+    answer: parsed,
+    modelUsed,
+    ragUsed,
+    ragCitations,
+    ragFallbackReason,
+  };
 }

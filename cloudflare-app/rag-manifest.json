@@ -1,0 +1,267 @@
+{
+  "store_name": "fileSearchStores/fieldtoforestlismorelegisla-ged5zs4d0ide",
+  "display_name": "fieldtoforest-lismore-legislation",
+  "embedding_model": "models/gemini-embedding-2",
+  "synced_at": "2026-12-06T03:11:19.212Z",
+  "active_documents_count": 20,
+  "size_bytes": 32648424,
+  "documents": [
+    {
+      "filename": "Biodiversity-Conservation-Regulation-2017-Clearing-Thresholds-part-7.2-latest-9-5-2025.pdf",
+      "title": "Biodiversity Conservation Regulation 2017 Part 7.2 (BOS Thresholds)",
+      "code": "BC-REG-2017",
+      "category": "REG",
+      "reports": [
+        "SEE",
+        "VMP",
+        "KPOM",
+        "RFI"
+      ],
+      "size_mb": 0.05,
+      "sha256": "fccdbbd5e61da24c"
+    },
+    {
+      "filename": "Environmental-Planning-Assessment-Act-1979-Part-4-latest-3-12-2026.pdf",
+      "title": "EP&A Act 1979 (NSW) Part 4 (Current 3 Dec 2026)",
+      "code": "EPA-ACT-1979",
+      "category": "ACT",
+      "reports": [
+        "SEE",
+        "RFI"
+      ],
+      "size_mb": 0.23,
+      "sha256": "d1eddb9a176f78ab"
+    },
+    {
+      "filename": "Environmental-Planning-and-Assessment-Regulation-2021-latest-20-11-2026.pdf",
+      "title": "EP&A Regulation 2021 (NSW) (Current 20 Nov 2026)",
+      "code": "EPA-REG-2021",
+      "category": "REG",
+      "reports": [
+        "SEE",
+        "RFI"
+      ],
+      "size_mb": 1.12,
+      "sha256": "7114c1cfda142434"
+    },
+    {
+      "filename": "Lismore DCP 2007 - for Land where Lismore LEP 2012 applies - as amended 4 Aug 2016.pdf",
+      "title": "Lismore Development Control Plan (DCP Consolidated)",
+      "code": "LISMORE-DCP",
+      "category": "DCP",
+      "reports": [
+        "SEE",
+        "SECP",
+        "VMP",
+        "KPOM",
+        "RFI"
+      ],
+      "size_mb": 37.89,
+      "sha256": "30958e533ff7dbc0"
+    },
+    {
+      "filename": "NSW-Silver-Book-Environment-and-Health-Protection-Guidelines-1998-Onsite-Sewage-Management-for-Single-Households.pdf",
+      "title": "NSW Silver Book (OSSM Guidelines 1998)",
+      "code": "NSW-SILVER-BOOK",
+      "category": "OSSM",
+      "reports": [
+        "OSSM",
+        "RFI"
+      ],
+      "size_mb": 2.16,
+      "sha256": "2c2d52b1f4ed5785"
+    },
+    {
+      "filename": "Planning-for-Bush-Fire-Protection-2019.pdf",
+      "title": "Planning for Bush Fire Protection 2019 (NSW RFS)",
+      "code": "PBP-2019",
+      "category": "GUIDELINE",
+      "reports": [
+        "SEE",
+        "VMP",
+        "RFI"
+      ],
+      "size_mb": 9.74,
+      "sha256": "57e72eafafd51d90"
+    },
+    {
+      "filename": "Rous-Water-On-site-Wastewater-Management-Guidelines-2008.pdf",
+      "title": "Rous Water On-site Wastewater Management Guidelines (2008)",
+      "code": "ROUS-WATER-2008",
+      "category": "OSSM",
+      "reports": [
+        "OSSM",
+        "SEE",
+        "RFI"
+      ],
+      "size_mb": 0.67,
+      "sha256": "987d6aa3cff36fac"
+    },
+    {
+      "filename": "SEPP-biodiversity-conservation-2021-epi-2021-0722-latest-6-12-2026.pdf",
+      "title": "SEPP (Biodiversity and Conservation) 2021 (Current 6 Dec 2026)",
+      "code": "SEPP-BC-2021",
+      "category": "SEPP",
+      "reports": [
+        "KPOM",
+        "VMP",
+        "SEE",
+        "RFI"
+      ],
+      "size_mb": 0.58,
+      "sha256": "0fc5aa7c5278e3dd"
+    },
+    {
+      "filename": "SEPP-exempt-and-complying-development-epi-2008-0572-latest-27-11-2026.pdf",
+      "title": "SEPP (Exempt and Complying Development Codes) 2008 (Nov 2026)",
+      "code": "SEPP-CODES-2008",
+      "category": "SEPP",
+      "reports": [
+        "SEE",
+        "RFI"
+      ],
+      "size_mb": 9.45,
+      "sha256": "51d6c814f1d9cfb8"
+    },
+    {
+      "filename": "SEPP-housing-2021-epi-2021-0714-latest-23-10-2026.pdf",
+      "title": "SEPP (Housing) 2021 (Current 23 Oct 2026)",
+      "code": "SEPP-HOUSING-2021",
+      "category": "SEPP",
+      "reports": [
+        "SEE",
+        "RFI"
+      ],
+      "size_mb": 0.68,
+      "sha256": "6f3917a1b5b1e86a"
+    },
+    {
+      "filename": "SEPP-primary-production-2021-epi-2021-0729-latest-1-7-2026.pdf",
+      "title": "SEPP (Primary Production) 2021 (Current Jul 2026)",
+      "code": "SEPP-PP-2021",
+      "category": "SEPP",
+      "reports": [
+        "SEE",
+        "RFI"
+      ],
+      "size_mb": 0.22,
+      "sha256": "cee6e88b976ea1a6"
+    },
+    {
+      "filename": "SEPP-resilience-and-hazards-2021epi-2021-0730-latest-4-8-2026.pdf",
+      "title": "SEPP (Resilience and Hazards) 2021 (Current Aug 2026)",
+      "code": "SEPP-RH-2021",
+      "category": "SEPP",
+      "reports": [
+        "SEE",
+        "RFI"
+      ],
+      "size_mb": 0.2,
+      "sha256": "e80c060dac28e222"
+    },
+    {
+      "filename": "SEPP-sustainable-buildings-2022-epi-2022-0521-latest-31-10-2025.pdf",
+      "title": "SEPP (Sustainable Buildings) 2022 (BASIX)",
+      "code": "SEPP-SB-2022",
+      "category": "SEPP",
+      "reports": [
+        "SEE",
+        "RFI"
+      ],
+      "size_mb": 0.15,
+      "sha256": "c8c800822cede64f"
+    },
+    {
+      "filename": "applicant-how-to-submitan-application-for-approval-under-s68-of-the-lg-act-v2.0.pdf",
+      "title": "NSW Planning Portal Section 68 Application Guide v2.0",
+      "code": "NSW-S68-GUIDE",
+      "category": "OSSM",
+      "reports": [
+        "OSSM"
+      ],
+      "size_mb": 0.84,
+      "sha256": "c20c8c34376ceef5"
+    },
+    {
+      "filename": "lismore-city-council-ckpom-report-2024-25.pdf",
+      "title": "Lismore City Council CKPoM Report (2024-25)",
+      "code": "LISMORE-CKPOM",
+      "category": "GUIDELINE",
+      "reports": [
+        "KPOM",
+        "SEE",
+        "VMP",
+        "RFI"
+      ],
+      "size_mb": 1.93,
+      "sha256": "b71a5fd123bb1156"
+    },
+    {
+      "filename": "lismore-lep-2012-latest-6-11-2026.pdf",
+      "title": "Lismore LEP 2012 (Current 6 Nov 2026)",
+      "code": "LISMORE-LEP-2012",
+      "category": "LEP",
+      "reports": [
+        "SEE",
+        "OSSM",
+        "SECP",
+        "VMP",
+        "KPOM",
+        "RFI"
+      ],
+      "size_mb": 0.6,
+      "sha256": "165e7952958c599b"
+    },
+    {
+      "filename": "managing-urban-stormwater-soils-construction-volume-1-fourth-edition.pdf",
+      "title": "NSW Blue Book Vol. 1 (4th Ed, Managing Urban Stormwater)",
+      "code": "BLUE-BOOK-V1",
+      "category": "GUIDELINE",
+      "reports": [
+        "SECP",
+        "SEE",
+        "RFI"
+      ],
+      "size_mb": 21.07,
+      "sha256": "1a84eb7fc90d0419"
+    },
+    {
+      "filename": "northern-rivers-erosion_control_and_stormwater_management.pdf",
+      "title": "Northern Rivers Erosion Control & Stormwater Guidelines",
+      "code": "NR-EROSION",
+      "category": "GUIDELINE",
+      "reports": [
+        "SECP",
+        "SEE",
+        "RFI"
+      ],
+      "size_mb": 0.22,
+      "sha256": "5e71cb34c8eb6113"
+    },
+    {
+      "filename": "on-site_sewage_and_wastewater_management_strategy.pdf",
+      "title": "Lismore City Council OSSM Strategy (2013)",
+      "code": "LISMORE-OSSM-2013",
+      "category": "OSSM",
+      "reports": [
+        "OSSM",
+        "SEE",
+        "RFI"
+      ],
+      "size_mb": 0.8,
+      "sha256": "edfad548b35495fa"
+    },
+    {
+      "filename": "use_of_reed_beds_for_the_treatment_opf_sewage_and_wastewater_from_domestic_households.pdf",
+      "title": "NSW Health Domestic Reed Beds Guidelines",
+      "code": "NSW-REED-BEDS",
+      "category": "OSSM",
+      "reports": [
+        "OSSM",
+        "RFI"
+      ],
+      "size_mb": 1.09,
+      "sha256": "e531480e1c062e44"
+    }
+  ]
+}

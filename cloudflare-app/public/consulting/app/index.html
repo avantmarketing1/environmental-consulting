@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="/consulting/styles/ftf.css?v=25" />
+  <link rel="stylesheet" href="/consulting/styles/ftf.css?v=26" />
   <script>
     // Apply saved theme immediately before paint to prevent light/dark flash
     (function () {
@@ -242,6 +242,45 @@
           </div>
           <div id="aiExtractPreview" style="display:none; margin-top:12px; padding:12px; border-radius:9px; background:var(--surface-alt); border:1px solid var(--border); font-size:0.83rem;"></div>
         </div>
+
+        <!-- Live Statutory RAG Knowledge Base Search -->
+        <details class="card rag-qa-card" id="ragQaDetails">
+          <summary>
+            <span>📚 Ask Lismore &amp; NSW Legislation (Live RAG · 20 Indexed PDFs)</span>
+            <span class="badge badge-info" id="ragQaPill">Click to Search LEP · DCP · SEPPs · Blue Book · Rous Water</span>
+          </summary>
+          <div class="rag-qa-body">
+            <div class="preset-bar" style="margin-bottom:10px;">
+              <button type="button" class="preset-chip" data-rag-q="What are the exact requirements for a detached dual occupancy in Zone RU1 under Lismore LEP 2012 Clause 4.2C?">LEP Cl. 4.2C RU1 Dual Occ</button>
+              <button type="button" class="preset-chip" data-rag-q="What are the minimum buffer distances and treatment standards required by Rous Water Guidelines 2008 in a drinking water catchment?">Rous Water 2008 Buffers</button>
+              <button type="button" class="preset-chip" data-rag-q="What are the NSW Blue Book Vol. 1 installation specs for a sediment fence (SD 6-8) and maximum spacing by slope?">Blue Book SD 6-8 Fence</button>
+              <button type="button" class="preset-chip" data-rag-q="What are the preferred koala food tree (PKFT) replacement offset ratios under the Lismore CKPoM and SEPP Biodiversity and Conservation Ch. 4?">CKPoM Koala Offsets</button>
+              <button type="button" class="preset-chip" data-rag-q="What are the Lismore DCP Chapter 11 minimum agricultural buffer distances for macadamia orchards and dehusking plants?">DCP Ch. 11 Ag Buffers</button>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <input id="ragQuestionInput" type="text" placeholder="Ask any exact statutory question (e.g. 'What is the maximum floor area for a secondary dwelling in RU1 under LEP Cl. 5.4?')..." style="flex:1; min-width:260px;" />
+              <select id="ragCategorySelect" style="width:165px;" aria-label="Filter legislation category">
+                <option value="">All 20 PDFs</option>
+                <option value="LEP">Lismore LEP 2012</option>
+                <option value="DCP">Lismore DCP</option>
+                <option value="SEPP">NSW SEPPs</option>
+                <option value="OSSM">OSSM &amp; Rous Water</option>
+                <option value="GUIDELINE">Blue Book / PBP / CKPoM</option>
+                <option value="ACT">EP&amp;A Act 1979</option>
+                <option value="REG">EP&amp;A &amp; BC Regs</option>
+              </select>
+              <button id="btnAskLegislation" type="button" class="btn btn-primary btn-sm">🔍 Search Legislation</button>
+            </div>
+            <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:8px; font-size:0.78rem; color:var(--muted);">
+              <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer; font-weight:600;">
+                <input type="checkbox" id="ragIncludeSiteCtx" checked style="width:auto; margin:0;" /> Include active job GIS overlays &amp; zone in query
+              </label>
+              <span id="ragQaStatus"></span>
+            </div>
+            <div id="ragQaAnswerBox" class="rag-qa-answer"></div>
+            <div id="ragQaCitations" class="rag-citations-strip" style="margin-top:8px; margin-bottom:0;"></div>
+          </div>
+        </details>
 
         <!-- Property Details + Live NSW GIS Map -->
         <div class="grid-2">
@@ -672,7 +711,8 @@
                 <button id="btnAiDraft" type="button" class="btn btn-primary btn-sm" style="height:39px;">Draft Custom Narrative</button>
                 <button id="btnAiClearNarratives" type="button" class="btn btn-outline btn-sm" style="height:39px;">Reset Standard</button>
               </div>
-              <div id="aiDraftStatus" style="font-size:0.81rem; color:var(--muted); margin-bottom:10px;"></div>
+              <div id="aiDraftStatus" style="font-size:0.81rem; color:var(--muted); margin-bottom:6px;"></div>
+              <div id="ossmRagCitations" class="rag-citations-strip"></div>
               <div class="grid-2" style="gap:10px;">
                 <div class="field"><label>Section 1 — Executive Summary</label><textarea id="narExec" rows="3"></textarea></div>
                 <div class="field"><label>Section 1.1 — System Selection Justification</label><textarea id="narJust" rows="3"></textarea></div>
@@ -932,7 +972,8 @@
               <label>Town Planning Instructions (Optional)</label>
               <input id="seeAiInstructions" placeholder="e.g. Emphasise RU1 agritourism objectives, flood-free ridge siting, and staged farm-gate rollout..." />
             </div>
-            <div id="seeAiStatus" style="font-size:0.81rem; color:var(--muted); margin-bottom:10px;"></div>
+            <div id="seeAiStatus" style="font-size:0.81rem; color:var(--muted); margin-bottom:6px;"></div>
+            <div id="seeRagCitations" class="rag-citations-strip"></div>
             <div class="grid-2" style="gap:10px;">
               <div class="field" style="margin:0;"><label>Section 1 — Executive Summary</label><textarea id="seeNarExec" rows="3"></textarea></div>
               <div class="field" style="margin:0;"><label>Section 2 — Site &amp; Locality Context</label><textarea id="seeNarSite" rows="3"></textarea></div>
@@ -1064,7 +1105,8 @@
                 <button id="btnArchiveSecpR2" type="button" class="btn btn-outline btn-sm" disabled>Save to R2</button>
               </div>
             </div>
-            <div id="secpAiStatus" style="font-size:0.8rem; color:var(--muted); margin-bottom:8px;"></div>
+            <div id="secpAiStatus" style="font-size:0.8rem; color:var(--muted); margin-bottom:6px;"></div>
+            <div id="secpRagCitations" class="rag-citations-strip"></div>
             <div class="grid-2" style="gap:10px;">
               <div class="field"><label>Executive Summary</label><textarea id="secpNarExec" rows="4" placeholder="Optional custom executive summary (auto-generated if left blank)..."></textarea></div>
               <div class="field"><label>Erosion &amp; Sediment Control Strategy</label><textarea id="secpNarStrategy" rows="4" placeholder="Site-specific staging, wet-weather hold points, and stabilisation strategy..."></textarea></div>
@@ -1170,7 +1212,8 @@
                 <button id="btnArchiveVmpR2" type="button" class="btn btn-outline btn-sm" disabled>Save to R2</button>
               </div>
             </div>
-            <div id="vmpAiStatus" style="font-size:0.8rem; color:var(--muted); margin-bottom:8px;"></div>
+            <div id="vmpAiStatus" style="font-size:0.8rem; color:var(--muted); margin-bottom:6px;"></div>
+            <div id="vmpRagCitations" class="rag-citations-strip"></div>
             <div class="grid-2" style="gap:10px;">
               <div class="field"><label>Executive Summary</label><textarea id="vmpNarExec" rows="4"></textarea></div>
               <div class="field"><label>Restoration &amp; Planting Methodology</label><textarea id="vmpNarMethod" rows="4"></textarea></div>
@@ -1294,7 +1337,8 @@
                 <button id="btnArchiveKpomR2" type="button" class="btn btn-outline btn-sm" disabled>Save to R2</button>
               </div>
             </div>
-            <div id="kpomAiStatus" style="font-size:0.8rem; color:var(--muted); margin-bottom:8px;"></div>
+            <div id="kpomAiStatus" style="font-size:0.8rem; color:var(--muted); margin-bottom:6px;"></div>
+            <div id="kpomRagCitations" class="rag-citations-strip"></div>
             <div class="grid-2" style="gap:10px;">
               <div class="field"><label>Executive Summary</label><textarea id="kpomNarExec" rows="4"></textarea></div>
               <div class="field"><label>Impact Minimisation &amp; Offset Strategy</label><textarea id="kpomNarOffset" rows="4"></textarea></div>
@@ -1336,6 +1380,7 @@
             <div class="field" style="margin:0;"><label>Or Paste Council RFI Items</label><textarea id="rfiRawNotes" rows="2" placeholder="Paste numbered RFI points from NSW Planning Portal..."></textarea></div>
           </div>
           <div id="rfiAiStatus" style="font-size:0.8rem; color:var(--muted); margin-top:6px;"></div>
+          <div id="rfiRagCitations" class="rag-citations-strip" style="margin-top:6px; margin-bottom:0;"></div>
         </div>
 
         <div class="card" style="margin-bottom:14px;">
@@ -1475,6 +1520,6 @@
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/consulting/app/app.js?v=25"></script>
+  <script type="module" src="/consulting/app/app.js?v=26"></script>
 </body>
 </html>

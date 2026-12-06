@@ -12,7 +12,7 @@ import {
   renderSecpRusleChartSvg,
   renderVmpKpiTimelineSvg,
   renderVmpStratumCrossSectionSvg,
-} from "./diagrams.js?v=25";
+} from "./diagrams.js?v=26";
 
 let ctx = null;
 const compiledSpec = { secp: null, vmp: null, kpom: null, rfi: null };
@@ -802,7 +802,8 @@ export function initSpecialistReports(contextBridge) {
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.detail || data.error || `HTTP ${resp.status}`);
       onFill(data.custom_narratives || {});
-      st.textContent = `${kind.toUpperCase()} narrative drafted via ${data.model_used} ✓`;
+      st.textContent = `${kind.toUpperCase()} narrative drafted via ${data.model_used}${data.rag_used ? " + Legislation RAG" : ""} ✓`;
+      ctx.renderRagCitations?.(`${kind}RagCitations`, data.rag_citations, data.rag_used, data.rag_fallback_reason);
       ctx.markDirty();
     } catch (err) {
       st.textContent = `Error: ${err.message}`;
@@ -862,7 +863,8 @@ export function initSpecialistReports(contextBridge) {
       if (Array.isArray(rfi.items) && rfi.items.length) a.rfi_state.items = rfi.items;
       hydrateSpecialistTabsFromState();
       ctx.markDirty();
-      st.textContent = `Extracted ${(rfi.items || []).length} Council RFI items via ${data.model_used} ✓`;
+      st.textContent = `Extracted ${(rfi.items || []).length} Council RFI items via ${data.model_used}${data.rag_used ? " + Legislation RAG" : ""} ✓`;
+      ctx.renderRagCitations?.("rfiRagCitations", data.rag_citations, data.rag_used, data.rag_fallback_reason);
     } catch (err) {
       st.textContent = `RFI Extraction Error: ${err.message}`;
     } finally {

@@ -42,7 +42,7 @@ import {
   refreshAllSpecialistPreviews,
   renderSeeLiveComplianceMatrix,
   syncSpecialistTabsToState,
-} from "./specialist-reports.js?v=25";
+} from "./specialist-reports.js?v=26";
 
 // ============================================================================
 // STATE & OFFLINE LOCAL MIRROR
@@ -3138,6 +3138,38 @@ function getAiHeaders() {
   return headers;
 }
 
+function renderRagCitations(containerId, citations, ragUsed, fallbackReason) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  const list = Array.isArray(citations) ? citations : [];
+  if (!ragUsed && list.length === 0) {
+    if (fallbackReason) {
+      el.innerHTML = `<span class="rag-cite-label" style="color:var(--warn-fg);">Standard Gemini Draft</span><span style="color:var(--muted);">Statutory RAG skipped (${escHtml(String(fallbackReason).slice(0, 120))})</span>`;
+      el.classList.add("visible");
+    } else {
+      el.innerHTML = "";
+      el.classList.remove("visible");
+    }
+    return;
+  }
+  if (list.length === 0) {
+    el.innerHTML = `<span class="rag-cite-label">📚 Grounded via Legislation RAG</span><span style="color:var(--muted);">Verified against Lismore &amp; NSW statutory library</span>`;
+    el.classList.add("visible");
+    return;
+  }
+  const pills = list
+    .slice(0, 10)
+    .map((c) => {
+      const cat = c.category ? `<span class="rag-cite-cat">[${escHtml(c.category)}]</span> ` : "";
+      const pg = c.page_number ? ` · p.${c.page_number}` : "";
+      const tip = c.source_excerpt ? ` title="${escHtml(c.source_excerpt)}"` : "";
+      return `<span class="rag-cite-pill"${tip}>${cat}${escHtml(c.title || "Statutory PDF")}${pg}</span>`;
+    })
+    .join("");
+  el.innerHTML = `<span class="rag-cite-label">📚 Grounded Sources (${list.length}):</span>${pills}`;
+  el.classList.add("visible");
+}
+
 async function checkAiStatus() {
   const badge = document.getElementById("aiStatusBadge");
   if (!badge) return;
@@ -3147,7 +3179,12 @@ async function checkAiStatus() {
     const data = await r.json();
     if (data.model) document.getElementById("aiModelInput").value = data.model;
     if (data.configured) {
-      badge.textContent = `Gemini AI Ready (${data.model})`;
+      if (data.rag_enabled) {
+        const cnt = data.rag_docs_count || 20;
+        badge.textContent = `Gemini AI + Legislation RAG (${cnt} PDFs · ${data.model})`;
+      } else {
+        badge.textContent = `Gemini AI Ready (${data.model})`;
+      }
       badge.className = "badge badge-pass";
     } else {
       badge.textContent = `Gemini AI (${data.model}) — Add GEMINI_API_KEY in .dev.vars or Session Box`;
@@ -3158,6 +3195,87 @@ async function checkAiStatus() {
     badge.className = "badge badge-warn";
   }
 }
+
+async function runAskLegislationQuery() {
+  const input = document.getElementById("ragQuestionInput");
+  const catSel = document.getElementById("ragCategorySelect");
+  const btn = document.getElementById("btnAskLegislation");
+  const st = document.getElementById("ragQaStatus");
+  const box = document.getElementById("ragQaAnswerBox");
+  const question = (input?.value || "").trim();
+  if (question.length < 4) {
+    if (st) st.textContent = "Enter a statutory question first.";
+    return;
+  }
+  const model = document.getElementById("aiModelInput")?.value?.trim() || "gemini-4-hydrogen";
+  const includeCtx = Boolean(document.getElementById("ragIncludeSiteCtx")?.checked);
+  const projectSummary = includeCtx
+    ? {
+        site_address: assessment?.site_address,
+        lot_dp: `${assessment?.lot_number || ""}/${assessment?.plan_label || ""}`,
+        block_size_m2: assessment?.block_size_m2,
+        zone: spatial?.land_zoning || null,
+        min_lot_size: spatial?.min_lot_size || null,
+        flood_planning: spatial?.flood_planning ?? null,
+        bushfire_prone_land: spatial?.bushfire_prone_land ?? null,
+        drinking_water_catchment: spatial?.drinking_water_catchment ?? null,
+        in_lismore_ckpom_area: spatial?.in_lismore_ckpom_area ?? null,
+        dcp_part_b_precinct: spatial?.dcp_part_b_precinct ?? null,
+      }
+    : null;
+
+  btn.disabled = true;
+  st.textContent = "Searching 20 indexed Lismore & NSW statutory PDFs...";
+  try {
+    const resp = await fetch("/consulting/api/ai/ask-legislation", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...getAiHeaders() },
+      body: JSON.stringify({
+        question,
+        category: catSel?.value || "",
+        project_summary: projectSummary,
+        model,
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || data.error || `HTTP ${resp.status}`);
+    const ans = data.answer || {};
+    const clausesHtml = Array.isArray(ans.key_clauses) && ans.key_clauses.length
+      ? `<div style="margin-top:10px;"><strong style="font-size:0.78rem; text-transform:uppercase; color:var(--muted);">Verified Statutory Clauses</strong>${ans.key_clauses
+          .map(
+            (cl) =>
+              `<div class="rag-clause-row"><strong>${escHtml(cl.instrument || "")} ${escHtml(cl.clause || "")}</strong> — ${escHtml(cl.requirement || "")}</div>`,
+          )
+          .join("")}</div>`
+      : "";
+    const adviceHtml = ans.practical_advice
+      ? `<div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border);"><strong>Consultant Guidance:</strong> ${escHtml(ans.practical_advice)}</div>`
+      : "";
+    box.innerHTML = `<div style="white-space:pre-line;">${escHtml(ans.direct_answer || "No answer returned.")}</div>${clausesHtml}${adviceHtml}`;
+    box.classList.add("visible");
+    renderRagCitations("ragQaCitations", data.rag_citations, data.rag_used, data.rag_fallback_reason);
+    st.textContent = data.rag_used ? `Grounded answer via ${data.model_used} + File Search ✓` : `Answered via ${data.model_used}`;
+  } catch (err) {
+    st.textContent = `Legislation Search Error: ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("btnAskLegislation")?.addEventListener("click", runAskLegislationQuery);
+document.getElementById("ragQuestionInput")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    runAskLegislationQuery();
+  }
+});
+document.querySelectorAll("[data-rag-q]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const inp = document.getElementById("ragQuestionInput");
+    if (inp) inp.value = btn.dataset.ragQ || "";
+    runAskLegislationQuery();
+  });
+});
 
 document.getElementById("btnAiExtract")?.addEventListener("click", async () => {
   const notes = document.getElementById("aiNotesInput").value.trim();
@@ -3370,7 +3488,8 @@ document.getElementById("btnAiDraft")?.addEventListener("click", async () => {
     document.getElementById("narSoil").value = cn.site_soil_interpretation || "";
     document.getElementById("narOm").value = cn.custom_om_notes || "";
     syncStateFromForm();
-    st.textContent = `Custom report narrative drafted via ${data.model_used} ✓ — Review or edit any paragraph below, then click Compile .DOCX + .DXF Package.`;
+    st.textContent = `Custom report narrative drafted via ${data.model_used}${data.rag_used ? " + Legislation RAG" : ""} ✓ — Review or edit any paragraph below, then click Compile .DOCX + .DXF Package.`;
+    renderRagCitations("ossmRagCitations", data.rag_citations, data.rag_used, data.rag_fallback_reason);
   } catch (err) {
     st.textContent = `AI Draft Error: ${err.message}`;
   } finally {
@@ -3540,7 +3659,8 @@ document.getElementById("btnAiDraftSee")?.addEventListener("click", async () => 
     document.getElementById("seeNarZone").value = cn.statutory_zone_justification || "";
     document.getElementById("seeNarImp").value = cn.environmental_impacts_and_mitigation || "";
     document.getElementById("seeNarSuit").value = cn.site_suitability_and_public_interest || "";
-    st.textContent = `SEE narrative drafted via ${data.model_used} ✓ — Review/edit below, then click Compile Lismore SEE (.DOCX).`;
+    st.textContent = `SEE narrative drafted via ${data.model_used}${data.rag_used ? " + Legislation RAG" : ""} ✓ — Review/edit below, then click Compile Lismore SEE (.DOCX).`;
+    renderRagCitations("seeRagCitations", data.rag_citations, data.rag_used, data.rag_fallback_reason);
   } catch (err) {
     st.textContent = `Gemini SEE Draft Error: ${err.message}`;
   } finally {
@@ -3700,6 +3820,7 @@ async function boot() {
   initSpecialistReports({
     getAssessment: () => assessment,
     getSpatial: () => spatial,
+    renderRagCitations,
     getPhotos: () => localPhotos.map((p) => ({ caption: p.caption, ext: p.ext, bytes: p.bytes.slice(0) })),
     callPyWorker,
     rasterizeSvg: rasterizeSvgToPngArrayBuffer,

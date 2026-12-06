@@ -15,6 +15,7 @@ import {
   verifySignedSessionToken,
 } from "./auth";
 import {
+  askLegislationWithGeminiRag,
   DEFAULT_GEMINI_MODEL,
   draftCustomReportNarrativesWithGemini,
   draftCustomSeeNarrativesWithGemini,
@@ -36,6 +37,8 @@ export interface Env {
   DEFAULT_LGA: string;
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
+  GEMINI_FILE_SEARCH_STORE?: string;
+  GEMINI_RAG_DOCS_COUNT?: string;
   ADMIN_PASSWORD?: string;
   SESSION_SECRET?: string;
   TRUST_CF_ACCESS?: string;
@@ -837,11 +840,18 @@ app.get("/consulting/api/files/*", async (c) => {
 // ============================================================================
 
 app.get("/consulting/api/ai/status", (c) => {
+  const configured = Boolean(c.env.GEMINI_API_KEY && c.env.GEMINI_API_KEY.trim().length > 5);
+  const storeName = (c.env.GEMINI_FILE_SEARCH_STORE || "").trim();
+  const docsCount = Number(c.env.GEMINI_RAG_DOCS_COUNT || 0) || (storeName ? 20 : 0);
   return c.json({
-    configured: Boolean(c.env.GEMINI_API_KEY && c.env.GEMINI_API_KEY.trim().length > 5),
+    configured,
     model: c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+    rag_enabled: Boolean(configured && storeName),
+    rag_store_configured: Boolean(storeName),
+    rag_docs_count: docsCount,
+    rag_embedding_model: "models/gemini-embedding-2",
     supports_multimodal_pdf: true,
-    guardrail: "Deterministic OSmodel300614 math locked; LLM handles intake extraction & narrative synthesis only.",
+    guardrail: "Deterministic OSmodel300614 / RUSLE / VMP / KPoM math locked; Gemini + File Search RAG grounds narratives & statutory citations.",
   });
 });
 
@@ -945,17 +955,26 @@ app.post("/consulting/api/ai/draft", async (c) => {
   const modelOverride = body.model ? String(body.model).trim() : undefined;
 
   try {
-    const { custom_narratives, modelUsed } = await draftCustomReportNarrativesWithGemini({
-      apiKey,
-      model: modelOverride || c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
-      assessment,
-      spatial,
-      modelResult,
-      auditResult,
-      documentSummary,
-      customInstructions,
+    const { custom_narratives, modelUsed, ragUsed, ragCitations, ragFallbackReason } =
+      await draftCustomReportNarrativesWithGemini({
+        apiKey,
+        model: modelOverride || c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+        fileSearchStoreName: c.env.GEMINI_FILE_SEARCH_STORE,
+        assessment,
+        spatial,
+        modelResult,
+        auditResult,
+        documentSummary,
+        customInstructions,
+      });
+    return c.json({
+      ok: true,
+      model_used: modelUsed,
+      rag_used: ragUsed,
+      rag_citations: ragCitations,
+      rag_fallback_reason: ragFallbackReason ?? null,
+      custom_narratives,
     });
-    return c.json({ ok: true, model_used: modelUsed, custom_narratives });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return c.json({ error: "Gemini report drafting failed", detail: message }, 502);
@@ -982,15 +1001,24 @@ app.post("/consulting/api/ai/draft-see", async (c) => {
   const modelOverride = body.model ? String(body.model).trim() : undefined;
 
   try {
-    const { custom_narratives, modelUsed } = await draftCustomSeeNarrativesWithGemini({
-      apiKey,
-      model: modelOverride || c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
-      seeInput,
-      spatial,
-      documentSummary,
-      customInstructions,
+    const { custom_narratives, modelUsed, ragUsed, ragCitations, ragFallbackReason } =
+      await draftCustomSeeNarrativesWithGemini({
+        apiKey,
+        model: modelOverride || c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+        fileSearchStoreName: c.env.GEMINI_FILE_SEARCH_STORE,
+        seeInput,
+        spatial,
+        documentSummary,
+        customInstructions,
+      });
+    return c.json({
+      ok: true,
+      model_used: modelUsed,
+      rag_used: ragUsed,
+      rag_citations: ragCitations,
+      rag_fallback_reason: ragFallbackReason ?? null,
+      custom_narratives,
     });
-    return c.json({ ok: true, model_used: modelUsed, custom_narratives });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return c.json({ error: "Gemini SEE drafting failed", detail: message }, 502);
@@ -1008,16 +1036,25 @@ app.post("/consulting/api/ai/draft-specialist", async (c) => {
     return c.json({ error: "Invalid report_kind (expected 'secp', 'vmp', or 'kpom')." }, 400);
   }
   try {
-    const { custom_narratives, modelUsed } = await draftSpecialistReportWithGemini({
-      apiKey,
-      model: body.model ? String(body.model).trim() : c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
-      reportKind: reportKind as "secp" | "vmp" | "kpom",
-      reportInput: (body.report_input ?? {}) as Record<string, unknown>,
-      spatial: (body.spatial ?? null) as Record<string, unknown> | null,
-      documentSummary: body.document_summary ? String(body.document_summary) : undefined,
-      customInstructions: body.custom_instructions ? String(body.custom_instructions) : undefined,
+    const { custom_narratives, modelUsed, ragUsed, ragCitations, ragFallbackReason } =
+      await draftSpecialistReportWithGemini({
+        apiKey,
+        model: body.model ? String(body.model).trim() : c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+        fileSearchStoreName: c.env.GEMINI_FILE_SEARCH_STORE,
+        reportKind: reportKind as "secp" | "vmp" | "kpom",
+        reportInput: (body.report_input ?? {}) as Record<string, unknown>,
+        spatial: (body.spatial ?? null) as Record<string, unknown> | null,
+        documentSummary: body.document_summary ? String(body.document_summary) : undefined,
+        customInstructions: body.custom_instructions ? String(body.custom_instructions) : undefined,
+      });
+    return c.json({
+      ok: true,
+      model_used: modelUsed,
+      rag_used: ragUsed,
+      rag_citations: ragCitations,
+      rag_fallback_reason: ragFallbackReason ?? null,
+      custom_narratives,
     });
-    return c.json({ ok: true, model_used: modelUsed, custom_narratives });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return c.json({ error: `Gemini ${reportKind.toUpperCase()} drafting failed`, detail: message }, 502);
@@ -1053,17 +1090,66 @@ app.post("/consulting/api/ai/extract-rfi", async (c) => {
     return c.json({ error: "Attach a Council RFI PDF/letter or paste the RFI items to extract." }, 400);
   }
   try {
-    const { rfi, modelUsed } = await extractCouncilRfiWithGemini({
+    const { rfi, modelUsed, ragUsed, ragCitations, ragFallbackReason } = await extractCouncilRfiWithGemini({
       apiKey,
       model: modelOverride || c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+      fileSearchStoreName: c.env.GEMINI_FILE_SEARCH_STORE,
       notes,
       files: fileParts,
       projectContext,
     });
-    return c.json({ ok: true, model_used: modelUsed, rfi });
+    return c.json({
+      ok: true,
+      model_used: modelUsed,
+      rag_used: ragUsed,
+      rag_citations: ragCitations,
+      rag_fallback_reason: ragFallbackReason ?? null,
+      rfi,
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return c.json({ error: "Gemini Council RFI extraction failed", detail: message }, 502);
+  }
+});
+
+app.post("/consulting/api/ai/ask-legislation", async (c) => {
+  const apiKey = (c.env.GEMINI_API_KEY || c.req.header("x-gemini-api-key") || "").trim();
+  if (!apiKey) {
+    return c.json({ error: "GEMINI_API_KEY is not configured." }, 400);
+  }
+
+  const body = await c.req
+    .json<Record<string, unknown>>()
+    .catch(() => ({}) as Record<string, unknown>);
+  const question = String(body.question ?? "").trim();
+  if (!question || question.length < 4) {
+    return c.json({ error: "Please enter a statutory question (at least 4 characters)." }, 400);
+  }
+
+  const categoryFilter = body.category ? String(body.category).trim() : undefined;
+  const projectSummary = (body.project_summary ?? null) as Record<string, unknown> | null;
+  const modelOverride = body.model ? String(body.model).trim() : undefined;
+
+  try {
+    const { answer, modelUsed, ragUsed, ragCitations, ragFallbackReason } = await askLegislationWithGeminiRag({
+      apiKey,
+      model: modelOverride || c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+      fileSearchStoreName: c.env.GEMINI_FILE_SEARCH_STORE,
+      question,
+      categoryFilter,
+      projectSummary,
+    });
+    return c.json({
+      ok: true,
+      model_used: modelUsed,
+      rag_used: ragUsed,
+      rag_citations: ragCitations,
+      rag_fallback_reason: ragFallbackReason ?? null,
+      answer,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: "Legislation RAG query failed", detail: message }, 502);
   }
 });
 
