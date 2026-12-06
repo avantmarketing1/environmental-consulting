@@ -401,7 +401,7 @@ app.post("/consulting/api/enquiries", async (c) => {
     .bind(id, fullName, email, phone, siteAddress, lotNumber, planLabel, serviceType, bedrooms, notes, spatialJson)
     .run();
 
-  if (c.env.SITE_WORKER) {
+  if (c.env.SITE_WORKER && body.skip_notify !== true) {
     const sp = (body.spatial_precheck && typeof body.spatial_precheck === "object"
       ? (body.spatial_precheck as Record<string, unknown>)
       : null);
