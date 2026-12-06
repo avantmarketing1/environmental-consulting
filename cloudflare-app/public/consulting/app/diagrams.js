@@ -1552,23 +1552,52 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
       )
       .join(" ");
 
-  // Neighbouring parcels
+  // Neighbouring parcels (with collision spacing so narrow adjacent lots don't pile up or clash with legend/contours)
   let nbSvg = "";
+  const placedNbPts = [];
   for (const nf of spatial.neighbour_parcels_geojson || []) {
     const rings = coordsOf(nf.geometry);
     if (!rings.length) continue;
     nbSvg += `<path d="${polyPath(rings)}" fill="${isAerial ? "none" : "#ffffff"}" stroke="${isAerial ? "rgba(255,255,255,0.58)" : "#94a3b8"}" stroke-width="0.95" />`;
     const r0 = rings[0];
-    let sx = 0, sy = 0;
-    for (const [lo, la] of r0) { sx += lo; sy += la; }
+    let sx = 0, sy = 0, minPx = Infinity, maxPx = -Infinity, minPy = Infinity, maxPy = -Infinity;
+    for (const [lo, la] of r0) {
+      sx += lo;
+      sy += la;
+      const [px0, py0] = proj(lo, la);
+      if (px0 < minPx) minPx = px0;
+      if (px0 > maxPx) maxPx = px0;
+      if (py0 < minPy) minPy = py0;
+      if (py0 > maxPy) maxPy = py0;
+    }
     const [lx, ly] = proj(sx / r0.length, sy / r0.length);
-    if (lx > mapX + 20 && lx < mapX + mapW - 20 && ly > mapY + 14 && ly < mapY + mapH - 14) {
+    const polyPxW = maxPx - minPx;
+    const polyPxH = maxPy - minPy;
+    const inLegendZone = lx > mapX + mapW - 235 && ly < mapY + 135;
+    const inScaleZone = lx < mapX + 195 && ly > mapY + mapH - 52;
+    const inNorthZone = lx > mapX + mapW - 68 && ly > mapY + mapH - 76;
+    const collides = placedNbPts.some(([px, py]) => Math.abs(lx - px) < 62 && Math.abs(ly - py) < 16);
+    if (
+      polyPxW >= 34 &&
+      polyPxH >= 14 &&
+      lx > mapX + 36 &&
+      lx < mapX + mapW - 36 &&
+      ly > mapY + 18 &&
+      ly < mapY + mapH - 18 &&
+      !inLegendZone &&
+      !inScaleZone &&
+      !inNorthZone &&
+      !collides
+    ) {
       const p = nf.properties || {};
-      nbSvg += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" font-size="7.8" font-weight="600" fill="${isAerial ? "#ffffff" : "#475569"}" ${isAerial ? 'stroke="rgba(15,23,42,0.8)" stroke-width="2.2" paint-order="stroke"' : ""}>Lot ${esc(p.lotnumber || "")} ${esc(p.planlabel || "")}</text>`;
+      if (p.lotnumber || p.planlabel) {
+        placedNbPts.push([lx, ly]);
+        nbSvg += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" font-size="7.6" font-weight="600" fill="${isAerial ? "#ffffff" : "#475569"}" ${isAerial ? 'stroke="rgba(15,23,42,0.82)" stroke-width="2.2" paint-order="stroke"' : ""}>Lot ${esc(p.lotnumber || "")} ${esc(p.planlabel || "")}</text>`;
+      }
     }
   }
 
-  // Contours (index contours every 50 m drawn bolder + subtle elevation labels)
+  // Contours (index contours every 50 m drawn bolder + subtle elevation labels avoiding neighbour lot labels)
   let contSvg = "";
   const placedElevPts = [];
   for (const cf of spatial.contours_geojson || []) {
@@ -1584,9 +1613,10 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
       if (
         ex > mapX + 34 &&
         ex < mapX + mapW - 224 &&
-        ey > mapY + 40 &&
-        ey < mapY + mapH - 36 &&
-        placedElevPts.every(([px, py]) => Math.hypot(ex - px, ey - py) > 54)
+        ey > mapY + 24 &&
+        ey < mapY + mapH - 42 &&
+        placedElevPts.every(([px, py]) => Math.hypot(ex - px, ey - py) > 58) &&
+        placedNbPts.every(([px, py]) => Math.abs(ex - px) > 46 || Math.abs(ey - py) > 16)
       ) {
         placedElevPts.push([ex, ey]);
         contSvg += `<text x="${ex.toFixed(1)}" y="${ey.toFixed(1)}" text-anchor="middle" font-size="6.8" font-weight="${isIndex ? "800" : "600"}" fill="${isAerial ? "#fef08a" : "#7c5d3b"}" stroke="${isAerial ? "rgba(15,23,42,0.82)" : "#ffffff"}" stroke-width="2.2" paint-order="stroke">${Math.round(elev)}m</text>`;
@@ -1607,9 +1637,10 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
     wcLineSvg += `<path d="${d}" fill="none" stroke="#1d4ed8" stroke-width="1.8" stroke-linecap="round" />`;
   }
 
-  // Detail Area Extent Indicator Box (when GPS pins exist, show clean dashed key-plan box instead of cramped pins)
+  // Detail Area Extent Indicator Box (high-contrast white-over-dark dashed border so it pops on aerial trees)
   const pinVp = computePinMapViewport(inp, spatial);
   let detailExtentSvg = "";
+  let detailBoxRect = null;
   const hasDetailExtent = Boolean(pinVp);
   if (pinVp) {
     const [dx1, dy1] = proj(pinVp.viewMinLon, pinVp.viewMaxLat);
@@ -1619,40 +1650,52 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
     const dW = Math.max(26, Math.abs(dx2 - dx1));
     const dH = Math.max(20, Math.abs(dy2 - dy1));
     const bx = Math.max(mapX + 10, Math.min(mapX + mapW - dW - 10, dCx - dW / 2));
-    const by = Math.max(mapY + 38, Math.min(mapY + mapH - dH - 22, dCy - dH / 2));
+    const by = Math.max(mapY + 26, Math.min(mapY + mapH - dH - 22, dCy - dH / 2));
+    detailBoxRect = { bx, by, dW, dH };
     const tagText = `DETAIL AREA — SEE ${detailCode}`;
     const tagW = tagText.length * 4.9 + 12;
     const tagX = Math.max(mapX + 8, Math.min(mapX + mapW - tagW - 8, bx + dW / 2 - tagW / 2));
-    const tagY = by - 19 >= mapY + 36 ? by - 19 : by + dH + 4;
-    detailExtentSvg = `
-      <rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${dW.toFixed(1)}" height="${dH.toFixed(1)}" rx="3" fill="rgba(15,23,42,0.08)" stroke="#0f172a" stroke-width="1.8" stroke-dasharray="5,3" />
-      <rect x="${tagX.toFixed(1)}" y="${tagY.toFixed(1)}" width="${tagW.toFixed(1)}" height="15" rx="3" fill="#0f172a" />
-      <text x="${(tagX + tagW / 2).toFixed(1)}" y="${(tagY + 10.5).toFixed(1)}" text-anchor="middle" font-size="7.4" font-weight="800" fill="#ffffff">${esc(tagText)}</text>
-    `;
+    const tagY = by - 19 >= mapY + 10 ? by - 19 : by + dH + 4;
+    detailExtentSvg = isAerial
+      ? `
+        <rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${dW.toFixed(1)}" height="${dH.toFixed(1)}" rx="3" fill="rgba(15,23,42,0.16)" stroke="#0f172a" stroke-width="3.2" />
+        <rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${dW.toFixed(1)}" height="${dH.toFixed(1)}" rx="3" fill="none" stroke="#ffffff" stroke-width="1.7" stroke-dasharray="5,3" />
+        <rect x="${tagX.toFixed(1)}" y="${tagY.toFixed(1)}" width="${tagW.toFixed(1)}" height="15" rx="3" fill="#0f172a" stroke="#ffffff" stroke-width="0.7" />
+        <text x="${(tagX + tagW / 2).toFixed(1)}" y="${(tagY + 10.5).toFixed(1)}" text-anchor="middle" font-size="7.4" font-weight="800" fill="#ffffff">${esc(tagText)}</text>
+      `
+      : `
+        <rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${dW.toFixed(1)}" height="${dH.toFixed(1)}" rx="3" fill="rgba(15,23,42,0.08)" stroke="#0f172a" stroke-width="1.8" stroke-dasharray="5,3" />
+        <rect x="${tagX.toFixed(1)}" y="${tagY.toFixed(1)}" width="${tagW.toFixed(1)}" height="15" rx="3" fill="#0f172a" />
+        <text x="${(tagX + tagW / 2).toFixed(1)}" y="${(tagY + 10.5).toFixed(1)}" text-anchor="middle" font-size="7.4" font-weight="800" fill="#ffffff">${esc(tagText)}</text>
+      `;
   }
-
-  // Triggered statutory overlay ribbon (top-left of map frame)
-  const activeOverlays = [];
-  if (spatial.drinking_water_catchment) activeOverlays.push("ROUS WATER");
-  if (spatial.flood_planning) activeOverlays.push("FLOOD");
-  if (spatial.bushfire_prone_land?.length) activeOverlays.push("BUSHFIRE");
-  if (spatial.acid_sulfate_soils?.length) activeOverlays.push("ASS");
-  if (spatial.riparian_land || spatial.wetlands) activeOverlays.push("RIPARIAN");
-  if (spatial.terrestrial_biodiversity) activeOverlays.push("BIODIVERSITY");
-  const overlayBannerW = activeOverlays.length ? Math.min(440, 128 + activeOverlays.join(" · ").length * 5.3) : 0;
-  const overlayBannerSvg = activeOverlays.length
-    ? `<rect x="${mapX + 10}" y="${mapY + 10}" width="${overlayBannerW}" height="22" rx="5" fill="rgba(254,243,199,0.95)" stroke="#b45309" stroke-width="1" />
-       <text x="${mapX + 18}" y="${mapY + 24}" font-size="8.2" font-weight="800" fill="#92400e">ACTIVE OVERLAYS: ${esc(activeOverlays.join(" · "))}</text>`
-    : "";
 
   const legendW = 208;
   const legendX = mapX + mapW - legendW - 10;
   const legendY = mapY + 10;
   const legendH = hasDetailExtent ? 114 : 98;
 
-  // Subject parcel + centroid pill (shown cleanly when no Detail Extent box occupies the center)
+  // Subject parcel + clean Subject Lot badge positioned clear of the Detail Area box
   const subjD = polyPath(subjRings);
-  const [cx, cy] = proj(spatial.centroid_lon || wholeVp.midLon, spatial.centroid_lat || wholeVp.midLat);
+  const [cxRaw, cyRaw] = proj(spatial.centroid_lon || wholeVp.midLon, spatial.centroid_lat || wholeVp.midLat);
+  let subjPillX = cxRaw;
+  let subjPillY = cyRaw;
+  let showSubjPill = true;
+  if (detailBoxRect) {
+    const overlapsDetail =
+      Math.abs(subjPillX - (detailBoxRect.bx + detailBoxRect.dW / 2)) < detailBoxRect.dW / 2 + 68 &&
+      Math.abs(subjPillY - (detailBoxRect.by + detailBoxRect.dH / 2)) < detailBoxRect.dH / 2 + 26;
+    if (overlapsDetail) {
+      // Shift cleanly to right of detail box if room inside subject lot / map, otherwise hide pill
+      const altX = detailBoxRect.bx + detailBoxRect.dW + 76;
+      if (altX < mapX + mapW - 90) subjPillX = altX;
+      else showSubjPill = false;
+    }
+  }
+  const subjStrokeCol = isAerial ? "#facc15" : "#991b1b";
+  const subjFillCol = isAerial ? "rgba(250,204,21,0.12)" : "#fecaca";
+  const subjPillBorder = isAerial ? "#ca8a04" : "#991b1b";
+  const subjPillText = isAerial ? "#1e293b" : "#7f1d1d";
 
   // Nice metric scale bar
   const targetM = (mapW / scale) * 0.22;
@@ -1677,44 +1720,45 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
       ${isAerial ? `<image href="${esc(options.aerialDataUrl)}" x="${mapX}" y="${mapY}" width="${mapW}" height="${mapH}" preserveAspectRatio="none" />` : ""}
       ${nbSvg}
       ${contSvg}
-      <path d="${subjD}" fill="${isAerial ? "rgba(250,204,21,0.12)" : "#fecaca"}" fill-opacity="${isAerial ? "1" : "0.52"}" stroke="${isAerial ? "#facc15" : "#991b1b"}" stroke-width="${isAerial ? "2.8" : "2.4"}" />
+      <path d="${subjD}" fill="${subjFillCol}" fill-opacity="${isAerial ? "1" : "0.52"}" stroke="${subjStrokeCol}" stroke-width="${isAerial ? "2.8" : "2.4"}" />
       ${wcBuf100Svg}
       ${wcBufSvg}
       ${wcLineSvg}
-      ${!hasDetailExtent ? `<rect x="${(cx - 64).toFixed(1)}" y="${(cy - 22).toFixed(1)}" width="128" height="44" rx="6" fill="rgba(255,255,255,0.92)" stroke="#991b1b" stroke-width="1.2" />
-      <text x="${cx.toFixed(1)}" y="${(cy - 7).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#7f1d1d">SUBJECT LOT</text>
-      <text x="${cx.toFixed(1)}" y="${(cy + 6).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#7f1d1d">Lot ${esc(inp.lot_number)} ${esc(inp.plan_label)}</text>
-      <text x="${cx.toFixed(1)}" y="${(cy + 17).toFixed(1)}" text-anchor="middle" font-size="8.5" fill="#7f1d1d">(${(spatial.parcel_area_ha || inp.block_size_m2 / 10000).toFixed(2)} ha)</text>` : ""}
+      ${showSubjPill ? `<rect x="${(subjPillX - 64).toFixed(1)}" y="${(subjPillY - 20).toFixed(1)}" width="128" height="40" rx="6" fill="rgba(255,255,255,0.92)" stroke="${subjPillBorder}" stroke-width="1.4" />
+      <text x="${subjPillX.toFixed(1)}" y="${(subjPillY - 6).toFixed(1)}" text-anchor="middle" font-size="8.6" font-weight="800" fill="${subjPillBorder}">SUBJECT LOT</text>
+      <text x="${subjPillX.toFixed(1)}" y="${(subjPillY + 6).toFixed(1)}" text-anchor="middle" font-size="9.0" font-weight="700" fill="${subjPillText}">Lot ${esc(inp.lot_number)} ${esc(inp.plan_label)}</text>
+      <text x="${subjPillX.toFixed(1)}" y="${(subjPillY + 16).toFixed(1)}" text-anchor="middle" font-size="8.0" fill="#475569">(${(spatial.parcel_area_ha || inp.block_size_m2 / 10000).toFixed(2)} ha)</text>` : ""}
       ${detailExtentSvg}
     </g>
-    ${overlayBannerSvg}
 
-    <!-- Legend box -->
+    <!-- Legend box (swatches dynamically match exact Aerial vs Vector map symbology) -->
     <rect x="${legendX}" y="${legendY}" width="${legendW}" height="${legendH}" rx="6" fill="rgba(255,255,255,0.95)" stroke="#cbd5e1" stroke-width="1" />
-    <rect x="${legendX + 10}" y="${legendY + 10}" width="16" height="10" fill="#fecaca" stroke="#991b1b" stroke-width="1.5" />
-    <text x="${legendX + 32}" y="${legendY + 19}" font-size="8.4" fill="#1e293b">Subject Lot (${esc(inp.lot_number)}/${esc(inp.plan_label)})</text>
-    <rect x="${legendX + 10}" y="${legendY + 26}" width="16" height="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1" />
+    <rect x="${legendX + 10}" y="${legendY + 10}" width="16" height="10" fill="${isAerial ? "rgba(250,204,21,0.30)" : "#fecaca"}" stroke="${isAerial ? "#eab308" : "#991b1b"}" stroke-width="2.0" />
+    <text x="${legendX + 32}" y="${legendY + 19}" font-size="8.4" font-weight="700" fill="#1e293b">Subject Lot (${esc(inp.lot_number)}/${esc(inp.plan_label)})</text>
+    <rect x="${legendX + 10}" y="${legendY + 26}" width="16" height="10" fill="${isAerial ? "#475569" : "#ffffff"}" stroke="${isAerial ? "#ffffff" : "#94a3b8"}" stroke-width="1" />
     <text x="${legendX + 32}" y="${legendY + 35}" font-size="8.4" fill="#1e293b">Adjoining Cadastre</text>
     <line x1="${legendX + 10}" y1="${legendY + 47}" x2="${legendX + 26}" y2="${legendY + 47}" stroke="#1d4ed8" stroke-width="2" />
     <text x="${legendX + 32}" y="${legendY + 51}" font-size="8.4" fill="#1e293b">Mapped Watercourse</text>
     <rect x="${legendX + 10}" y="${legendY + 59}" width="16" height="10" fill="#60a5fa" opacity="0.45" stroke="#2563eb" stroke-dasharray="2,2" />
     <text x="${legendX + 32}" y="${legendY + 68}" font-size="8.4" fill="#1e293b">40 m Gully / 100 m Stream Halo</text>
-    <line x1="${legendX + 10}" y1="${legendY + 81}" x2="${legendX + 26}" y2="${legendY + 81}" stroke="#cbd5e1" stroke-width="1.3" />
+    <line x1="${legendX + 10}" y1="${legendY + 81}" x2="${legendX + 26}" y2="${legendY + 81}" stroke="${isAerial ? "#eab308" : "#a68a64"}" stroke-width="1.5" />
     <text x="${legendX + 32}" y="${legendY + 84}" font-size="8.4" fill="#1e293b">NSW Elevation Contours</text>
-    ${hasDetailExtent ? `<rect x="${legendX + 10}" y="${legendY + 94}" width="16" height="10" fill="rgba(15,23,42,0.08)" stroke="#0f172a" stroke-width="1.4" stroke-dasharray="3,2" />
+    ${hasDetailExtent ? `<rect x="${legendX + 10}" y="${legendY + 94}" width="16" height="10" fill="${isAerial ? "#1e293b" : "rgba(15,23,42,0.08)"}" stroke="${isAerial ? "#ffffff" : "#0f172a"}" stroke-width="1.4" stroke-dasharray="3,2" />
     <text x="${legendX + 32}" y="${legendY + 103}" font-size="8.4" font-weight="700" fill="#0f172a">Detail Plan (${esc(detailCode)})</text>` : ""}
 
-    <!-- Scale bar -->
-    <g transform="translate(${mapX + 16}, ${mapY + mapH - 28})">
+    <!-- Scale bar (with crisp semi-opaque pill backing for aerial legibility) -->
+    <g transform="translate(${mapX + 16}, ${mapY + mapH - 32})">
+      <rect x="-8" y="-9" width="${(barPx + 28).toFixed(1)}" height="30" rx="5" fill="rgba(255,255,255,0.92)" stroke="#cbd5e1" stroke-width="0.9" />
       <rect x="0" y="6" width="${(barPx / 2).toFixed(1)}" height="8" fill="#1e293b" stroke="#1e293b" />
       <rect x="${(barPx / 2).toFixed(1)}" y="6" width="${(barPx / 2).toFixed(1)}" height="8" fill="#ffffff" stroke="#1e293b" />
-      <text x="0" y="3" font-size="8.5" font-weight="700" fill="#0f172a">0</text>
-      <text x="${(barPx / 2).toFixed(1)}" y="3" text-anchor="middle" font-size="8.5" font-weight="700" fill="#0f172a">${barM / 2}</text>
-      <text x="${barPx.toFixed(1)}" y="3" text-anchor="middle" font-size="8.5" font-weight="700" fill="#0f172a">${barM} m</text>
+      <text x="0" y="3" font-size="8.4" font-weight="700" fill="#0f172a">0</text>
+      <text x="${(barPx / 2).toFixed(1)}" y="3" text-anchor="middle" font-size="8.4" font-weight="700" fill="#0f172a">${barM / 2}</text>
+      <text x="${barPx.toFixed(1)}" y="3" text-anchor="middle" font-size="8.4" font-weight="700" fill="#0f172a">${barM} m</text>
     </g>
 
-    <!-- North arrow -->
-    <g transform="translate(${mapX + mapW - 34}, ${mapY + mapH - 54})">
+    <!-- North arrow (with crisp semi-opaque pill backing for aerial legibility) -->
+    <g transform="translate(${mapX + mapW - 32}, ${mapY + mapH - 54})">
+      <rect x="-15" y="-17" width="30" height="58" rx="6" fill="rgba(255,255,255,0.92)" stroke="#cbd5e1" stroke-width="0.9" />
       <line x1="0" y1="34" x2="0" y2="8" stroke="#0f172a" stroke-width="2.4" />
       <polygon points="0,0 -6,12 6,12" fill="#0f172a" />
       <text x="0" y="-4" text-anchor="middle" font-size="11" font-weight="800" fill="#0f172a">N</text>
@@ -1733,7 +1777,7 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
     <text x="${mapX + 285}" y="485" font-size="8.5" font-weight="800" fill="#143628">SPATIAL METADATA &amp; DATUM</text>
     <text x="${mapX + 285}" y="502" font-size="8.3" fill="#1e293b">Datum: GDA2020 / MGA Zone 56 (EPSG:7856)</text>
     <text x="${mapX + 285}" y="517" font-size="8.0" fill="#334155">Centroid: E ${Math.round(spatial.centroid_easting_mga56 || 0)}, N ${Math.round(spatial.centroid_northing_mga56 || 0)}</text>
-    <text x="${mapX + 285}" y="532" font-size="7.6" fill="#475569">Source: NSW Spatial Services &amp; Planning Portal</text>
+    <text x="${mapX + 285}" y="532" font-size="7.5" fill="#475569">${isAerial ? `Imagery: ${esc(options.aerialAttribution || "Google Satellite")} | Cadastre: NSW Spatial` : "Source: NSW Spatial Services & Planning Portal"}</text>
 
     <text x="${mapX + 530}" y="485" font-size="8.5" font-weight="800" fill="#143628">PREPARED BY</text>
     <text x="${mapX + 530}" y="502" font-size="8.3" fill="#1e293b">${esc(inp.consultant?.name || "Field To Forest")}</text>
@@ -1854,7 +1898,7 @@ export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
     if (spatial.parcel_geojson?.geometry) {
       const subjRings = coordsOf(spatial.parcel_geojson.geometry);
       if (subjRings.length) {
-        subjSvg = `<path d="${polyPath(subjRings)}" fill="${isAerial ? "rgba(254,202,202,0.08)" : "rgba(254,202,202,0.22)"}" stroke="${isAerial ? "#f87171" : "#991b1b"}" stroke-width="2.2" stroke-dasharray="7,3" />`;
+        subjSvg = `<path d="${polyPath(subjRings)}" fill="${isAerial ? "rgba(250,204,21,0.08)" : "rgba(254,202,202,0.22)"}" stroke="${isAerial ? "#facc15" : "#991b1b"}" stroke-width="2.4" stroke-dasharray="7,3" />`;
       }
     }
     const buf40Px = Math.max(4, Math.min(260, 80 * scale));
@@ -2112,13 +2156,13 @@ export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
 
     <line x1="${legX + 10}" y1="${ctxStartY - 8}" x2="${legX + legW - 10}" y2="${ctxStartY - 8}" stroke="#cbd5e1" stroke-width="1" />
     <text x="${legX + 10}" y="${ctxStartY + 4}" font-size="7.8" font-weight="800" fill="#143628">MAP LAYERS &amp; ORIENTATION</text>
-    <line x1="${legX + 10}" y1="${ctxStartY + 18}" x2="${legX + 26}" y2="${ctxStartY + 18}" stroke="#991b1b" stroke-width="2" stroke-dasharray="4,2" />
+    <line x1="${legX + 10}" y1="${ctxStartY + 18}" x2="${legX + 26}" y2="${ctxStartY + 18}" stroke="${isAerial ? "#eab308" : "#991b1b"}" stroke-width="2.2" stroke-dasharray="4,2" />
     <text x="${legX + 32}" y="${ctxStartY + 21}" font-size="7.8" fill="#334155">Lot Boundary</text>
-    ${hasFootprints ? `<rect x="${legX + 10}" y="${ctxStartY + 29}" width="16" height="9" fill="#1d4ed8" fill-opacity="0.22" stroke="#1d4ed8" stroke-width="1.2" />
+    ${hasFootprints ? `<rect x="${legX + 10}" y="${ctxStartY + 29}" width="16" height="9" fill="${isAerial ? "rgba(220,38,38,0.45)" : "rgba(29,78,216,0.22)"}" stroke="${isAerial ? "#dc2626" : "#1d4ed8"}" stroke-width="1.2" />
     <text x="${legX + 32}" y="${ctxStartY + 37}" font-size="7.8" fill="#334155">Scaled Design Footprint</text>` : ""}
-    <line x1="${legX + 10}" y1="${ctxStartY + 49}" x2="${legX + 26}" y2="${ctxStartY + 49}" stroke="#1d4ed8" stroke-width="2" />
+    <line x1="${legX + 10}" y1="${ctxStartY + 49}" x2="${legX + 26}" y2="${ctxStartY + 49}" stroke="${isAerial ? "#0284c7" : "#1d4ed8"}" stroke-width="2" />
     <text x="${legX + 32}" y="${ctxStartY + 52}" font-size="7.8" fill="#334155">Watercourse / Buffers</text>
-    <line x1="${legX + 10}" y1="${ctxStartY + 63}" x2="${legX + 26}" y2="${ctxStartY + 63}" stroke="#cbd5e1" stroke-width="1.2" />
+    <line x1="${legX + 10}" y1="${ctxStartY + 63}" x2="${legX + 26}" y2="${ctxStartY + 63}" stroke="${isAerial ? "#eab308" : "#a68a64"}" stroke-width="1.4" />
     <text x="${legX + 32}" y="${ctxStartY + 66}" font-size="7.8" fill="#334155">Elevation Contours</text>
 
     <!-- North Arrow inside Legend -->

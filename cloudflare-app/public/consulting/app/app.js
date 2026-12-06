@@ -24,7 +24,7 @@ import {
   renderSizingAndWaterBalanceSvg,
   renderSprayCrossSectionSvg,
   renderTreatmentTrainSvg,
-} from "./diagrams.js?v=28";
+} from "./diagrams.js?v=29";
 import {
   deleteOfflineDraft,
   deleteOfflinePhoto,
@@ -1096,9 +1096,63 @@ function loadCorsImage(url, timeoutMs = 8000) {
  * Stitches CORS-enabled Esri / NSW SIX Maps aerial tiles into a crisp 2x retina JPEG data URL
  * aligned to exact Web Mercator coordinates of computePinMapViewport().
  */
+async function captureGoogleStaticAerial(vp) {
+  const spanX = Math.max(1e-12, vp.mercMaxX - vp.mercMinX);
+  const spanY = Math.max(1e-12, vp.mercMaxY - vp.mercMinY);
+  const centerMercX = (vp.mercMinX + vp.mercMaxX) / 2;
+  const centerMercY = (vp.mercMinY + vp.mercMaxY) / 2;
+  const centerLon = centerMercX * 360 - 180;
+  const n = Math.PI - 2 * Math.PI * centerMercY;
+  const centerLat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+
+  // Google Maps Static API supports up to 640x640 at scale=2 (1280px wide)
+  const reqW = 640;
+  const reqH = Math.min(640, Math.max(240, Math.round(640 * (vp.mapH / vp.mapW))));
+  const zMaxX = Math.floor(Math.log2(reqW / (256 * spanX)));
+  const zMaxY = Math.floor(Math.log2(reqH / (256 * spanY)));
+  const z = Math.max(11, Math.min(20, Math.min(zMaxX, zMaxY)));
+
+  const gKey = `google_static:${z}:${reqW}x${reqH}:${vp.mercMinX.toFixed(7)}:${vp.mercMaxX.toFixed(7)}:${vp.mercMinY.toFixed(7)}:${vp.mercMaxY.toFixed(7)}`;
+  if (aerialBackdropCache.has(gKey)) return aerialBackdropCache.get(gKey);
+
+  const proxyUrl = `/consulting/api/spatial/static-aerial?lat=${centerLat.toFixed(7)}&lon=${centerLon.toFixed(7)}&zoom=${z}&w=${reqW}&h=${reqH}&maptype=satellite`;
+  const img = await loadCorsImage(proxyUrl, 9000);
+  if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+
+  try {
+    const worldCssPx = 256 * (2 ** z);
+    const gSpanX = reqW / worldCssPx;
+    const gSpanY = reqH / worldCssPx;
+    const gMinX = centerMercX - gSpanX / 2;
+    const gMinY = centerMercY - gSpanY / 2;
+
+    const sx = ((vp.mercMinX - gMinX) / gSpanX) * img.naturalWidth;
+    const sy = ((vp.mercMinY - gMinY) / gSpanY) * img.naturalHeight;
+    const sw = (spanX / gSpanX) * img.naturalWidth;
+    const sh = (spanY / gSpanY) * img.naturalHeight;
+
+    const scaleOut = 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(vp.mapW * scaleOut);
+    canvas.height = Math.round(vp.mapH * scaleOut);
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
+    const res = { dataUrl, attribution: "Google Satellite (Static Maps)" };
+    aerialBackdropCache.set(gKey, res);
+    return res;
+  } catch (_) {
+    return null;
+  }
+}
+
 async function captureAerialBackdropDataUrl(vp) {
   if (!vp || !navigator.onLine) return null;
-  // Prefer NSW Spatial Services (SIX Maps) high-res aerial imagery across NSW (avoids Esri coastal 500s), fallback to Esri World Imagery
+  // Primary: Google Maps Static API Satellite (most current imagery, exact Web Mercator crop)
+  const googleRes = await captureGoogleStaticAerial(vp);
+  if (googleRes) return googleRes;
+
+  // Fallback: NSW Spatial Services (SIX Maps) high-res aerial, then Esri World Imagery
   const providers = [
     {
       id: "nsw_aerial",
@@ -1183,6 +1237,7 @@ async function buildWholeLotGisSvgWithBackdrop(drawingCode, submissionLabel) {
     model: lastModel,
     backdropMode: aerial ? "aerial" : "vector",
     aerialDataUrl: aerial?.dataUrl || null,
+    aerialAttribution: aerial?.attribution || null,
   });
 }
 

@@ -336,24 +336,70 @@ app.get("/consulting/api/spatial/soil-at-point", async (c) => {
   }
 });
 
-// Public browser Maps/Places config for the Consulting Studio (falls back to SITE_WORKER /api/ecosystem/config)
-app.get("/consulting/api/spatial/config", async (c) => {
-  const directKey = (c.env.GOOGLE_MAPS_API_KEY || "").trim();
-  if (directKey) {
-    return c.json({ googleMapsApiKey: directKey }, 200, { "Cache-Control": "public, max-age=300" });
-  }
-  if (c.env.SITE_WORKER) {
+async function resolveGoogleMapsKey(env: Env): Promise<string> {
+  const directKey = (env.GOOGLE_MAPS_API_KEY || "").trim();
+  if (directKey) return directKey;
+  if (env.SITE_WORKER) {
     try {
-      const resp = await c.env.SITE_WORKER.fetch("https://fieldtoforestfarm.com.au/api/ecosystem/config");
+      const resp = await env.SITE_WORKER.fetch("https://fieldtoforestfarm.com.au/api/ecosystem/config");
       if (resp.ok) {
         const cfg = (await resp.json()) as { googleMapsApiKey?: string };
-        return c.json({ googleMapsApiKey: cfg.googleMapsApiKey || "" }, 200, { "Cache-Control": "public, max-age=300" });
+        return (cfg.googleMapsApiKey || "").trim();
       }
     } catch {
       // fall through
     }
   }
-  return c.json({ googleMapsApiKey: "" });
+  return "";
+}
+
+// Public browser Maps/Places config for the Consulting Studio (falls back to SITE_WORKER /api/ecosystem/config)
+app.get("/consulting/api/spatial/config", async (c) => {
+  const key = await resolveGoogleMapsKey(c.env);
+  return c.json({ googleMapsApiKey: key }, 200, { "Cache-Control": "public, max-age=300" });
+});
+
+// Same-origin Google Static Maps Satellite proxy for CORS-clean canvas export (OSSM-GIS-01 / OSSM-GIS-02 / SEE-GIS-01 / SEE-GIS-02)
+app.get("/consulting/api/spatial/static-aerial", async (c) => {
+  const lat = Number(c.req.query("lat"));
+  const lon = Number(c.req.query("lon"));
+  const zoom = Math.max(10, Math.min(20, Math.round(Number(c.req.query("zoom") || 16))));
+  const w = Math.max(128, Math.min(640, Math.round(Number(c.req.query("w") || 640))));
+  const h = Math.max(128, Math.min(640, Math.round(Number(c.req.query("h") || 360))));
+  const maptype = c.req.query("maptype") === "hybrid" ? "hybrid" : "satellite";
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    return c.json({ error: "Invalid lat/lon" }, 400);
+  }
+  const key = await resolveGoogleMapsKey(c.env);
+  if (!key) {
+    return c.json({ error: "Google Maps API key not configured" }, 503);
+  }
+  const gUrl =
+    `https://maps.googleapis.com/maps/api/staticmap?center=${lat.toFixed(7)},${lon.toFixed(7)}` +
+    `&zoom=${zoom}&size=${w}x${h}&scale=2&maptype=${maptype}&format=jpg&key=${encodeURIComponent(key)}`;
+  try {
+    const resp = await fetch(gUrl, {
+      headers: { Referer: `${c.env.SITE_URL || "https://fieldtoforestfarm.com.au"}/consulting/app/` },
+    });
+    if (!resp.ok) {
+      return c.json({ error: `Google Static Maps HTTP ${resp.status}` }, resp.status as 403 | 400 | 502);
+    }
+    const ct = resp.headers.get("content-type") || "image/jpeg";
+    if (!ct.startsWith("image/")) {
+      return c.json({ error: "Google Static Maps returned non-image response" }, 502);
+    }
+    const bytes = await resp.arrayBuffer();
+    return new Response(bytes, {
+      status: 200,
+      headers: {
+        "Content-Type": ct,
+        "Cache-Control": "public, max-age=86400",
+        "Access-Control-Allow-Origin": "*",
+      },
+    });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : "Static map fetch failed" }, 502);
+  }
 });
 
 // ============================================================================
