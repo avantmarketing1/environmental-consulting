@@ -1776,8 +1776,8 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
 
     <text x="${mapX + 285}" y="485" font-size="8.5" font-weight="800" fill="#143628">SPATIAL METADATA &amp; DATUM</text>
     <text x="${mapX + 285}" y="502" font-size="8.3" fill="#1e293b">Datum: GDA2020 / MGA Zone 56 (EPSG:7856)</text>
-    <text x="${mapX + 285}" y="517" font-size="8.0" fill="#334155">Centroid: E ${Math.round(spatial.centroid_easting_mga56 || 0)}, N ${Math.round(spatial.centroid_northing_mga56 || 0)}</text>
-    <text x="${mapX + 285}" y="532" font-size="7.5" fill="#475569">${isAerial ? `Imagery: ${esc(options.aerialAttribution || "Google Satellite")} | Cadastre: NSW Spatial` : "Source: NSW Spatial Services & Planning Portal"}</text>
+    <text x="${mapX + 285}" y="517" font-size="8.0" fill="#334155">Centroid: E ${Math.round(spatial.centroid_easting_mga56 || 0)}, N ${Math.round(spatial.centroid_northing_mga56 || 0)} (Cadastre indicative)</text>
+    <text x="${mapX + 285}" y="532" font-size="7.1" fill="#475569">${isAerial ? `${esc(options.aerialAttribution || "Powered by Esri (Esri, Maxar)")} | Cadastre: NSW Spatial` : "Source: NSW Spatial Services (CC BY 4.0) &amp; Planning Portal"}</text>
 
     <text x="${mapX + 530}" y="485" font-size="8.5" font-weight="800" fill="#143628">PREPARED BY</text>
     <text x="${mapX + 530}" y="502" font-size="8.3" fill="#1e293b">${esc(inp.consultant?.name || "Field To Forest")}</text>
@@ -2105,7 +2105,9 @@ export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
   }
 
   const ctxStartY = Math.max(curY + 6, legY + legH - 134);
-  const backdropLabel = isAerial ? (options.aerialAttribution || "Aerial Imagery Backdrop") : "Vector GIS / CAD Backdrop";
+  const backdropLabel = isAerial
+    ? `${options.aerialAttribution || "Powered by Esri (Esri, Maxar)"} | Cadastre: NSW Spatial`
+    : "Vector GIS Backdrop (NSW Spatial Services, CC BY 4.0)";
   const zoningStr = (spatial?.land_zoning || []).join(", ") || "Verify LEP";
 
   const detailTitleText = `INFRASTRUCTURE & GPS FEATURE PLAN — ${inp.site_address || ""} (Lot ${inp.lot_number || ""} ${inp.plan_label || ""})`;
@@ -2185,8 +2187,8 @@ export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
 
     <text x="${mapX + 296}" y="485" font-size="8.5" font-weight="800" fill="#143628">PROJECTION &amp; BACKDROP</text>
     <text x="${mapX + 296}" y="502" font-size="8.2" fill="#1e293b">Datum: GDA2020 / MGA Zone 56 (EPSG:7856)</text>
-    <text x="${mapX + 296}" y="517" font-size="8.0" fill="#334155">Window: ~${Math.round(vp.targetWM)} m × ${Math.round(vp.targetHM)} m (Exact GPS)</text>
-    <text x="${mapX + 296}" y="532" font-size="7.6" fill="#475569">${esc(backdropLabel)}</text>
+    <text x="${mapX + 296}" y="517" font-size="7.9" fill="#334155">Window: ~${Math.round(vp.targetWM)} m × ${Math.round(vp.targetHM)} m (Cadastre indicative)</text>
+    <text x="${mapX + 296}" y="532" font-size="7.0" fill="#475569">${esc(backdropLabel)}</text>
 
     <text x="${mapX + 554}" y="485" font-size="8.5" font-weight="800" fill="#143628">PREPARED BY</text>
     <text x="${mapX + 554}" y="502" font-size="8.3" fill="#1e293b">${esc(inp.consultant?.name || "Field To Forest")}</text>

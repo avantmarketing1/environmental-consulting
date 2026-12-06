@@ -146,6 +146,7 @@ export function isAdminProtectedPath(method: string, pathname: string): boolean 
   if (pathname.startsWith("/consulting/api/jobs")) return true;
   if (pathname.startsWith("/consulting/api/files")) return true;
   if (pathname.startsWith("/consulting/api/ai")) return true;
+  if (pathname.startsWith("/consulting/api/spatial/imagery")) return true;
   if (pathname === "/consulting/api/enquiries" && m !== "POST") return true;
   if (pathname.startsWith("/consulting/api/enquiries/")) return true;
   return false;

@@ -44,6 +44,7 @@ export interface Env {
   GEMINI_FILE_SEARCH_STORE?: string;
   GEMINI_RAG_DOCS_COUNT?: string;
   GOOGLE_MAPS_API_KEY?: string;
+  ARCGIS_API_KEY?: string;
   ADMIN_PASSWORD?: string;
   SESSION_SECRET?: string;
   TRUST_CF_ACCESS?: string;
@@ -359,46 +360,55 @@ app.get("/consulting/api/spatial/config", async (c) => {
   return c.json({ googleMapsApiKey: key }, 200, { "Cache-Control": "public, max-age=300" });
 });
 
-// Same-origin Google Static Maps Satellite proxy for CORS-clean canvas export (OSSM-GIS-01 / OSSM-GIS-02 / SEE-GIS-01 / SEE-GIS-02)
-app.get("/consulting/api/spatial/static-aerial", async (c) => {
-  const lat = Number(c.req.query("lat"));
-  const lon = Number(c.req.query("lon"));
-  const zoom = Math.max(10, Math.min(20, Math.round(Number(c.req.query("zoom") || 16))));
-  const w = Math.max(128, Math.min(640, Math.round(Number(c.req.query("w") || 640))));
-  const h = Math.max(128, Math.min(640, Math.round(Number(c.req.query("h") || 360))));
-  const maptype = c.req.query("maptype") === "hybrid" ? "hybrid" : "satellite";
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
-    return c.json({ error: "Invalid lat/lon" }, 400);
+// Authenticated server-side ArcGIS Location Platform (Esri World Imagery / Boundaries / Topo) tile proxy.
+// Keeps ARCGIS_API_KEY strictly server-side while providing legally compliant commercial Esri imagery
+// for both the interactive Consulting Studio map and high-res OSSM/SEE drawing exports.
+const ARCGIS_IMAGERY_SERVICES: Record<string, string> = {
+  world_imagery: "World_Imagery",
+  world_boundaries: "Reference/World_Boundaries_and_Places",
+  world_topo: "World_Topo_Map",
+};
+
+app.get("/consulting/api/spatial/imagery/:layer/:z/:y/:x", async (c) => {
+  const layer = (c.req.param("layer") || "").trim();
+  const servicePath = ARCGIS_IMAGERY_SERVICES[layer];
+  if (!servicePath) {
+    return c.json({ error: "Unknown imagery layer" }, 400);
   }
-  const key = await resolveGoogleMapsKey(c.env);
+  const z = Number(c.req.param("z"));
+  const y = Number(c.req.param("y"));
+  const x = Number(c.req.param("x"));
+  if (!Number.isInteger(z) || !Number.isInteger(y) || !Number.isInteger(x) || z < 0 || z > 20 || x < 0 || y < 0) {
+    return c.json({ error: "Invalid tile coordinates" }, 400);
+  }
+  const key = (c.env.ARCGIS_API_KEY || "").trim();
   if (!key) {
-    return c.json({ error: "Google Maps API key not configured" }, 503);
+    return c.json({ error: "ARCGIS_API_KEY secret not configured" }, 503);
   }
-  const gUrl =
-    `https://maps.googleapis.com/maps/api/staticmap?center=${lat.toFixed(7)},${lon.toFixed(7)}` +
-    `&zoom=${zoom}&size=${w}x${h}&scale=2&maptype=${maptype}&format=jpg&key=${encodeURIComponent(key)}`;
+
+  const tileUrl = `https://ibasemaps-api.arcgis.com/arcgis/rest/services/${servicePath}/MapServer/tile/${z}/${y}/${x}?token=${encodeURIComponent(key)}`;
   try {
-    const resp = await fetch(gUrl, {
-      headers: { Referer: `${c.env.SITE_URL || "https://fieldtoforestfarm.com.au"}/consulting/app/` },
-    });
+    const resp = await fetch(tileUrl, {
+      cf: { cacheEverything: true, cacheTtl: 86400 },
+    } as RequestInit);
     if (!resp.ok) {
-      return c.json({ error: `Google Static Maps HTTP ${resp.status}` }, resp.status as 403 | 400 | 502);
+      return c.json({ error: `ArcGIS tile HTTP ${resp.status}` }, (resp.status >= 400 && resp.status < 600 ? resp.status : 502) as 400 | 401 | 403 | 404 | 502);
     }
     const ct = resp.headers.get("content-type") || "image/jpeg";
     if (!ct.startsWith("image/")) {
-      return c.json({ error: "Google Static Maps returned non-image response" }, 502);
+      return c.json({ error: "ArcGIS returned non-image response" }, 502);
     }
     const bytes = await resp.arrayBuffer();
     return new Response(bytes, {
       status: 200,
       headers: {
         "Content-Type": ct,
-        "Cache-Control": "public, max-age=86400",
-        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "private, max-age=86400",
+        "X-Imagery-Provider": "esri-arcgis-location-platform",
       },
     });
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : "Static map fetch failed" }, 502);
+    return c.json({ error: err instanceof Error ? err.message : "ArcGIS tile fetch failed" }, 502);
   }
 });
 

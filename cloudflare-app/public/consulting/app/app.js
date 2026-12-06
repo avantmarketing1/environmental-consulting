@@ -1077,7 +1077,11 @@ document.querySelectorAll("[data-pin-backdrop]").forEach((btn) => {
 function loadCorsImage(url, timeoutMs = 8000) {
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = "anonymous";
+    // Only set crossOrigin="anonymous" for cross-origin URLs; same-origin /consulting/api/* requests
+    // must carry the HttpOnly admin session cookie and never taint the canvas.
+    if (!url.startsWith("/")) {
+      img.crossOrigin = "anonymous";
+    }
     let done = false;
     const finish = (val) => {
       if (done) return;
@@ -1093,80 +1097,38 @@ function loadCorsImage(url, timeoutMs = 8000) {
 }
 
 /**
- * Stitches CORS-enabled Esri / NSW SIX Maps aerial tiles into a crisp 2x retina JPEG data URL
- * aligned to exact Web Mercator coordinates of computePinMapViewport().
+ * Stitches legally licensed ArcGIS Location Platform (Esri World Imagery) or NSW Spatial Services
+ * (CC BY 4.0) aerial tiles into a crisp 2x retina JPEG data URL aligned to exact Web Mercator
+ * coordinates of computePinMapViewport() / computeWholeLotViewport().
  */
-async function captureGoogleStaticAerial(vp) {
-  const spanX = Math.max(1e-12, vp.mercMaxX - vp.mercMinX);
-  const spanY = Math.max(1e-12, vp.mercMaxY - vp.mercMinY);
-  const centerMercX = (vp.mercMinX + vp.mercMaxX) / 2;
-  const centerMercY = (vp.mercMinY + vp.mercMaxY) / 2;
-  const centerLon = centerMercX * 360 - 180;
-  const n = Math.PI - 2 * Math.PI * centerMercY;
-  const centerLat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
-
-  // Google Maps Static API supports up to 640x640 at scale=2 (1280px wide)
-  const reqW = 640;
-  const reqH = Math.min(640, Math.max(240, Math.round(640 * (vp.mapH / vp.mapW))));
-  const zMaxX = Math.floor(Math.log2(reqW / (256 * spanX)));
-  const zMaxY = Math.floor(Math.log2(reqH / (256 * spanY)));
-  const z = Math.max(11, Math.min(20, Math.min(zMaxX, zMaxY)));
-
-  const gKey = `google_static:${z}:${reqW}x${reqH}:${vp.mercMinX.toFixed(7)}:${vp.mercMaxX.toFixed(7)}:${vp.mercMinY.toFixed(7)}:${vp.mercMaxY.toFixed(7)}`;
-  if (aerialBackdropCache.has(gKey)) return aerialBackdropCache.get(gKey);
-
-  const proxyUrl = `/consulting/api/spatial/static-aerial?lat=${centerLat.toFixed(7)}&lon=${centerLon.toFixed(7)}&zoom=${z}&w=${reqW}&h=${reqH}&maptype=satellite`;
-  const img = await loadCorsImage(proxyUrl, 9000);
-  if (!img || !img.naturalWidth || !img.naturalHeight) return null;
-
-  try {
-    const worldCssPx = 256 * (2 ** z);
-    const gSpanX = reqW / worldCssPx;
-    const gSpanY = reqH / worldCssPx;
-    const gMinX = centerMercX - gSpanX / 2;
-    const gMinY = centerMercY - gSpanY / 2;
-
-    const sx = ((vp.mercMinX - gMinX) / gSpanX) * img.naturalWidth;
-    const sy = ((vp.mercMinY - gMinY) / gSpanY) * img.naturalHeight;
-    const sw = (spanX / gSpanX) * img.naturalWidth;
-    const sh = (spanY / gSpanY) * img.naturalHeight;
-
-    const scaleOut = 2;
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(vp.mapW * scaleOut);
-    canvas.height = Math.round(vp.mapH * scaleOut);
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
-    const res = { dataUrl, attribution: "Google Satellite (Static Maps)" };
-    aerialBackdropCache.set(gKey, res);
-    return res;
-  } catch (_) {
-    return null;
-  }
-}
-
 async function captureAerialBackdropDataUrl(vp) {
   if (!vp || !navigator.onLine) return null;
-  // Primary: Google Maps Static API Satellite (most current imagery, exact Web Mercator crop)
-  const googleRes = await captureGoogleStaticAerial(vp);
-  if (googleRes) return googleRes;
 
-  // Fallback: NSW Spatial Services (SIX Maps) high-res aerial, then Esri World Imagery
-  const providers = [
-    {
-      id: "nsw_aerial",
-      label: "NSW Spatial Services (SIX Maps) Aerial",
-      maxZoom: 20,
-      url: (z, x, y) => `https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/tile/${z}/${y}/${x}`,
-    },
-    {
-      id: "esri_satellite",
-      label: "Esri World Imagery",
-      maxZoom: 19,
-      url: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
-    },
-  ];
+  const arcgisProvider = {
+    id: "esri_arcgis",
+    label: "Powered by Esri (Esri, Maxar)",
+    maxZoom: 19,
+    url: (z, x, y) => `/consulting/api/spatial/imagery/world_imagery/${z}/${y}/${x}`,
+  };
+  const nswPortalProvider = {
+    id: "nsw_web_imagery",
+    label: "NSW Spatial Services (CC BY 4.0)",
+    maxZoom: 20,
+    url: (z, x, y) => `https://portal.spatial.nsw.gov.au/aid/tile/rest/services/NSWWebImagery/MapServer/tile/${z}/${y}/${x}`,
+  };
+  const nswSixProvider = {
+    id: "nsw_six_aerial",
+    label: "NSW Spatial Services (CC BY 4.0)",
+    maxZoom: 20,
+    url: (z, x, y) => `https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/tile/${z}/${y}/${x}`,
+  };
+
+  // Default: authenticated ArcGIS World Imagery (2025, 31cm) primary with NSW Spatial Services (CC BY 4.0) fallback.
+  // If consultant explicitly selected "NSW Aerial" in the interactive map, prefer NSW Spatial Services first.
+  const providers =
+    activeBasemap === "nsw_aerial"
+      ? [nswPortalProvider, nswSixProvider, arcgisProvider]
+      : [arcgisProvider, nswPortalProvider, nswSixProvider];
 
   for (const prov of providers) {
     const z = Math.min(prov.maxZoom, vp.zoom);
@@ -1424,27 +1386,27 @@ document.getElementById("btnAddBorehole").addEventListener("click", () => {
 const MAP_BASEMAPS = {
   satellite: {
     name: "Satellite",
-    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-    attribution: "Imagery &copy; Esri | Cadastre &copy; NSW Spatial Services",
+    url: "/consulting/api/spatial/imagery/world_imagery/{z}/{y}/{x}",
+    attribution: "Powered by Esri | Imagery &copy; Esri, Maxar | Cadastre &copy; State of NSW (DCS Spatial Services, CC BY 4.0)",
     maxZoom: 19,
   },
   hybrid: {
     name: "Hybrid",
-    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-    refUrl: "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
-    attribution: "Imagery &amp; Labels &copy; Esri | Cadastre &copy; NSW Spatial Services",
+    url: "/consulting/api/spatial/imagery/world_imagery/{z}/{y}/{x}",
+    refUrl: "/consulting/api/spatial/imagery/world_boundaries/{z}/{y}/{x}",
+    attribution: "Powered by Esri | Imagery &amp; Labels &copy; Esri, Maxar | Cadastre &copy; State of NSW (CC BY 4.0)",
     maxZoom: 19,
   },
   nsw_aerial: {
     name: "NSW Aerial",
-    url: "https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/tile/{z}/{y}/{x}",
-    attribution: "Aerial Imagery &amp; Cadastre &copy; NSW Spatial Services (SIX Maps)",
+    url: "https://portal.spatial.nsw.gov.au/aid/tile/rest/services/NSWWebImagery/MapServer/tile/{z}/{y}/{x}",
+    attribution: "Aerial &amp; Cadastre &copy; State of NSW (DCS Spatial Services, CC BY 4.0)",
     maxZoom: 20,
   },
   topo: {
     name: "Topo",
-    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
-    attribution: "Topographic &copy; Esri | Cadastre &copy; NSW Spatial Services",
+    url: "/consulting/api/spatial/imagery/world_topo/{z}/{y}/{x}",
+    attribution: "Powered by Esri | Topographic &copy; Esri | Cadastre &copy; State of NSW (CC BY 4.0)",
     maxZoom: 19,
   },
   terrain: {
@@ -1665,6 +1627,9 @@ function setBasemap(key) {
   document.querySelectorAll("#mapBasemapBar .basemap-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.basemap === activeBasemap);
   });
+  if (assessment && lastModel && lastAudit && (activeBasemap === "nsw_aerial" || activeBasemap === "satellite" || activeBasemap === "hybrid")) {
+    renderEmbeddedDrawingsPreview();
+  }
 }
 
 function computeMeasureTotalMeters() {
