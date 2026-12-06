@@ -228,7 +228,10 @@ function compactSpatialForD1(spatial: unknown): string | null {
   if (!spatial || typeof spatial !== "object") return null;
   const s = { ...(spatial as Record<string, unknown>) };
   if (s.parcel_geojson && typeof s.parcel_geojson === "object") {
-    s.parcel_geojson = thinFeatures([s.parcel_geojson], 1, 100)[0];
+    s.parcel_geojson = thinFeatures([s.parcel_geojson], 1, 120)[0];
+  }
+  if (s.original_parcel_geojson && typeof s.original_parcel_geojson === "object") {
+    s.original_parcel_geojson = thinFeatures([s.original_parcel_geojson], 1, 80)[0];
   }
   s.neighbour_parcels_geojson = thinFeatures(s.neighbour_parcels_geojson, 25, 36);
   s.watercourses_geojson = thinFeatures(s.watercourses_geojson, 45, 70);

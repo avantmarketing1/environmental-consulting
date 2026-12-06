@@ -1920,7 +1920,7 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
 
     <text x="${mapX + 285}" y="485" font-size="8.5" font-weight="800" fill="#143628">SPATIAL METADATA &amp; DATUM</text>
     <text x="${mapX + 285}" y="502" font-size="8.3" fill="#1e293b">Datum: GDA2020 / MGA Zone 56 (EPSG:7856)</text>
-    <text x="${mapX + 285}" y="517" font-size="8.0" fill="#334155">Centroid: E ${Math.round(spatial.centroid_easting_mga56 || 0)}, N ${Math.round(spatial.centroid_northing_mga56 || 0)} (Cadastre indicative)</text>
+    <text x="${mapX + 285}" y="517" font-size="8.0" fill="#334155">Centroid: E ${Math.round(spatial.centroid_easting_mga56 || 0)}, N ${Math.round(spatial.centroid_northing_mga56 || 0)} (${spatial.boundary_edited ? "Boundary adjusted to DP" : "Cadastre indicative"})</text>
     <text x="${mapX + 285}" y="532" font-size="7.1" fill="#475569">${isAerial ? `${esc(options.aerialAttribution || "Powered by Esri (Esri, Maxar)")} | Cadastre: NSW Spatial` : "Source: NSW Spatial Services (CC BY 4.0) &amp; Planning Portal"}</text>
 
     <text x="${mapX + 530}" y="485" font-size="8.5" font-weight="800" fill="#143628">PREPARED BY</text>
@@ -2646,8 +2646,9 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
     const tr = model.trench_layout || {};
     const rbDims = resolveReedBedDims(model, inp);
     const sy = curY + 6;
+    const flowLpd = Math.round(model.total_flow_ld || model.daily_flow_l || 0);
     const specLines = [
-      `Design Flow: ${Math.round(model.daily_flow_l || 0)} L/day`,
+      `Design Flow: ${flowLpd.toLocaleString("en-AU")} L/day`,
       isEtaLaa
         ? `ETA: ${tr.number_of_trenches || 1} × ${Number(tr.trench_length_m || 0).toFixed(1)}m × ${Number(tr.trench_width_m || 2).toFixed(1)}m`
         : `LAA: ${Math.round(model.recommended_laa_m2 || 0)} m² Irrigation`,
@@ -2758,7 +2759,7 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
 
     <text x="${mapX + 296}" y="485" font-size="8.5" font-weight="800" fill="#143628">PROJECTION &amp; BACKDROP</text>
     <text x="${mapX + 296}" y="502" font-size="8.2" fill="#1e293b">Datum: GDA2020 / MGA Zone 56 (EPSG:7856)</text>
-    <text x="${mapX + 296}" y="517" font-size="7.9" fill="#334155">Window: ~${Math.round(vp.targetWM)} m × ${Math.round(vp.targetHM)} m (Cadastre indicative)</text>
+    <text x="${mapX + 296}" y="517" font-size="7.9" fill="#334155">Window: ~${Math.round(vp.targetWM)} m × ${Math.round(vp.targetHM)} m (${spatial?.boundary_edited ? "Boundary adjusted to DP" : "Cadastre indicative"})</text>
     <text x="${mapX + 296}" y="532" font-size="7.0" fill="#475569">${esc(backdropLabel)}</text>
 
     <text x="${mapX + 554}" y="485" font-size="8.5" font-weight="800" fill="#143628">PREPARED BY</text>

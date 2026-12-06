@@ -317,6 +317,7 @@
               <h2 style="margin:0; font-size:1.18rem;">Interactive GIS &amp; Pin Map Studio</h2>
               <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
                 <button id="btnLocatePropertyPin" type="button" class="btn btn-outline btn-sm" title="Click on map (or drag red lot pin) to reverse-geocode address, snap Lot/DP & fetch Morand soil">🎯 Pick Lot Pin</button>
+                <button id="btnEditBoundary" type="button" class="btn btn-outline btn-sm" title="Drag property boundary corners to match your Deposited Plan and save actual lot area">✏️ Edit Boundary</button>
                 <button id="btnMapFitLot" type="button" class="btn btn-outline btn-sm" title="Zoom to subject parcel boundary">⌖ Fit Lot</button>
                 <button id="btnMapMeasure" type="button" class="btn btn-outline btn-sm" title="Measure distances in metres on the map">📏 Measure</button>
                 <button id="btnDropGpsPin" type="button" class="btn btn-outline btn-sm" title="Drop active pin at your device's live GPS location">📍 My GPS</button>
@@ -380,7 +381,15 @@
 
             <div id="pinModeBanner" class="pin-mode-banner">
               <span id="pinModeText">Pin-Drop Mode Active — tap map to drop pin.</span>
-              <div style="display:flex; gap:6px; align-items:center;">
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                <span id="boundaryAreaTools" style="display:none; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <label style="font-size:0.72rem; font-weight:700; display:inline-flex; align-items:center; gap:4px; margin:0;">
+                    DP Area (ha):
+                    <input type="number" id="dpAreaOverrideInput" step="0.01" min="0.01" placeholder="Auto" style="width:74px; padding:2px 5px; font-size:0.74rem; border-radius:4px; border:1px solid #94a3b8;" />
+                  </label>
+                  <button type="button" id="btnSaveBoundary" class="btn btn-primary btn-sm" style="padding:2px 9px; font-size:0.72rem;">💾 Save Boundary</button>
+                  <button type="button" id="btnResetBoundary" class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:0.72rem;" title="Restore original NSW Spatial Services boundary">↺ Reset NSW</button>
+                </span>
                 <button type="button" id="btnClearMeasure" class="btn btn-outline btn-sm" style="display:none; padding:2px 8px; font-size:0.72rem;">Clear Line</button>
                 <button type="button" id="btnExitPinMode" class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:0.72rem;">Done</button>
               </div>
@@ -1575,6 +1584,6 @@
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/consulting/app/app.js?v=30"></script>
+  <script type="module" src="/consulting/app/app.js?v=31"></script>
 </body>
 </html>

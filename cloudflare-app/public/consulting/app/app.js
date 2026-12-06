@@ -26,7 +26,7 @@ import {
   renderSprayCrossSectionSvg,
   renderTreatmentTrainSvg,
   renderWastewaterDetailPlanSvg,
-} from "./diagrams.js?v=30";
+} from "./diagrams.js?v=31";
 import {
   deleteOfflineDraft,
   deleteOfflinePhoto,
@@ -80,12 +80,17 @@ let wbCadastreLayer = null;
 let wbContoursLayer = null;
 let wbWaterLayer = null;
 let wbFootprintsLayer = null;
+let wbRotateHandleLayer = null;
+let wbBoundaryEditLayer = null;
 let wbPinsLayer = null;
 let wbMeasureLayer = null;
 let wbParcelBounds = null;
 let activeBasemap = localStorage.getItem("ftf_basemap") || "satellite";
 let measureModeActive = false;
 let measurePoints = [];
+let boundaryEditMode = false;
+let boundaryEditRings = null;
+let selectedRotPinIdx = null;
 const aerialBackdropCache = new Map();
 let pinMapPreviewSeq = 0;
 
@@ -1109,19 +1114,19 @@ async function captureAerialBackdropDataUrl(vp) {
   const arcgisProvider = {
     id: "esri_arcgis",
     label: "Powered by Esri (Esri, Maxar)",
-    maxZoom: 19,
+    maxZoom: 18,
     url: (z, x, y) => `/consulting/api/spatial/imagery/world_imagery/${z}/${y}/${x}`,
   };
   const nswPortalProvider = {
     id: "nsw_web_imagery",
     label: "NSW Spatial Services (CC BY 4.0)",
-    maxZoom: 20,
+    maxZoom: 19,
     url: (z, x, y) => `https://portal.spatial.nsw.gov.au/aid/tile/rest/services/NSWWebImagery/MapServer/tile/${z}/${y}/${x}`,
   };
   const nswSixProvider = {
     id: "nsw_six_aerial",
     label: "NSW Spatial Services (CC BY 4.0)",
-    maxZoom: 20,
+    maxZoom: 19,
     url: (z, x, y) => `https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/tile/${z}/${y}/${x}`,
   };
 
@@ -1416,38 +1421,44 @@ const MAP_BASEMAPS = {
     name: "Satellite",
     url: "/consulting/api/spatial/imagery/world_imagery/{z}/{y}/{x}",
     attribution: "Powered by Esri | Imagery &copy; Esri, Maxar | Cadastre &copy; State of NSW (DCS Spatial Services, CC BY 4.0)",
-    maxZoom: 19,
+    maxNativeZoom: 18,
+    maxZoom: 22,
   },
   hybrid: {
     name: "Hybrid",
     url: "/consulting/api/spatial/imagery/world_imagery/{z}/{y}/{x}",
     refUrl: "/consulting/api/spatial/imagery/world_boundaries/{z}/{y}/{x}",
     attribution: "Powered by Esri | Imagery &amp; Labels &copy; Esri, Maxar | Cadastre &copy; State of NSW (CC BY 4.0)",
-    maxZoom: 19,
+    maxNativeZoom: 18,
+    maxZoom: 22,
   },
   nsw_aerial: {
     name: "NSW Aerial",
     url: "https://portal.spatial.nsw.gov.au/aid/tile/rest/services/NSWWebImagery/MapServer/tile/{z}/{y}/{x}",
     attribution: "Aerial &amp; Cadastre &copy; State of NSW (DCS Spatial Services, CC BY 4.0)",
-    maxZoom: 20,
+    maxNativeZoom: 19,
+    maxZoom: 22,
   },
   topo: {
     name: "Topo",
     url: "/consulting/api/spatial/imagery/world_topo/{z}/{y}/{x}",
     attribution: "Powered by Esri | Topographic &copy; Esri | Cadastre &copy; State of NSW (CC BY 4.0)",
-    maxZoom: 19,
+    maxNativeZoom: 18,
+    maxZoom: 22,
   },
   terrain: {
     name: "Terrain",
     url: "https://tile.opentopomap.org/{z}/{x}/{y}.png",
     attribution: "Map data &copy; OpenStreetMap, SRTM | Style &copy; OpenTopoMap",
-    maxZoom: 17,
+    maxNativeZoom: 17,
+    maxZoom: 22,
   },
   street: {
     name: "Street",
     url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     attribution: "&copy; OpenStreetMap contributors | Cadastre &copy; NSW Spatial Services",
-    maxZoom: 19,
+    maxNativeZoom: 19,
+    maxZoom: 22,
   },
 };
 
@@ -1582,6 +1593,7 @@ function exitMapInteractiveModes() {
   const sel = document.getElementById("pinTypeSelect");
   if (sel) sel.value = "";
   if (measureModeActive) setMeasureMode(false);
+  if (boundaryEditMode) setBoundaryEditMode(false);
   updatePinModeUi();
 }
 
@@ -1591,16 +1603,22 @@ function updatePinModeUi() {
   const banner = document.getElementById("pinModeBanner");
   const txt = document.getElementById("pinModeText");
   const clrBtn = document.getElementById("btnClearMeasure");
+  const bTools = document.getElementById("boundaryAreaTools");
   const val = sel?.value || "";
 
   if (mapEl) {
-    mapEl.classList.toggle("pin-mode", Boolean(val) && !measureModeActive);
+    mapEl.classList.toggle("pin-mode", Boolean(val) && !measureModeActive && !boundaryEditMode);
     mapEl.classList.toggle("measure-mode", measureModeActive);
   }
-  if (banner) banner.classList.toggle("active", Boolean(val) || measureModeActive);
+  if (banner) banner.classList.toggle("active", Boolean(val) || measureModeActive || boundaryEditMode);
   if (clrBtn) clrBtn.style.display = measureModeActive ? "inline-flex" : "none";
+  if (bTools) bTools.style.display = boundaryEditMode ? "inline-flex" : "none";
   if (txt) {
-    if (measureModeActive) {
+    if (boundaryEditMode) {
+      const areaM2 = boundaryEditRings ? computeRingsAreaM2(boundaryEditRings) : Number(spatial?.parcel_area_m2 || 0);
+      const areaHa = areaM2 / 10000;
+      txt.textContent = `Edit Boundary Mode · Live Area: ${areaHa.toFixed(2)} ha (${Math.round(areaM2).toLocaleString("en-AU")} m²) — Drag amber corners, drag + midpoints to add corner, right-click corner to delete.`;
+    } else if (measureModeActive) {
       const totalM = computeMeasureTotalMeters();
       txt.textContent = measurePoints.length
         ? `Measure Mode: ${measurePoints.length} point(s) · Total Distance = ${totalM.toFixed(1)} m — click to add vertices.`
@@ -1645,10 +1663,18 @@ function setBasemap(key) {
       wbMap.removeLayer(wbBaseRefLayer);
       wbBaseRefLayer = null;
     }
-    wbBaseLayer = L.tileLayer(cfg.url, { attribution: cfg.attribution, maxZoom: cfg.maxZoom }).addTo(wbMap);
+    wbBaseLayer = L.tileLayer(cfg.url, {
+      attribution: cfg.attribution,
+      maxNativeZoom: cfg.maxNativeZoom || 18,
+      maxZoom: cfg.maxZoom || 22,
+    }).addTo(wbMap);
     wbBaseLayer.bringToBack();
     if (cfg.refUrl) {
-      wbBaseRefLayer = L.tileLayer(cfg.refUrl, { maxZoom: cfg.maxZoom, opacity: 0.92 }).addTo(wbMap);
+      wbBaseRefLayer = L.tileLayer(cfg.refUrl, {
+        maxNativeZoom: cfg.maxNativeZoom || 18,
+        maxZoom: cfg.maxZoom || 22,
+        opacity: 0.92,
+      }).addTo(wbMap);
     }
     renderContoursOnMap();
   }
@@ -1720,8 +1746,245 @@ function setMeasureMode(on) {
   updatePinModeUi();
 }
 
+// ============================================================================
+// INTERACTIVE PROPERTY BOUNDARY EDITOR (DRAG CORNERS, ADD/DELETE VERTICES, LIVE AREA)
+// ============================================================================
+function computeRingsAreaM2(rings) {
+  let total = 0;
+  for (const ring of rings || []) {
+    if (!ring || ring.length < 3) continue;
+    const pts = ring.map(([lon, lat]) => wgs84ToMga56(lon, lat));
+    let s = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [x1, y1] = pts[i];
+      const [x2, y2] = pts[(i + 1) % pts.length];
+      s += x1 * y2 - x2 * y1;
+    }
+    total += Math.abs(s) / 2;
+  }
+  return total;
+}
+
+function extractEditableOuterRings(parcelGeoJson) {
+  const geom = parcelGeoJson?.geometry;
+  if (!geom) return [];
+  const cleanRing = (ring) => {
+    const copy = ring.map(([lon, lat]) => [Number(lon), Number(lat)]);
+    if (copy.length > 1) {
+      const f = copy[0], l = copy[copy.length - 1];
+      if (Math.abs(f[0] - l[0]) < 1e-9 && Math.abs(f[1] - l[1]) < 1e-9) copy.pop();
+    }
+    return copy;
+  };
+  if (geom.type === "Polygon" && geom.coordinates?.length) {
+    return [cleanRing(geom.coordinates[0])];
+  }
+  if (geom.type === "MultiPolygon" && geom.coordinates?.length) {
+    return geom.coordinates.map((poly) => cleanRing(poly[0])).filter((r) => r.length >= 3);
+  }
+  return [];
+}
+
+function buildGeoJsonFromOuterRings(rings, prevFeature) {
+  const closed = rings
+    .filter((r) => r.length >= 3)
+    .map((r) => [...r.map(([lo, la]) => [Number(lo.toFixed(7)), Number(la.toFixed(7))]), [Number(r[0][0].toFixed(7)), Number(r[0][1].toFixed(7))]]);
+  const geometry =
+    closed.length === 1
+      ? { type: "Polygon", coordinates: [closed[0]] }
+      : { type: "MultiPolygon", coordinates: closed.map((c) => [c]) };
+  return {
+    type: "Feature",
+    properties: { ...(prevFeature?.properties || {}), boundary_edited: true },
+    geometry,
+  };
+}
+
+function renderBoundaryEditorOverlay() {
+  if (!wbBoundaryEditLayer || !wbMap) return;
+  wbBoundaryEditLayer.clearLayers();
+  if (!boundaryEditMode || !boundaryEditRings?.length) return;
+
+  // Draw live editable dashed amber polygon(s)
+  boundaryEditRings.forEach((ring, rIdx) => {
+    const latlngs = ring.map(([lon, lat]) => [lat, lon]);
+    const livePoly = L.polygon(latlngs, {
+      color: "#facc15",
+      weight: 3,
+      dashArray: "7,4",
+      fillColor: "#facc15",
+      fillOpacity: 0.14,
+      interactive: false,
+    }).addTo(wbBoundaryEditLayer);
+
+    // Midpoint "+" handles to insert new corner vertices
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i];
+      const b = ring[(i + 1) % ring.length];
+      const midLon = (a[0] + b[0]) / 2;
+      const midLat = (a[1] + b[1]) / 2;
+      const midMarker = L.marker([midLat, midLon], {
+        draggable: true,
+        icon: L.divIcon({
+          className: "leaflet-custom-pin",
+          html: `<div title="Drag to insert new boundary corner" style="width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,0.88);border:1.5px solid #d97706;color:#b45309;font-size:10px;font-weight:900;line-height:9px;text-align:center;cursor:copy;box-shadow:0 1px 3px rgba(0,0,0,0.4);">+</div>`,
+          iconSize: [12, 12],
+          iconAnchor: [6, 6],
+        }),
+      }).addTo(wbBoundaryEditLayer);
+      midMarker.on("dragend", () => {
+        const pos = midMarker.getLatLng();
+        ring.splice(i + 1, 0, [pos.lng, pos.lat]);
+        renderBoundaryEditorOverlay();
+        updatePinModeUi();
+      });
+    }
+
+    // Draggable corner vertex handles (right-click to delete)
+    ring.forEach(([lon, lat], vIdx) => {
+      const vMarker = L.marker([lat, lon], {
+        draggable: true,
+        icon: L.divIcon({
+          className: "leaflet-custom-pin",
+          html: `<div title="Drag corner to adjust boundary · Right-click to remove corner" style="width:13px;height:13px;border-radius:2px;background:#facc15;border:2px solid #0f172a;cursor:move;box-shadow:0 1px 4px rgba(0,0,0,0.55);"></div>`,
+          iconSize: [13, 13],
+          iconAnchor: [6.5, 6.5],
+        }),
+      }).addTo(wbBoundaryEditLayer);
+
+      vMarker.on("drag", () => {
+        const pos = vMarker.getLatLng();
+        ring[vIdx] = [pos.lng, pos.lat];
+        livePoly.setLatLngs(ring.map(([lo, la]) => [la, lo]));
+        const areaM2 = computeRingsAreaM2(boundaryEditRings);
+        const txt = document.getElementById("pinModeText");
+        if (txt) {
+          txt.textContent = `Edit Boundary Mode · Live Area: ${(areaM2 / 10000).toFixed(2)} ha (${Math.round(areaM2).toLocaleString("en-AU")} m²) — Drag amber corners · Click Save Boundary when finished.`;
+        }
+      });
+      vMarker.on("dragend", () => {
+        const pos = vMarker.getLatLng();
+        ring[vIdx] = [pos.lng, pos.lat];
+        renderBoundaryEditorOverlay();
+        updatePinModeUi();
+      });
+      vMarker.on("contextmenu", (ev) => {
+        L.DomEvent.stopPropagation(ev);
+        if (ring.length <= 3) {
+          showToast("A property boundary must have at least 3 corners.", "warn", 2200);
+          return;
+        }
+        ring.splice(vIdx, 1);
+        renderBoundaryEditorOverlay();
+        updatePinModeUi();
+      });
+    });
+  });
+}
+
+function setBoundaryEditMode(on) {
+  if (on && !spatial?.parcel_geojson) {
+    showToast("Fetch Live NSW Cadastre first before editing the property boundary.", "warn", 2800);
+    return;
+  }
+  boundaryEditMode = Boolean(on);
+  const btn = document.getElementById("btnEditBoundary");
+  if (btn) {
+    btn.classList.toggle("btn-accent", boundaryEditMode);
+    btn.classList.toggle("btn-outline", !boundaryEditMode);
+  }
+  if (boundaryEditMode) {
+    const sel = document.getElementById("pinTypeSelect");
+    if (sel) sel.value = "";
+    if (measureModeActive) setMeasureMode(false);
+    if (!spatial.original_parcel_geojson) {
+      spatial.original_parcel_geojson = JSON.parse(JSON.stringify(spatial.parcel_geojson));
+      spatial.original_parcel_area_m2 = spatial.parcel_area_m2;
+      spatial.original_parcel_area_ha = spatial.parcel_area_ha;
+    }
+    boundaryEditRings = extractEditableOuterRings(spatial.parcel_geojson);
+    const dpInput = document.getElementById("dpAreaOverrideInput");
+    if (dpInput) {
+      dpInput.value = spatial.dp_area_override_ha ? String(spatial.dp_area_override_ha) : "";
+      dpInput.placeholder = `${(computeRingsAreaM2(boundaryEditRings) / 10000).toFixed(2)}`;
+    }
+    renderBoundaryEditorOverlay();
+  } else {
+    boundaryEditRings = null;
+    if (wbBoundaryEditLayer) wbBoundaryEditLayer.clearLayers();
+  }
+  updatePinModeUi();
+}
+
+function saveEditedBoundary() {
+  if (!spatial || !boundaryEditRings?.length) return;
+  const newGeoJson = buildGeoJsonFromOuterRings(boundaryEditRings, spatial.parcel_geojson);
+  const calcM2 = computeRingsAreaM2(boundaryEditRings);
+  const dpOverrideRaw = Number(document.getElementById("dpAreaOverrideInput")?.value || 0);
+  const finalM2 = dpOverrideRaw > 0 ? Math.round(dpOverrideRaw * 10000) : Math.round(calcM2);
+  const finalHa = Number((finalM2 / 10000).toFixed(2));
+
+  // Recalculate centroid from edited outer rings
+  const allPts = boundaryEditRings.flat();
+  const cLon = allPts.reduce((s, p) => s + p[0], 0) / allPts.length;
+  const cLat = allPts.reduce((s, p) => s + p[1], 0) / allPts.length;
+  const [cE, cN] = wgs84ToMga56(cLon, cLat);
+
+  spatial.parcel_geojson = newGeoJson;
+  spatial.parcel_area_m2 = finalM2;
+  spatial.parcel_area_ha = finalHa;
+  spatial.dp_area_override_ha = dpOverrideRaw > 0 ? dpOverrideRaw : null;
+  spatial.centroid_lon = Number(cLon.toFixed(6));
+  spatial.centroid_lat = Number(cLat.toFixed(6));
+  spatial.centroid_easting_mga56 = Math.round(cE * 10) / 10;
+  spatial.centroid_northing_mga56 = Math.round(cN * 10) / 10;
+  spatial.boundary_edited = true;
+
+  if (assessment && !assessment.is_multiple_occupancy) {
+    assessment.block_size_m2 = finalM2;
+    const fBlock = document.getElementById("fBlockM2");
+    if (fBlock) fBlock.value = String(finalM2);
+  }
+
+  setBoundaryEditMode(false);
+  aerialBackdropCache.clear();
+  renderSpatialOnMap({ preserveView: true });
+  recalculateAndRender();
+  markDirty();
+  if (typeof saveActiveJobToD1 === "function" && activeJobId && navigator.onLine) {
+    saveActiveJobToD1().catch(() => {});
+  }
+  showToast(`Saved edited DP boundary (${finalHa} ha / ${finalM2.toLocaleString("en-AU")} m²) & updated all plans.`, "pass", 3600);
+}
+
+function resetBoundaryToNsw() {
+  if (!spatial?.original_parcel_geojson) {
+    showToast("Boundary is already using the original NSW Spatial Services polygon.", "info", 2400);
+    return;
+  }
+  spatial.parcel_geojson = JSON.parse(JSON.stringify(spatial.original_parcel_geojson));
+  spatial.parcel_area_m2 = spatial.original_parcel_area_m2 ?? Math.round(computeRingsAreaM2(extractEditableOuterRings(spatial.parcel_geojson)));
+  spatial.parcel_area_ha = spatial.original_parcel_area_ha ?? Number((spatial.parcel_area_m2 / 10000).toFixed(2));
+  spatial.dp_area_override_ha = null;
+  spatial.boundary_edited = false;
+  if (assessment && !assessment.is_multiple_occupancy && spatial.parcel_area_m2) {
+    assessment.block_size_m2 = Math.round(spatial.parcel_area_m2);
+    const fBlock = document.getElementById("fBlockM2");
+    if (fBlock) fBlock.value = String(assessment.block_size_m2);
+  }
+  setBoundaryEditMode(false);
+  aerialBackdropCache.clear();
+  renderSpatialOnMap({ preserveView: true });
+  recalculateAndRender();
+  markDirty();
+  showToast(`Restored original NSW cadastre boundary (${spatial.parcel_area_ha} ha).`, "info", 2800);
+}
+
 document.getElementById("pinTypeSelect")?.addEventListener("change", updatePinModeUi);
 document.getElementById("btnExitPinMode")?.addEventListener("click", exitMapInteractiveModes);
+document.getElementById("btnEditBoundary")?.addEventListener("click", () => setBoundaryEditMode(!boundaryEditMode));
+document.getElementById("btnSaveBoundary")?.addEventListener("click", saveEditedBoundary);
+document.getElementById("btnResetBoundary")?.addEventListener("click", resetBoundaryToNsw);
 document.getElementById("btnMapMeasure")?.addEventListener("click", () => setMeasureMode(!measureModeActive));
 document.getElementById("btnClearMeasure")?.addEventListener("click", () => {
   measurePoints = [];
@@ -1803,12 +2066,14 @@ document.getElementById("btnDropGpsPin")?.addEventListener("click", () => {
 
 function initWbMap() {
   if (wbMap) return;
-  wbMap = L.map("wbMap", { maxZoom: 20 }).setView([-28.58, 153.18], 13);
+  wbMap = L.map("wbMap", { maxZoom: 22 }).setView([-28.58, 153.18], 13);
   setBasemap(activeBasemap);
   wbCadastreLayer = L.layerGroup().addTo(wbMap);
   wbContoursLayer = L.layerGroup().addTo(wbMap);
   wbWaterLayer = L.layerGroup().addTo(wbMap);
   wbFootprintsLayer = L.layerGroup().addTo(wbMap);
+  wbRotateHandleLayer = L.layerGroup().addTo(wbMap);
+  wbBoundaryEditLayer = L.layerGroup().addTo(wbMap);
   wbPinsLayer = L.layerGroup().addTo(wbMap);
   wbMeasureLayer = L.layerGroup().addTo(wbMap);
 
@@ -1827,6 +2092,7 @@ function initWbMap() {
   });
 
   wbMap.on("click", (ev) => {
+    if (boundaryEditMode) return;
     if (locatePropertyMode) {
       const { lat, lng } = ev.latlng;
       setLocatePropertyMode(false);
@@ -1874,22 +2140,202 @@ function getFootprintDimsForPin(pin) {
   return lM > 0 && wM > 0 ? { lM, wM } : null;
 }
 
-function buildRotatedFootprintLatLngs(lat, lng, lM, wM, rotDeg = 0) {
+function rotateLocalToLatLng(lat, lng, dxM, dyScreenM, rotDeg = 0) {
   const mPerDegLat = 111132;
   const mPerDegLon = 111320 * Math.cos((lat * Math.PI) / 180);
   const rad = (Number(rotDeg || 0) * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
+  // Matches SVG clockwise screen rotation: +dxM = East, +dyScreenM = South (so -dyScreenM = North / Upslope)
+  const rx = dxM * cos - dyScreenM * sin;
+  const ry = dxM * sin + dyScreenM * cos;
+  return [lat - ry / mPerDegLat, lng + rx / mPerDegLon];
+}
+
+function buildRotatedFootprintLatLngs(lat, lng, lM, wM, rotDeg = 0, offsetYScreenM = 0, offsetXM = 0) {
   const corners = [
-    [-lM / 2, -wM / 2],
-    [lM / 2, -wM / 2],
-    [lM / 2, wM / 2],
-    [-lM / 2, wM / 2],
+    [offsetXM - lM / 2, offsetYScreenM - wM / 2],
+    [offsetXM + lM / 2, offsetYScreenM - wM / 2],
+    [offsetXM + lM / 2, offsetYScreenM + wM / 2],
+    [offsetXM - lM / 2, offsetYScreenM + wM / 2],
   ];
-  return corners.map(([dx, dy]) => {
-    const rx = dx * cos - dy * sin;
-    const ry = dx * sin + dy * cos;
-    return [lat + ry / mPerDegLat, lng + rx / mPerDegLon];
+  return corners.map(([dx, dy]) => rotateLocalToLatLng(lat, lng, dx, dy, rotDeg));
+}
+
+/** Computes the exact clockwise screen rotation angle (0..360°) of the nearest NSW elevation contour segment. */
+function computeNearestContourAngleDeg(lat, lng) {
+  const contours = spatial?.contours_geojson || [];
+  if (!contours.length) return null;
+  const mPerDegLat = 111132;
+  const mPerDegLon = 111320 * Math.cos((lat * Math.PI) / 180);
+  let best = null;
+  for (const cf of contours) {
+    const geom = cf?.geometry;
+    if (!geom) continue;
+    const lines = geom.type === "LineString" ? [geom.coordinates] : geom.type === "MultiLineString" ? geom.coordinates : [];
+    for (const line of lines) {
+      for (let i = 0; i < line.length - 1; i++) {
+        const [x1, y1] = line[i];
+        const [x2, y2] = line[i + 1];
+        const ax = (x1 - lng) * mPerDegLon;
+        const ay = (y1 - lat) * mPerDegLat;
+        const bx = (x2 - lng) * mPerDegLon;
+        const by = (y2 - lat) * mPerDegLat;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const len2 = dx * dx + dy * dy;
+        if (len2 < 0.5) continue;
+        const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2));
+        const dM = Math.hypot(ax + t * dx, ay + t * dy);
+        if (!best || dM < best.dM) {
+          // Convert geographic (+East, +North) to SVG screen (+East, +South -> -dy)
+          let deg = (Math.atan2(-dy, dx) * 180) / Math.PI;
+          deg = ((deg % 360) + 360) % 360;
+          if (deg >= 180) deg -= 180; // prefer clean 0..179° (user can Flip 180° for upslope catch drain)
+          best = { dM, deg: Math.round(deg) };
+        }
+      }
+    }
+  }
+  return best ? best.deg : null;
+}
+
+/** Draws true to-scale individual parallel ETA beds + upslope catch drain + individual reed bed cells + live rotation handle on Leaflet. */
+function renderFootprintsOnMap(opts = {}) {
+  if (!wbFootprintsLayer || !wbMap) return;
+  wbFootprintsLayer.clearLayers();
+  if (wbRotateHandleLayer && !opts.keepHandle) wbRotateHandleLayer.clearLayers();
+  const pins = assessment?.field_pins || [];
+  const isEtaLaa = (assessment?.land_application_type || "eta_beds") === "eta_beds";
+  const reedBedPins = pins.filter((x) => x.feature_type === "reed_bed");
+  const totalModelRb = Math.max(1, Number(lastModel?.recommended_reed_bed_count || 1));
+
+  pins.forEach((p, idx) => {
+    const ll = getPinLatLng(p);
+    if (!ll) return;
+    const [lat, lng] = ll;
+    const spec = PIN_FEATURE_SPECS[p.feature_type] || PIN_FEATURE_SPECS.custom;
+    const rot = Number(p.rotation_deg || 0);
+    let handleOffsetM = 0;
+
+    if ((p.feature_type === "eta_bed" || p.feature_type === "reserve_laa") && lastModel && isEtaLaa) {
+      const tr = lastModel.trench_layout || {};
+      const nBeds = Math.max(1, Number(tr.number_of_trenches || 1));
+      const bLen = Number(p.length_m || tr.trench_length_m || 12);
+      const bWid = Number(p.width_m || tr.trench_width_m || 2.0);
+      const bSep = Number(tr.trench_separation_m || 2.0);
+      const envW = nBeds * bWid + (nBeds - 1) * bSep;
+      const isRes = p.feature_type === "reserve_laa";
+      const col = isRes ? "#facc15" : "#ef4444";
+      for (let b = 0; b < nBeds; b++) {
+        const yOff = -envW / 2 + b * (bWid + bSep) + bWid / 2;
+        L.polygon(buildRotatedFootprintLatLngs(lat, lng, bLen, bWid, rot, yOff), {
+          color: isRes ? "#fde047" : "#fecaca",
+          weight: 1.8,
+          dashArray: isRes ? "5,4" : undefined,
+          fillColor: col,
+          fillOpacity: isRes ? 0.24 : 0.42,
+          interactive: false,
+        }).addTo(wbFootprintsLayer);
+        if (!isRes) {
+          L.polyline(
+            [rotateLocalToLatLng(lat, lng, -bLen / 2 + 0.5, yOff, rot), rotateLocalToLatLng(lat, lng, bLen / 2 - 0.5, yOff, rot)],
+            { color: "#fef08a", weight: 1.2, dashArray: "4,3", interactive: false },
+          ).addTo(wbFootprintsLayer);
+        }
+      }
+      if (!isRes) {
+        // Upslope Catch Drain line (cyan dashed) — visually shows which side is upslope!
+        const swaleY = -envW / 2 - 2.2;
+        L.polyline(
+          [rotateLocalToLatLng(lat, lng, -bLen / 2 - 2.2, swaleY, rot), rotateLocalToLatLng(lat, lng, bLen / 2 + 2.2, swaleY, rot)],
+          { color: "#38bdf8", weight: 2.5, dashArray: "6,4", interactive: false },
+        ).addTo(wbFootprintsLayer);
+      }
+      handleOffsetM = bLen / 2 + 4.5;
+    } else if (p.feature_type === "reed_bed" && lastModel && (lastModel.recommended_reed_bed_count || 0) > 0) {
+      const d = lastModel.recommended_reed_bed_dims || { length_m: 3.0, width_m: 2.4 };
+      const cL = Number(p.length_m || d.length_m || 3.0);
+      const cW = Number(p.width_m || d.width_m || 2.4);
+      const mPerDegLat = 111132;
+      const mPerDegLon = 111320 * Math.cos((lat * Math.PI) / 180);
+      const localNeighbors = reedBedPins.filter((other) => {
+        if (other === p) return false;
+        const oll = getPinLatLng(other);
+        return oll && Math.hypot((oll[1] - lng) * mPerDegLon, (oll[0] - lat) * mPerDegLat) <= 25;
+      }).length;
+      const nCells = Math.max(1, Math.round(totalModelRb / (localNeighbors + 1)));
+      const gap = 0.45;
+      const totL = nCells * cL + (nCells - 1) * gap;
+      for (let c = 0; c < nCells; c++) {
+        const xOff = -totL / 2 + c * (cL + gap) + cL / 2;
+        L.polygon(buildRotatedFootprintLatLngs(lat, lng, cL, cW, rot, 0, xOff), {
+          color: "#86efac",
+          weight: 1.8,
+          fillColor: "#16a34a",
+          fillOpacity: 0.48,
+          interactive: false,
+        }).addTo(wbFootprintsLayer);
+      }
+      handleOffsetM = totL / 2 + 3.5;
+    } else {
+      const fp = getFootprintDimsForPin(p);
+      if (fp) {
+        L.polygon(buildRotatedFootprintLatLngs(lat, lng, fp.lM, fp.wM, rot), {
+          color: spec.color,
+          weight: 2,
+          dashArray: p.feature_type === "reserve_laa" ? "5,4" : undefined,
+          fillColor: spec.color,
+          fillOpacity: 0.28,
+          interactive: false,
+        }).addTo(wbFootprintsLayer);
+        if (["eta_bed", "reserve_laa", "reed_bed"].includes(p.feature_type)) {
+          handleOffsetM = fp.lM / 2 + 4;
+        }
+      }
+    }
+
+    // Live draggable CAD rotation handle for the selected rotatable wastewater pin!
+    if (
+      !opts.keepHandle &&
+      wbRotateHandleLayer &&
+      selectedRotPinIdx === idx &&
+      handleOffsetM > 0 &&
+      ["eta_bed", "reserve_laa", "reed_bed"].includes(p.feature_type)
+    ) {
+      const hLatLng = rotateLocalToLatLng(lat, lng, handleOffsetM, 0, rot);
+      const tetherLine = L.polyline([[lat, lng], hLatLng], { color: "#facc15", weight: 1.8, dashArray: "4,3", interactive: false }).addTo(wbRotateHandleLayer);
+      const rHandle = L.marker(hLatLng, {
+        draggable: true,
+        zIndexOffset: 900,
+        icon: L.divIcon({
+          className: "leaflet-custom-pin",
+          html: `<div title="Drag in a circle to rotate bed along the contour line (${Math.round(rot)}°)" style="width:20px;height:20px;border-radius:50%;background:#facc15;border:2px solid #0f172a;color:#0f172a;font-size:12px;font-weight:900;line-height:16px;text-align:center;cursor:grab;box-shadow:0 2px 6px rgba(0,0,0,0.5);">↻</div>`,
+          iconSize: [20, 20],
+          iconAnchor: [10, 10],
+        }),
+      }).addTo(wbRotateHandleLayer);
+
+      const mPerDegLat = 111132;
+      const mPerDegLon = 111320 * Math.cos((lat * Math.PI) / 180);
+      rHandle.on("drag", () => {
+        const pos = rHandle.getLatLng();
+        tetherLine.setLatLngs([[lat, lng], [pos.lat, pos.lng]]);
+        const dxM = (pos.lng - lng) * mPerDegLon;
+        const dyScreenM = -(pos.lat - lat) * mPerDegLat;
+        let deg = (Math.atan2(dyScreenM, dxM) * 180) / Math.PI;
+        deg = Math.round(((deg % 360) + 360) % 360);
+        p.rotation_deg = deg;
+        const readout = document.getElementById("mapMeasureReadout");
+        if (readout) readout.textContent = `Rotating ${p.label}: ${deg}° (align blue catch drain upslope along contour)`;
+        renderFootprintsOnMap({ keepHandle: true });
+      });
+      rHandle.on("dragend", () => {
+        renderFootprintsOnMap();
+        syncStateFromForm();
+        showToast(`Rotated "${p.label}" to ${Math.round(p.rotation_deg || 0)}° — updated CAD plans.`, "pass", 2000);
+      });
+    }
   });
 }
 
@@ -1898,6 +2344,8 @@ function buildPinEditorPopupHtml(pin, idx) {
     .map(([k, spec]) => `<option value="${k}" ${k === pin.feature_type ? "selected" : ""}>${escHtml(spec.label)}</option>`)
     .join("");
   const fp = getFootprintDimsForPin(pin);
+  const rotVal = Math.round(((Number(pin.rotation_deg || 0) % 360) + 360) % 360);
+  const isRotatable = Boolean(fp) || ["eta_bed", "reserve_laa", "reed_bed"].includes(pin.feature_type);
   return `
     <div class="ftf-pin-popup" data-pin-popup-idx="${idx}">
       <div style="display:flex; align-items:center; gap:7px; margin-bottom:4px;">
@@ -1908,8 +2356,28 @@ function buildPinEditorPopupHtml(pin, idx) {
       <input type="text" class="pp-label" value="${escHtml(pin.label)}" />
       <label>Feature Type</label>
       <select class="pp-type">${typeOpts}</select>
-      ${fp ? `<label>Footprint Orientation (${fp.lM.toFixed(1)} m × ${fp.wM.toFixed(1)} m · Rotation °)</label>
-      <input type="range" class="pp-rot" min="0" max="180" step="5" value="${Number(pin.rotation_deg || 0)}" />` : ""}
+      ${isRotatable ? `
+        <div style="margin-top:6px; padding:6px; border-radius:6px; background:#f1f5f9; border:1px solid #cbd5e1;">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.74rem; font-weight:700; color:#0f172a;">
+            <span>Rotation along Contour</span>
+            <span class="pp-rot-val">${rotVal}°</span>
+          </div>
+          <input type="range" class="pp-rot" min="0" max="359" step="1" value="${rotVal}" style="width:100%; margin:4px 0;" />
+          <div style="display:flex; gap:4px; margin-top:3px;">
+            <button type="button" class="btn btn-outline btn-sm pp-snap-contour" style="flex:1; padding:2px 6px; font-size:0.7rem;" title="Align bed parallel to nearest NSW elevation contour">🧭 Snap to Contour</button>
+            <button type="button" class="btn btn-outline btn-sm pp-flip-180" style="padding:2px 6px; font-size:0.7rem;" title="Flip upslope catch drain 180°">⇄ Flip 180°</button>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-top:5px;">
+            <div>
+              <label style="font-size:0.68rem;">Length (m)</label>
+              <input type="number" class="pp-len" step="0.1" min="0.5" placeholder="${fp ? fp.lM.toFixed(1) : "Auto"}" value="${pin.length_m ? Number(pin.length_m) : ""}" style="width:100%; padding:2px 4px; font-size:0.74rem;" />
+            </div>
+            <div>
+              <label style="font-size:0.68rem;">Width (m)</label>
+              <input type="number" class="pp-wid" step="0.1" min="0.5" placeholder="${fp ? fp.wM.toFixed(1) : "Auto"}" value="${pin.width_m ? Number(pin.width_m) : ""}" style="width:100%; padding:2px 4px; font-size:0.74rem;" />
+            </div>
+          </div>
+        </div>` : ""}
       <div style="margin-top:6px; font-size:0.7rem; color:#64748b; font-family:monospace;">
         MGA56: E ${Math.round(pin.easting_mga56 || 0)} · N ${Math.round(pin.northing_mga56 || 0)}<br/>
         Lat/Lng: ${Number(pin.latitude || 0).toFixed(5)}, ${Number(pin.longitude || 0).toFixed(5)}
@@ -1934,27 +2402,14 @@ function renderMapPins() {
   const showLabels = Boolean(document.getElementById("chkLayerLabels")?.checked);
   const markerMap = new Map();
 
+  // Render true to-scale individual ETA beds, upslope catch drain, reed bed cells & active CAD rotation handle
+  renderFootprintsOnMap();
+
   pins.forEach((p, idx) => {
     const ll = getPinLatLng(p);
     if (!ll) return;
     const [lat, lng] = ll;
     const spec = PIN_FEATURE_SPECS[p.feature_type] || PIN_FEATURE_SPECS.custom;
-
-    // Scaled real-world design footprint polygon on map (when Footprints layer enabled)
-    if (wbFootprintsLayer) {
-      const fp = getFootprintDimsForPin(p);
-      if (fp) {
-        const polyPts = buildRotatedFootprintLatLngs(lat, lng, fp.lM, fp.wM, p.rotation_deg || 0);
-        L.polygon(polyPts, {
-          color: spec.color,
-          weight: 2,
-          dashArray: p.feature_type === "reserve_laa" ? "5,4" : undefined,
-          fillColor: spec.color,
-          fillOpacity: 0.22,
-          interactive: false,
-        }).addTo(wbFootprintsLayer);
-      }
-    }
 
     const iconHtml = `
       <div class="ftf-map-pin-wrap${showLabels ? "" : " hide-lbl"}">
@@ -1973,43 +2428,60 @@ function renderMapPins() {
       }),
     }).addTo(wbPinsLayer);
 
-    marker.bindPopup(() => buildPinEditorPopupHtml(assessment.field_pins[idx], idx), { maxWidth: 270 });
+    marker.bindPopup(() => buildPinEditorPopupHtml(assessment.field_pins[idx], idx), { maxWidth: 280 });
     marker.on("popupopen", (ev) => {
+      selectedRotPinIdx = idx;
+      renderFootprintsOnMap();
       const root = ev.popup.getElement();
       if (!root) return;
+      const rotSlider = root.querySelector(".pp-rot");
+      const rotReadout = root.querySelector(".pp-rot-val");
+      const applyLiveRot = (deg) => {
+        const curPin = assessment.field_pins[idx];
+        if (!curPin) return;
+        const norm = Math.round(((Number(deg) % 360) + 360) % 360);
+        curPin.rotation_deg = norm;
+        if (rotSlider) rotSlider.value = String(norm);
+        if (rotReadout) rotReadout.textContent = `${norm}°`;
+        renderFootprintsOnMap();
+        renderEmbeddedDrawingsPreview();
+      };
       root.querySelector(".pp-save")?.addEventListener("click", () => {
         const curPin = assessment.field_pins[idx];
         if (!curPin) return;
         const nextLbl = root.querySelector(".pp-label")?.value.trim();
         const nextType = root.querySelector(".pp-type")?.value;
-        const nextRot = root.querySelector(".pp-rot")?.value;
+        const nextRot = rotSlider?.value;
+        const nextLen = root.querySelector(".pp-len")?.value;
+        const nextWid = root.querySelector(".pp-wid")?.value;
         if (nextLbl) curPin.label = nextLbl;
         if (nextType) curPin.feature_type = nextType;
         if (nextRot != null) curPin.rotation_deg = Number(nextRot);
+        curPin.length_m = nextLen ? Number(nextLen) : null;
+        curPin.width_m = nextWid ? Number(nextWid) : null;
         marker.closePopup();
         recomputePinLocalCoords();
         renderMapPins();
         syncStateFromForm();
         showToast(`Updated pin "${curPin.label}".`, "pass", 2000);
       });
-      root.querySelector(".pp-rot")?.addEventListener("input", (e) => {
+      rotSlider?.addEventListener("input", (e) => applyLiveRot(e.target.value));
+      root.querySelector(".pp-snap-contour")?.addEventListener("click", () => {
+        const curPin = assessment.field_pins[idx];
+        const cll = curPin ? getPinLatLng(curPin) : null;
+        if (!cll) return;
+        const contourDeg = computeNearestContourAngleDeg(cll[0], cll[1]);
+        if (contourDeg == null) {
+          showToast("No NSW elevation contours loaded near this pin.", "warn", 2400);
+          return;
+        }
+        applyLiveRot(contourDeg);
+        showToast(`Aligned "${curPin.label}" parallel to contour (${contourDeg}°). Tap Flip 180° if catch drain is downhill.`, "pass", 3000);
+      });
+      root.querySelector(".pp-flip-180")?.addEventListener("click", () => {
         const curPin = assessment.field_pins[idx];
         if (!curPin) return;
-        curPin.rotation_deg = Number(e.target.value);
-        // Live-update footprint rotation without closing popup
-        if (wbFootprintsLayer) {
-          wbFootprintsLayer.clearLayers();
-          (assessment.field_pins || []).forEach((fpPin) => {
-            const fll = getPinLatLng(fpPin);
-            const fdims = getFootprintDimsForPin(fpPin);
-            const fspec = PIN_FEATURE_SPECS[fpPin.feature_type] || PIN_FEATURE_SPECS.custom;
-            if (fll && fdims) {
-              L.polygon(buildRotatedFootprintLatLngs(fll[0], fll[1], fdims.lM, fdims.wM, fpPin.rotation_deg || 0), {
-                color: fspec.color, weight: 2, dashArray: fpPin.feature_type === "reserve_laa" ? "5,4" : undefined, fillColor: fspec.color, fillOpacity: 0.22, interactive: false,
-              }).addTo(wbFootprintsLayer);
-            }
-          });
-        }
+        applyLiveRot((Number(curPin.rotation_deg || 0) + 180) % 360);
       });
       root.querySelector(".pp-dup")?.addEventListener("click", () => {
         const curPin = assessment.field_pins[idx];
@@ -2190,7 +2662,7 @@ function renderMapPins() {
   });
 }
 
-function renderSpatialOnMap() {
+function renderSpatialOnMap(opts = {}) {
   initWbMap();
   wbCadastreLayer.clearLayers();
   wbContoursLayer.clearLayers();
@@ -2205,7 +2677,7 @@ function renderSpatialOnMap() {
 
   box.innerHTML = `
     <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
-      <span class="badge badge-info">${spatial.lot_id_string} (${spatial.parcel_area_ha} ha)</span>
+      <span class="badge badge-info">${spatial.lot_id_string} (${spatial.parcel_area_ha} ha${spatial.boundary_edited ? " · DP Edited" : ""})</span>
       ${spatial.locality_suburb ? `<span class="badge badge-info">${spatial.locality_suburb}${spatial.lga_name ? ` · ${spatial.lga_name}` : ""}</span>` : ""}
       <span class="badge badge-info">Zone: ${(spatial.land_zoning || []).join(", ") || "Verify"}</span>
       ${spatial.min_lot_size?.length ? `<span class="badge badge-info">MLS: ${spatial.min_lot_size[0]}</span>` : ""}
@@ -2251,10 +2723,12 @@ function renderSpatialOnMap() {
       interactive: false,
     }).addTo(wbCadastreLayer);
     wbParcelBounds = subj.getBounds();
-    setTimeout(() => {
-      wbMap.invalidateSize();
-      if (wbParcelBounds) wbMap.fitBounds(wbParcelBounds.pad(0.25));
-    }, 80);
+    if (!opts.preserveView) {
+      setTimeout(() => {
+        wbMap.invalidateSize();
+        if (wbParcelBounds) wbMap.fitBounds(wbParcelBounds.pad(0.25));
+      }, 80);
+    }
   }
   syncMapOverlayVisibility();
   renderEmbeddedDrawingsPreview();
