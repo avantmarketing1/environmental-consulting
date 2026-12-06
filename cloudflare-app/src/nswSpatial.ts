@@ -41,12 +41,16 @@ export interface SpatialPreCheckPayload {
   floor_space_ratio: string[];
   heritage_items: string[];
   lga_name: string | null;
+  lga_slug: "lismore" | "byron" | "ballina" | "kyogle" | "nsw";
+  lep_name: string;
+  is_deferred_matter: boolean;
   locality_suburb: string | null;
   dcp_part_b_precinct: string | null;
   flood_planning: boolean;
   flood_details: string[];
   landslide_risk: boolean;
   acid_sulfate_soils: string[];
+  coastal_management: string[];
   drinking_water_catchment: boolean;
   groundwater_vulnerability: boolean;
   riparian_land: boolean;
@@ -57,6 +61,8 @@ export interface SpatialPreCheckPayload {
   scenic_protection: boolean;
   koala_management_area: string[];
   in_lismore_ckpom_area: boolean;
+  in_byron_coast_ckpom: boolean;
+  in_ballina_kms_area: boolean;
   bushfire_prone_land: string[];
   nearest_watercourse_m: number | null;
   morand_soil_primary: MorandSoilUnitMatch | null;
@@ -96,6 +102,97 @@ const ADMIN_BASE =
   "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Administrative_Boundaries_Theme/MapServer";
 const SOIL_LANDSCAPES_LAYER =
   "https://mapprod1.environment.nsw.gov.au/arcgis/rest/services/Soil/SoilLandscapes_CentralAndEasternNSW/MapServer/0";
+const COASTAL_RH_BASE =
+  "https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/Planning/SEPP_Resilience_and_Hazards_2021/MapServer";
+
+const BYRON_COAST_CKPOM_SUBURBS = new Set([
+  "BYRON BAY",
+  "SUFFOLK PARK",
+  "BROKEN HEAD",
+  "EWINGSDALE",
+  "TYAGARAH",
+  "MYOCUM",
+  "MULLUMBIMBY",
+  "MULLUMBIMBY CREEK",
+  "BRUNSWICK HEADS",
+  "OCEAN SHORES",
+  "NEW BRIGHTON",
+  "SOUTH GOLDEN BEACH",
+  "BILLINUDGEL",
+  "YELGUN",
+  "MIDDLE POCKET",
+  "THE POCKET",
+  "BANGALOW",
+  "SKINNERS SHOOT",
+  "TALOFA",
+  "HAYTERS HILL",
+  "MCLEODS SHOOT",
+  "COOPERS SHOOT",
+  "ST HELENA",
+  "POSSUM CREEK",
+  "COORABELL",
+  "MONTECOLLUM",
+]);
+
+const BYRON_DCP_PRECINCTS: Record<string, string> = {
+  "BYRON BAY": "Byron DCP 2014 Part E — Byron Bay Town Centre & Surrounds",
+  BANGALOW: "Byron DCP 2014 Part E — Bangalow Heritage Village",
+  MULLUMBIMBY: "Byron DCP 2014 Part E — Mullumbimby Town",
+  "BRUNSWICK HEADS": "Byron DCP 2014 Part E — Brunswick Heads",
+  "OCEAN SHORES": "Byron DCP 2014 Part E — Ocean Shores / New Brighton / South Golden Beach",
+  "NEW BRIGHTON": "Byron DCP 2014 Part E — Ocean Shores / New Brighton / South Golden Beach",
+  "SOUTH GOLDEN BEACH": "Byron DCP 2014 Part E — Ocean Shores / New Brighton / South Golden Beach",
+  "SUFFOLK PARK": "Byron DCP 2014 Part E — Suffolk Park Coastal Precinct",
+  FEDERAL: "Byron DCP 2014 Part E — Federal Village",
+  BILLINUDGEL: "Byron DCP 2014 Part E — Billinudgel Village",
+};
+
+const KYOGLE_DCP_PRECINCTS: Record<string, string> = {
+  KYOGLE: "Kyogle DCP 2014 — Kyogle Township Controls",
+  BONALBO: "Kyogle DCP 2014 — Bonalbo Village Controls",
+  WOODENBONG: "Kyogle DCP 2014 — Woodenbong Village Controls",
+  TABULAM: "Kyogle DCP 2014 — Tabulam Village Controls",
+  URBENVILLE: "Kyogle DCP 2014 — Urbenville Village Controls",
+  WIANGAREE: "Kyogle DCP 2014 — Wiangaree Village Controls",
+};
+
+const BALLINA_KMS_SUBURBS = new Set([
+  "WARDELL",
+  "EAST WARDELL",
+  "WEST BALLINA",
+  "EAST BALLINA",
+  "ALSTONVILLE",
+  "WOLLONGBAR",
+  "MEERSCHAUM VALE",
+  "TUCKOMBIL",
+  "ROUS",
+  "ROUS MILL",
+  "BAGOTVILLE",
+  "PIMLICO",
+  "EMPIRE VALE",
+  "LENNOX HEAD",
+  "SKENNARS HEAD",
+  "TINTENBAR",
+  "KNOCKROW",
+  "NEWRYBAR",
+  "URALBA",
+  "COOLGARDIE",
+  "CABBAGE TREE ISLAND",
+  "PATCHS BEACH",
+]);
+
+const BALLINA_DCP_PRECINCTS: Record<string, string> = {
+  BALLINA: "Ballina DCP 2012 — Ballina Island & Urban Precinct",
+  "WEST BALLINA": "Ballina DCP 2012 — West Ballina Precinct",
+  "EAST BALLINA": "Ballina DCP 2012 — East Ballina Coastal Precinct",
+  "LENNOX HEAD": "Ballina DCP 2012 — Lennox Head Coastal Village",
+  "SKENNARS HEAD": "Ballina DCP 2012 — Skennars Head / Epiq Precinct",
+  ALSTONVILLE: "Ballina DCP 2012 — Alstonville Village & Plateau",
+  WOLLONGBAR: "Ballina DCP 2012 — Wollongbar Urban & Expansion Precinct",
+  WARDELL: "Ballina DCP 2012 — Wardell Village",
+  TINTENBAR: "Ballina DCP 2012 — Tintenbar Rural Village",
+  NEWRYBAR: "Ballina DCP 2012 — Newrybar Village",
+};
 
 const LISMORE_MORAND_META: Record<
   string,
@@ -103,7 +200,11 @@ const LISMORE_MORAND_META: Record<
 > = {
   ba: { unit: "Bagotville", group: "Duplex Soils", broad_type: "Sandy Duplex", p_sorption: 8000, unsuitable: false, limitations: "Flood prone footslopes." },
   bg: { unit: "Bangalow", group: "Red Basaltic Soils", broad_type: "Red Basaltic", p_sorption: 10000, unsuitable: false, limitations: "Steep, shallow. May need skinny beds/trenches on slopes." },
-  bp: { unit: "Burns Point", group: "Unsuitable", broad_type: "Alluvial / Humic Gleys", p_sorption: null, unsuitable: true, limitations: "Unsuitable for effluent disposal." },
+  bh: { unit: "Broken Head", group: "Coastal Headland Soils", broad_type: "Steep Coastal Headland / Duplex", p_sorption: 6000, unsuitable: false, limitations: "Steep coastal slopes, shallow stony soils, wind exposure." },
+  bi: { unit: "Billinudgel", group: "Alluvial Soils", broad_type: "Coastal Alluvial / Estuarine", p_sorption: 6000, unsuitable: false, limitations: "High watertables, acid sulfate risk, seasonal flooding." },
+  bp: { unit: "Burns Point", group: "Unsuitable", broad_type: "Alluvial / Humic Gleys", p_sorption: null, unsuitable: true, limitations: "Unsuitable for effluent disposal (high watertables / estuarine swamp)." },
+  br: { unit: "Black Rock", group: "Podzol Soils", broad_type: "Coastal Sand / Podzol", p_sorption: 1000, unsuitable: false, limitations: "Very high permeability, low nutrient/P retention, high coastal watertable." },
+  ch: { unit: "Chinderah", group: "Alluvial Soils", broad_type: "Estuarine Alluvial", p_sorption: 6000, unsuitable: false, limitations: "Flooding, acid sulfate soils, high seasonal watertables." },
   cc: { unit: "Coffee Camp", group: "Duplex Soils", broad_type: "Sandy Duplex", p_sorption: 8000, unsuitable: false, limitations: "Shallow, steep. May need skinny beds/trenches on slopes." },
   ck: { unit: "Coraki", group: "Duplex Soils", broad_type: "Sandy Duplex", p_sorption: 8000, unsuitable: false, limitations: "Low CEC. Localised seasonal waterlogging." },
   cl: { unit: "Calico", group: "Duplex Soils", broad_type: "Clayey Duplex", p_sorption: 8000, unsuitable: false, limitations: "Steep, dispersive soils. Mass movement. May need skinny beds/trenches on slopes." },
@@ -120,13 +221,16 @@ const LISMORE_MORAND_META: Record<
   mb: { unit: "Mount Burrel", group: "Red Basaltic Soils", broad_type: "Red Basaltic / Dark Basaltic", p_sorption: 10000, unsuitable: false, limitations: "Steep slopes, mass movement." },
   mc: { unit: "McKee", group: "Dark Basaltic Soils", broad_type: "Dark Basaltic", p_sorption: 12000, unsuitable: false, limitations: "Shallow soils, seasonal waterlogging." },
   mi: { unit: "Minyon", group: "Duplex Soils", broad_type: "Sandy / Clayey Duplex", p_sorption: 8000, unsuitable: false, limitations: "Steep slopes, rockiness, seasonal waterlogging and shallow soils." },
+  mu: { unit: "Mullumbimby", group: "Alluvial Soils", broad_type: "Coastal Floodplain Alluvial", p_sorption: 8000, unsuitable: false, limitations: "Flood hazard, high watertables, localised poor drainage." },
   nc: { unit: "North Casino", group: "Alluvial Soils", broad_type: "Alluvial (highly reactive)", p_sorption: 10000, unsuitable: false, limitations: "Shrink-swell soils, localised waterlogging and high watertables." },
   ni: { unit: "Nightcap", group: "Duplex Soils", broad_type: "Varied: Red Basaltic / Clayey Duplex", p_sorption: 8000, unsuitable: false, limitations: "Steep slopes, mass movement, rockiness." },
   nr: { unit: "Nimbin Rocks", group: "Unsuitable", broad_type: "Nimbin Rhyolite", p_sorption: null, unsuitable: true, limitations: "Severe limitations for development on cliff-footslopes." },
+  po: { unit: "Pottsville", group: "Podzol Soils", broad_type: "Coastal Sandplain / Humic Podzol", p_sorption: 1000, unsuitable: false, limitations: "High watertables, low P-sorption, rapid leaching to groundwater." },
   ro: { unit: "Rosebank", group: "Red Basaltic Soils", broad_type: "Red Basaltic", p_sorption: 10000, unsuitable: false, limitations: "Steep slopes, mass movement." },
   te: { unit: "Terania", group: "Alluvial Soils", broad_type: "Alluvial (varied)", p_sorption: 10000, unsuitable: false, limitations: "Close to watercourse, flooding, stream-bank erosion, slumping." },
   tu: { unit: "Tuckean", group: "Unsuitable", broad_type: "Humic Gley", p_sorption: null, unsuitable: true, limitations: "Unsuitable for effluent disposal." },
   ty: { unit: "Tyagarah", group: "Podzol Soils", broad_type: "Alluvial / Sandy Podzolic", p_sorption: 1000, unsuitable: false, limitations: "Waterlogging, high watertables, low CEC." },
+  wa: { unit: "Wardell", group: "Podzol Soils", broad_type: "Coastal Sand / Podzol", p_sorption: 1000, unsuitable: false, limitations: "Very permeable sands, low P-sorption, seasonal high watertables." },
   wo: { unit: "Wollongbar", group: "Red Basaltic Soils", broad_type: "Red Basaltic", p_sorption: 10000, unsuitable: false, limitations: "High permeability." },
 };
 
@@ -765,12 +869,16 @@ function createEmptyPrecheckPayload(
     floor_space_ratio: [],
     heritage_items: [],
     lga_name: null,
+    lga_slug: "nsw",
+    lep_name: "NSW Local Environmental Plan",
+    is_deferred_matter: false,
     locality_suburb: null,
     dcp_part_b_precinct: null,
     flood_planning: false,
     flood_details: [],
     landslide_risk: false,
     acid_sulfate_soils: [],
+    coastal_management: [],
     drinking_water_catchment: false,
     groundwater_vulnerability: false,
     riparian_land: false,
@@ -781,6 +889,8 @@ function createEmptyPrecheckPayload(
     scenic_protection: false,
     koala_management_area: [],
     in_lismore_ckpom_area: false,
+    in_byron_coast_ckpom: false,
+    in_ballina_kms_area: false,
     bushfire_prone_land: [],
     nearest_watercourse_m: null,
     morand_soil_primary: null,
@@ -948,7 +1058,7 @@ async function completePrecheckFromParcel(
   const soilQueryLon = pinLon ?? lon;
   const soilQueryLat = pinLat ?? lat;
 
-  // Run all remaining 25 NSW Spatial, Planning Portal & NSW SEED Soil Landscape queries concurrently (26 total << 50 Free cap)
+  // Run all remaining 29 NSW Spatial, Planning Portal, Coastal SEPP & NSW SEED Soil queries concurrently (30 total << 50 Free cap)
   const [
     neighboursRes,
     waterRes,
@@ -975,6 +1085,10 @@ async function completePrecheckFromParcel(
     lgaRes,
     soilParcelRes,
     soilPointRes,
+    coastWetlandRes,
+    coastRainforestRes,
+    coastEnvRes,
+    coastUseRes,
   ] = await Promise.allSettled([
     queryGeoJson(CADASTRE_LOT_URL, { ...spatialParams, outFields: "lotnumber,planlabel,lotidstring" }),
     queryGeoJson(HYDRO_LINE_URL, { ...spatialParams, outFields: "hydroname,perenniality,classsubtype" }),
@@ -1001,6 +1115,10 @@ async function completePrecheckFromParcel(
     queryOverlayAttrsForParcel(`${ADMIN_BASE}/8`, parcelEsriPoly, bbox),
     queryOverlayAttrsForParcel(SOIL_LANDSCAPES_LAYER, parcelEsriPoly, bbox),
     queryLayerAttrsAtPoint(SOIL_LANDSCAPES_LAYER, soilQueryLon, soilQueryLat),
+    queryOverlayAttrsForParcel(`${COASTAL_RH_BASE}/3`, parcelEsriPoly, bbox),
+    queryOverlayAttrsForParcel(`${COASTAL_RH_BASE}/4`, parcelEsriPoly, bbox),
+    queryOverlayAttrsForParcel(`${COASTAL_RH_BASE}/6`, parcelEsriPoly, bbox),
+    queryOverlayAttrsForParcel(`${COASTAL_RH_BASE}/7`, parcelEsriPoly, bbox),
   ]);
 
   const clipBox: [number, number, number, number] = [
@@ -1045,6 +1163,9 @@ async function completePrecheckFromParcel(
   }
   if (zoningRes.status === "fulfilled") {
     result.land_zoning = uniqueLabels(zoningRes.value, ["SYM_CODE", "LAY_CLASS"]);
+    if (result.land_zoning.some((z) => /\bDM\b|DEFERRED\s+MATTER/i.test(z))) {
+      result.is_deferred_matter = true;
+    }
   }
   if (lotSizeRes.status === "fulfilled") {
     result.min_lot_size = uniqueLabels(lotSizeRes.value, ["LOT_SIZE", "UNITS"]);
@@ -1118,12 +1239,55 @@ async function completePrecheckFromParcel(
   if (lgaRes.status === "fulfilled" && lgaRes.value.length > 0) {
     const lgaLabels = uniqueLabels(lgaRes.value, ["councilname", "lganame", "COUNCILNAME", "LGANAME"]);
     if (lgaLabels.length > 0) {
-      result.lga_name = lgaLabels[0]
-        .trim()
+      const primaryLga = lgaLabels[0].split("—")[0].trim();
+      result.lga_name = primaryLga
         .toLowerCase()
         .replace(/\b\w/g, (m) => m.toUpperCase());
+      const lgaUpper = lgaLabels[0].toUpperCase();
+      if (lgaUpper.includes("LISMORE")) {
+        result.lga_slug = "lismore";
+        result.lep_name = "Lismore LEP 2012";
+      } else if (lgaUpper.includes("BYRON")) {
+        result.lga_slug = "byron";
+        result.lep_name = result.is_deferred_matter ? "Byron LEP 1988 (Deferred Matter) & Byron LEP 2014" : "Byron LEP 2014";
+      } else if (lgaUpper.includes("BALLINA")) {
+        result.lga_slug = "ballina";
+        result.lep_name = result.is_deferred_matter ? "Ballina LEP 1987 (Deferred Matter) & Ballina LEP 2012" : "Ballina LEP 2012";
+      } else if (lgaUpper.includes("KYOGLE")) {
+        result.lga_slug = "kyogle";
+        result.lep_name = "Kyogle LEP 2012";
+      }
     }
   }
+
+  // Refine LGA-specific CKPoM & DCP precinct rules once LGA & Suburb are both known
+  if (result.locality_suburb) {
+    const subUpper = result.locality_suburb.toUpperCase();
+    if (result.lga_slug === "byron") {
+      result.in_lismore_ckpom_area = false;
+      if (BYRON_COAST_CKPOM_SUBURBS.has(subUpper)) {
+        result.in_byron_coast_ckpom = true;
+      }
+      result.dcp_part_b_precinct = BYRON_DCP_PRECINCTS[subUpper] ?? null;
+    } else if (result.lga_slug === "ballina") {
+      result.in_lismore_ckpom_area = false;
+      if (BALLINA_KMS_SUBURBS.has(subUpper)) {
+        result.in_ballina_kms_area = true;
+      }
+      result.dcp_part_b_precinct = BALLINA_DCP_PRECINCTS[subUpper] ?? null;
+    } else if (result.lga_slug === "kyogle") {
+      result.in_lismore_ckpom_area = false;
+      result.dcp_part_b_precinct = KYOGLE_DCP_PRECINCTS[subUpper] ?? null;
+    }
+  }
+
+  // SEPP (Resilience and Hazards) 2021 Chapter 2 — Coastal Management Areas
+  const coastalTags: string[] = [];
+  if (coastWetlandRes.status === "fulfilled" && coastWetlandRes.value.length > 0) coastalTags.push("Coastal Wetlands");
+  if (coastRainforestRes.status === "fulfilled" && coastRainforestRes.value.length > 0) coastalTags.push("Littoral Rainforest");
+  if (coastEnvRes.status === "fulfilled" && coastEnvRes.value.length > 0) coastalTags.push("Coastal Environment Area");
+  if (coastUseRes.status === "fulfilled" && coastUseRes.value.length > 0) coastalTags.push("Coastal Use Area");
+  result.coastal_management = coastalTags;
 
   // NSW SEED Portal / eSPADE Soil Landscapes (Morand 1994 Lismore-Ballina 1:100,000 Sheet)
   const pointSoils =
@@ -1134,8 +1298,17 @@ async function completePrecheckFromParcel(
   result.morand_soil_primary = pointSoils[0] ?? parcelSoils[0] ?? null;
   result.morand_soils_all = allSoils;
 
-  // Synthesize Lismore Strategy 2013 Pre-Site Brief Flags
+  // Synthesize Council-Aware Pre-Site Brief Flags (Lismore, Byron & Kyogle Shires)
   const flags: string[] = [];
+  if (result.is_deferred_matter && result.lga_slug === "byron") {
+    flags.push(
+      "DEFERRED MATTER (BYRON LEP 1988): Part or all of this property is zoned Deferred Matter under Byron LEP 2014 — Byron LEP 1988 rural/environmental controls still apply.",
+    );
+  } else if (result.is_deferred_matter && result.lga_slug === "ballina") {
+    flags.push(
+      "DEFERRED MATTER (BALLINA LEP 1987): Part or all of this property is zoned Deferred Matter under Ballina LEP 2012 — Ballina LEP 1987 environmental/rural controls still apply.",
+    );
+  }
   if (result.morand_soil_primary) {
     const m = result.morand_soil_primary;
     const extras = allSoils
@@ -1144,23 +1317,28 @@ async function completePrecheckFromParcel(
     const extraNote = extras.length ? ` Also intersects: ${extras.join(", ")}.` : "";
     if (m.unsuitable) {
       flags.push(
-        `MORAND SOIL WARNING — ${m.name.toUpperCase()} (${m.code} / ${m.salis_code}): Mapped UNSUITABLE for standard effluent disposal under Lismore Strategy 2013 (${m.limitations || "severe site constraints"}).${extraNote}`,
+        `SOIL SUITABILITY WARNING — ${m.name.toUpperCase()} (${m.code} / ${m.salis_code}): Mapped UNSUITABLE for standard septic disposal (${m.limitations || "severe site constraints"}).${extraNote}`,
       );
     } else if (m.code === "cl" || m.code === "ep") {
       flags.push(
-        `DISPERSIVE MORAND SOIL — ${m.name} (${m.code} / ${m.salis_code}): ${m.broad_type || m.group || "Dispersive unit"} — Modified Emerson test & gypsum amelioration required.${extraNote}`,
+        `DISPERSIVE SOIL LANDSCAPE — ${m.name} (${m.code} / ${m.salis_code}): ${m.broad_type || m.group || "Dispersive unit"} — Modified Emerson test & gypsum amelioration required.${extraNote}`,
       );
     } else {
       const grp = m.broad_type ? ` — ${m.broad_type}` : m.group ? ` — ${m.group}` : "";
       const pNote = m.p_sorption ? ` (P-sorption ${m.p_sorption.toLocaleString()} kg/ha)` : "";
-      flags.push(`MORAND SOIL LANDSCAPE: ${m.name} (${m.code} / ${m.salis_code})${grp}${pNote}.${extraNote}`);
+      flags.push(`SOIL LANDSCAPE: ${m.name} (${m.code} / ${m.salis_code})${grp}${pNote}.${extraNote}`);
     }
   }
   if (result.drinking_water_catchment) {
     flags.push("DRINKING WATER CATCHMENT: Rous Water On-site Wastewater Management Guidelines (2008) apply.");
   }
+  if (result.coastal_management.length > 0) {
+    flags.push(
+      `COASTAL MANAGEMENT SEPP (${result.coastal_management.join(", ")}): SEPP (Resilience and Hazards) 2021 Chapter 2 coastal impact controls apply.`,
+    );
+  }
   if (result.flood_planning) {
-    flags.push("FLOOD PLANNING OVERLAY: Treatment tank must sit above 1:100 yr flood contour; LAA above 1:20 yr.");
+    flags.push("FLOOD PLANNING OVERLAY: Habitable floor levels & septic tanks must sit above flood planning levels.");
   }
   if (result.landslide_risk) {
     flags.push("LANDSLIDE RISK OVERLAY: Confirm slope stability & avoid concentrated subsurface infiltration.");
@@ -1170,7 +1348,7 @@ async function completePrecheckFromParcel(
   }
   if (result.nearest_watercourse_m !== null && result.nearest_watercourse_m < 100) {
     flags.push(
-      `WATERCOURSE / DRAINAGE LINE PROXIMITY (${result.nearest_watercourse_m === 0 ? "intersects parcel" : `${result.nearest_watercourse_m} m`}): Verify 40 m gully / 100 m watercourse LAA buffer on site.`,
+      `WATERCOURSE / DRAINAGE LINE PROXIMITY (${result.nearest_watercourse_m === 0 ? "intersects parcel" : `${result.nearest_watercourse_m} m`}): Verify 40 m gully / 100 m watercourse wastewater buffer on site.`,
     );
   }
   if (result.riparian_land || result.wetlands) {
@@ -1183,10 +1361,16 @@ async function completePrecheckFromParcel(
     flags.push(`HERITAGE OVERLAY (${result.heritage_items.join(", ")}): LEP Cl. 5.10 Statement of Heritage Impact triggered.`);
   }
   if (result.in_lismore_ckpom_area) {
-    flags.push(`SOUTH-EAST LISMORE CKPoM (${result.locality_suburb}): Lismore Comprehensive Koala Plan of Management (2013) applies.`);
+    flags.push(`SOUTH-EAST LISMORE CKPoM (${result.locality_suburb}): Lismore Comprehensive Koala Plan of Management applies.`);
+  }
+  if (result.in_byron_coast_ckpom) {
+    flags.push(`BYRON COAST KOALA PLAN (${result.locality_suburb}): Byron Coast Comprehensive Koala Plan of Management applies.`);
+  }
+  if (result.in_ballina_kms_area) {
+    flags.push(`BALLINA KOALA MANAGEMENT STRATEGY (${result.locality_suburb}): Ballina Shire Koala Management Strategy & DCP habitat controls apply.`);
   }
   if (result.airport_noise_anef.length > 0 || result.obstacle_limitation_surface) {
-    flags.push(`LISMORE AIRPORT OVERLAY (LEP Cl. 6.5/6.6): Verify OLS height limit & AS 2021 ANEF acoustic attenuation.`);
+    flags.push(`AIRPORT OVERLAY: Verify OLS height limit & AS 2021 ANEF acoustic attenuation.`);
   }
   if (result.dcp_part_b_precinct) {
     flags.push(`DCP LOCALITY CONTROLS: ${result.dcp_part_b_precinct} applies.`);
