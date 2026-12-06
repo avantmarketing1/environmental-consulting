@@ -117,10 +117,12 @@ def build_ossm_docx_report(
             f"Install NSW Health Accredited Waterless Composting Toilet ({inp.composting_toilet_model or 'Dry Composting System'}; Ref: {inp.composting_accreditation_ref or 'Attach Certificate'}) — blackwater diverted; greywater only routed to septic/reed-bed train"
         )
     if is_awts:
-        works_lines.append("Install 1 × NSW Health Accredited Aerated Wastewater Treatment System (AWTS) with chlorination/disinfection")
+        awts_lbl = model.awts_model_label or "NSW Health Accredited Aerated Wastewater Treatment System (AWTS)"
+        works_lines.append(f"Install 1 × {awts_lbl} with biological aeration, clarification, chlorination/disinfection & high-level alarm (AS/NZS 1546.3)")
     else:
+        tank_lbl = model.tank_construction_label or "NSW Health Accredited Septic Tank"
         works_lines.append(
-            f"Install 1 × {model.septic_tank_min_l} L NSW Health Accredited {'Greywater ' if is_composting else ''}Septic Tank (baffle + external effluent filter; {model.septic_retention_days:.1f} d retention)"
+            f"Install 1 × {model.septic_tank_min_l} L {'Greywater ' if is_composting else ''}{tank_lbl} (baffle + external effluent filter; {model.septic_retention_days:.1f} d retention)"
         )
     if model.surge_tank_min_l > 0:
         works_lines.append(
@@ -588,6 +590,53 @@ def build_ossm_docx_report(
     ):
         fig_num += 1
 
+    # Morand (1994) Soil Landscape Summary + Soil Improvements (Greg Alderson s1.3 / s1.3.1)
+    _add_heading(doc, "5.0a Morand (1994) Soil Landscape Profile & Soil Amelioration", level=2)
+    _add_kv_table(
+        doc,
+        [
+            ("Morand (1994) Soil Landscape", f"{model.morand_unit_name} Soil Landscape (Code: {model.morand_code.upper()})"),
+            ("Broad Soil Group & Type", f"{model.morand_group} — Disposal Horizon: {model.soil_texture_name} (AS/NZS 1547 Category {model.soil_category})"),
+            ("Indicative Permeability & LTAR/DLR", f"Ksat {model.soil_ksat_md} m/day · Modelled Design {'Irrigation' if is_irrig else 'Loading'} Rate: {model.max_deep_drainage_mmd:.1f} mm/day"),
+            ("Phosphorus Sorption Capacity", f"{model.p_sorption_kg_ha_m:,.0f} kg/ha/m (used in 50-year P-balance; Watertable / Bedrock depth >= {se.depth_to_water_table_m:.1f} m)"),
+        ],
+    )
+    all_ph = [h.ph for bh in inp.boreholes for h in bh.horizons if h.ph is not None]
+    min_ph = min(all_ph) if all_ph else 5.5
+    max_coarse = max([h.coarse_fragments_pct for bh in inp.boreholes for h in bh.horizons] or [0.0])
+    max_emerson = max([h.dispersive_class for bh in inp.boreholes for h in bh.horizons if h.dispersive_class is not None] or [2])
+    doc.add_paragraph(
+        "Soil Improvements & Amelioration: "
+        + (
+            f"Field soil pH (min {min_ph:.1f}) is acidic, which can limit cation exchange capacity and mobilise aluminium. "
+            "Agricultural lime shall be incorporated into the disposal field during site preparation to raise topsoil pH into the optimal 6.5–8.5 range for perennial grass nutrient uptake. "
+            if min_ph < 6.0
+            else "Field soil pH is within an acceptable range for perennial grass establishment; light liming may be applied if required to maintain pH 6.5–8.5. "
+        )
+        + (
+            f"Because Modified Emerson dispersion testing recorded Class {max_emerson}, agricultural gypsum (CaSO4·2H2O) shall be broadcast across the ripped excavation base at {audit.gypsum_rate_kg_m2:.1f} kg/m² prior to gravel placement, followed by annual maintenance dressing at 0.5 tonne/ha."
+            if audit.requires_gypsum
+            else "Preventative maintenance dressing of agricultural gypsum (CaSO4·2H2O) at 0.5 tonne/ha/year is recommended across the LAA to guard against long-term sodicity from household wastewater sodium."
+        )
+    )
+
+    # EHPG (1998) Table 4 Soil Assessment Limitation Matrix (Minor / Moderate / Major)
+    _add_heading(doc, "5.0b Soil Assessment for Wastewater Disposal — NSW EHPG (1998) Matrix", level=2)
+    max_bh_mm = max([bh.max_depth_mm for bh in inp.boreholes] or [1000])
+    def _ehpg_row(feat: str, comment: str, rating: str) -> list[str]:
+        return [feat, comment, "✓" if rating == "Minor" else "", "✓" if rating == "Moderate" else "", "✓" if rating == "Major" else ""]
+    ehpg_rows = [
+        _ehpg_row("Depth of Soil", f"Augered to {max_bh_mm} mm; effective soil depth >= {se.depth_to_water_table_m:.1f} m", "Minor" if max_bh_mm >= 1000 else "Moderate"),
+        _ehpg_row("Depth to High Episodic / Seasonal Watertable", f"Not intersected in boreholes; >= {se.depth_to_water_table_m:.1f} m used in modelling", "Minor" if se.depth_to_water_table_m >= 1.5 else ("Moderate" if se.depth_to_water_table_m >= 1.0 else "Major")),
+        _ehpg_row("Soil Permeability (Category & Ksat)", f"{model.soil_texture_name} (Cat {model.soil_category}; Ksat {model.soil_ksat_md} m/d)", "Minor" if model.soil_category <= 5 else "Moderate"),
+        _ehpg_row("Coarse Fragments (%)", f"Maximum {max_coarse:.0f}% rock floaters / stones observed in profile", "Minor" if max_coarse <= 15 else ("Moderate" if max_coarse <= 40 else "Major")),
+        _ehpg_row("Soil pH (Field / Morand)", f"Recorded min pH {min_ph:.1f} (lime amelioration to pH 6.5–8.5 recommended)", "Minor" if min_ph >= 5.5 else "Moderate"),
+        _ehpg_row("Electrical Conductivity (Salinity)", f"Morand (1994) indicates low EC for {model.morand_unit_name}; no salt stress observed", "Minor"),
+        _ehpg_row("Phosphorus Sorption (kg/ha/m)", f"{model.p_sorption_kg_ha_m:,.0f} kg/ha/m ({model.morand_unit_name}); 50-yr P area = {model.phosphorus_area_m2:.1f} m²", "Minor" if model.p_sorption_kg_ha_m >= 6000 else ("Moderate" if model.p_sorption_kg_ha_m >= 2000 else "Major")),
+        _ehpg_row("Modified Emerson Aggregate Test", f"Max recorded Class {max_emerson} ({'Gypsum @ 1.0 kg/m² applied' if audit.requires_gypsum else 'Low dispersive potential'})", "Minor" if max_emerson <= 2 else ("Moderate" if max_emerson == 3 else "Major")),
+    ]
+    _add_grid_table(doc, ["Soil Feature (EHPG 1998)", "Site Observation / Assessment Comment", "Minor", "Moderate", "Major"], ehpg_rows)
+
     if audit.requires_gypsum:
         _add_callout(
             doc,
@@ -847,67 +896,121 @@ def build_ossm_docx_report(
         if model.surge_tank_min_l > 0:
             _add_bullet(doc, f"Install a {model.surge_tank_min_l} L flow-equalisation / surge balance tank with timer-controlled dosing pump and high-level audible/visual alarm to smooth weekend occupancy or batch-processing spikes across 24 hours.")
 
-    _add_heading(doc, "9.2 Primary Septic Tank Construction & Installation (AS/NZS 1546.1 & LCC Appendix A)", level=2)
+    if is_composting:
+        _add_heading(doc, "9.1b Waterless Composting Toilet & Greywater Split Specification (AS/NZS 1546.2)", level=2)
+        _add_bullet(doc, f"Install NSW Health Accredited waterless composting toilet ({inp.composting_toilet_model or 'Clivus Multrum / Nature Loo'}; Accreditation Ref: {inp.composting_accreditation_ref or 'Attach Certificate'}) in strict accordance with AS/NZS 1546.2.")
+        _add_bullet(doc, "Segregate 100% of toilet blackwater from household plumbing (reducing hydraulic flow by ~32% and total nitrogen load by ~70%); route shower, bath, laundry, and kitchen greywater exclusively to the greywater primary tank and secondary reed bed.")
+        _add_bullet(doc, "Install continuous 150 mm vent stack with 12V fan or wind-driven turbine above roofline to maintain negative air draft and odour-free aerobic composting; connect excess liquid drain to a dedicated small gravel absorption trench.")
+        _add_bullet(doc, f"Bury matured compost humus (>= 6–12 months retention) under >= 100 mm topsoil in the nominated rural burial zone ({inp.composting_humus_burial_setback_m if inp.composting_humus_burial_setback_m is not None else '>= 40 m gully / >= 100 m creek'} setback, clear of food crops).")
+        if _add_figure(
+            doc,
+            diagrams.get("composting_xsec"),
+            f"Figure {fig_num}: Typical Cross-Section — Waterless Composting Toilet & Greywater Split System (AS/NZS 1546.2).",
+            width_in=6.4,
+        ):
+            fig_num += 1
+
     if not is_awts:
-        _add_bullet(doc, f"Install an NSW Health accredited {model.septic_tank_min_l} L concrete or heavy-duty polyethylene septic tank (> 3.0 m from dwelling, accessible for vacuum pump-out truck).")
+        tank_lbl = model.tank_construction_label or "NSW Health Accredited Septic Tank"
+        _add_heading(doc, f"9.2 {'Greywater ' if is_composting else 'Primary '}Septic Tank Construction & Installation ({tank_lbl})", level=2)
+        _add_bullet(doc, f"Install an NSW Health accredited {model.septic_tank_min_l} L {tank_lbl} (> 3.0 m from dwelling, accessible for vacuum pump-out truck).")
         _add_bullet(doc, f"At the design load of {model.total_flow_ld:.0f} L/day, the {model.septic_tank_min_l} L capacity provides {model.septic_retention_days:.1f} days hydraulic retention.")
         _add_bullet(doc, "Fit internal baffle, inlet/outlet T-squares, and an externally accessible outlet effluent filter (e.g. Biotube, Taylex, or Zabel) to prevent solids carry-over.")
         _add_bullet(doc, "Bed tank on a 100 mm compacted, dead-level crusher-dust base; install inspection risers flush with finished ground level and divert stormwater clear of lid.")
         if _add_figure(
             doc,
             diagrams.get("septic_xsec"),
-            f"Figure {fig_num}: Typical Cross-Section — {model.septic_tank_min_l} L Baffled Septic Tank with Effluent Filter (AS/NZS 1546.1).",
+            f"Figure {fig_num}: Typical Cross-Section — {model.septic_tank_min_l} L {'Greywater ' if is_composting else ''}Baffled Septic Tank ({tank_lbl}; AS/NZS 1546.1).",
             width_in=6.4,
         ):
             fig_num += 1
     else:
-        _add_bullet(doc, "Install an NSW Health accredited AWTS compliant with AS/NZS 1546.3 above the 1-in-100 year flood level with dedicated weatherproof power supply and audible/visual high-level alarm.")
-
-    if has_rb:
-        _add_heading(doc, "9.3 Secondary Reed Bed Specification (Headley & Davidson 2003 & LCC Appendix A s4.0)", level=2)
-        _add_bullet(doc, f"Install {model.recommended_reed_bed_count} × rigid impermeable {model.recommended_reed_bed_model} in series (provided area {model.recommended_reed_bed_provided_m2:.1f} m² vs {model.reed_bed_required_m2:.1f} m² required; flexible dam liners are prohibited in Lismore LGA).")
-        _add_bullet(doc, "Bed tub(s) on a 75–100 mm compacted, level crusher-dust pad; backfill external walls simultaneously while filling gravel to prevent lateral wall bowing.")
-        _add_bullet(doc, "Fill main chamber with clean, washed 20 mm aggregate (porosity ~0.40); place 50–100 mm clean washed rock around the 100 mm slotted PVC inlet spreader and 150 mm PVC outlet collection tower.")
-        _add_bullet(doc, f"Set adjustable outlet swivel/standpipe to maintain a {inp.reed_bed_wetted_depth_m:.2f} m wetted depth (50–100 mm below gravel surface) so zero standing effluent is exposed at the surface.")
-        _add_bullet(doc, "Plant local native macrophytes (Lomandra hystrix, Schoenoplectus validus, Baumea articulata, Phragmites australis) at >= 4–5 plants/m² (30–40 cm centres).")
-        _add_bullet(doc, "Keep tank rim >= 100 mm proud of surrounding finished ground level and install upslope diversion swale.")
+        awts_lbl = model.awts_model_label or "NSW Health Accredited AWTS"
+        _add_heading(doc, f"9.2 Secondary AWTS Construction & Installation ({awts_lbl})", level=2)
+        _add_bullet(doc, f"Install an NSW Health accredited {awts_lbl} compliant with AS/NZS 1546.3 above the 1-in-100 year flood level on a 100 mm compacted level crusher-dust bedding pad.")
+        _add_bullet(doc, "Connect dedicated weatherproof 240V electrical circuit supplying the continuous air blower, submersible irrigation pump, and audible/visual high-level & blower failure alarm.")
+        _add_bullet(doc, "Maintain free residual chlorine of 0.5–2.0 mg/L in the disinfection chamber (achieving BOD5 <= 20 mg/L, TSS <= 30 mg/L, E. coli < 10 cfu/100 mL for irrigation).")
+        _add_bullet(doc, "Establish mandatory quarterly (3-monthly) servicing contract with a Council-accredited service technician prior to Approval to Operate.")
         if _add_figure(
             doc,
-            diagrams.get("reed_bed_xsec"),
-            f"Figure {fig_num}: Rigid Sub-Surface Flow Reed Bed Elevation & Plan Cross-Section ({model.recommended_reed_bed_count} × {model.recommended_reed_bed_model}).",
+            diagrams.get("awts_xsec"),
+            f"Figure {fig_num}: Typical 4-Chamber Cross-Section — {awts_lbl} (AS/NZS 1546.3).",
             width_in=6.4,
         ):
             fig_num += 1
 
+    if has_rb:
+        rb_dims = model.recommended_reed_bed_dims or {}
+        rb_l = rb_dims.get("length_m", 3.0)
+        rb_w = rb_dims.get("width_m", 2.0)
+        rb_d = rb_dims.get("depth_m", 0.80)
+        is_conc_rb = "concrete" in (model.recommended_reed_bed_model or "").lower()
+        _add_heading(doc, f"9.3 Subsurface Flow Wetland / Reed Bed Specification ({model.recommended_reed_bed_model})", level=2)
+        _add_bullet(doc, f"Install {model.recommended_reed_bed_count} × rigid impermeable {model.recommended_reed_bed_model} ({rb_l:.1f} m × {rb_w:.1f} m × {rb_d:.2f} m each; provided area {model.recommended_reed_bed_provided_m2:.1f} m² vs {model.reed_bed_required_m2:.1f} m² required; flexible dam liners are prohibited).")
+        _add_bullet(doc, "Position cells in series with < 0.1% internal bottom fall and 50 mm step-down between consecutive cells on a 75–100 mm compacted crusher-dust pad; backfill external walls evenly while placing gravel." if is_conc_rb else "Bed rigid poly tub(s) on a 75–100 mm compacted, level crusher-dust pad; backfill external walls simultaneously while filling gravel to prevent lateral wall bowing.")
+        _add_bullet(doc, "Place 40–60 mm clean washed coarse gravel/cobble around the 100 mm slotted PVC inlet spreader and outlet collection zone; fill remainder of cell with clean washed 10–20 mm blue metal aggregate (porosity ~0.40, thoroughly washed free of fines).")
+        _add_bullet(doc, f"Install a 100 mm Ø capped PVC vertical inspection/sampling/pump-out standpipe in each cell and a watertight Outlet Water Level Control Box (Reln 410 stormwater pit 460×460×625H with checker-plate lid or 150 mm PVC standpipe) allowing 200 mm seasonal water-level drawdown while keeping normal water level ({inp.reed_bed_wetted_depth_m:.2f} m wetted depth) 50–100 mm below the gravel surface.")
+        _add_bullet(doc, "Plant a diverse mix of native Northern Rivers soft-tissue macrophytes (Table below) at 4–8 plants per cell (>= 4–5 plants/m²) to maximise root colonisation and nutrient uptake.")
+        _add_bullet(doc, "Keep cell rims >= 100 mm proud of surrounding finished ground level and install upslope catch drain / diversion swale.")
+        if _add_figure(
+            doc,
+            diagrams.get("reed_bed_xsec"),
+            f"Figure {fig_num}: Subsurface Flow Wetland Plan, Longitudinal Section & Detail A-A Water Level Control Box ({model.recommended_reed_bed_count} × {model.recommended_reed_bed_model}).",
+            width_in=6.4,
+        ):
+            fig_num += 1
+        _add_heading(doc, "9.3a Recommended Native Macrophyte Species for Subsurface Flow Wetland Cells", level=3)
+        _add_grid_table(
+            doc,
+            ["Botanical Species", "Common Name", "Botanical Species", "Common Name"],
+            [
+                ["Phragmites australis", "Common Reed / Bull Rush", "Baumea articulata", "Jointed Twig-rush (Sedge)"],
+                ["Baumea juncea", "Bare Twig-rush (Sedge)", "Baumea rubiginosa", "Soft Twig-rush (Sedge)"],
+                ["Carex appressa", "Tall Tussock Sedge", "Schoenoplectus validus", "River Club-rush (Sedge)"],
+                ["Juncus usitatus", "Common Rush", "Juncus prismatocarpus", "Branching Rush (Sedge)"],
+                ["Lomandra hystrix", "Creek Mat-rush", "Lomandra longifolia", "Spiny-headed Mat-rush"],
+                ["Alocasia brisbanensis", "Cunjevoi (Shade-tolerant)", "Cyperus spp. / Brachyscome", "Native Sedge / Daisy"],
+            ],
+        )
+
     if is_irrig:
-        _add_heading(doc, "9.4 Sub-Surface Drip / Spray Irrigation Specification & CIDP Summary (LCC Appendix B s4.0, C & D)", level=2)
+        is_spray = inp.land_application_type == LandApplicationType.SURFACE_SPRAY_IRRIGATION
+        _add_heading(doc, f"9.4 {'Surface Spray' if is_spray else 'Sub-Surface Drip'} Irrigation Specification & CIDP Summary (LCC Appendix B s4.0, C & D)", level=2)
         _add_bullet(doc, f"Establish a contiguous grassed irrigation zone measuring {tr.trench_length_m:.1f} m × {tr.trench_width_m:.1f} m ({model.required_laa_m2:.1f} m²) on contour with a dedicated 100% Reserve zone ({model.reserve_laa_m2:.1f} m²).")
-        _add_bullet(doc, "Install a minimum 1,800 L pump well with submersible effluent pump, float switches, audible/visual high-level alarm, 120-mesh disc filter, pressure regulator, and indexing/zone valve.")
+        _add_bullet(doc, "Install a minimum 1,800 L pump well (or integral AWTS irrigation pump chamber) with submersible effluent pump, float switches, audible/visual high-level alarm, 120-mesh disc filter, pressure regulator, and indexing/zone valve.")
         if is_sdi:
             _add_bullet(doc, f"Lay ~{round(model.required_laa_m2)} linear metres of purple pressure-compensating root-guard dripperline (e.g. Netafim Bioline / Geoflow) at 1.0 m lateral spacing, buried 100–150 mm in friable topsoil.")
             _add_bullet(doc, "Fit vacuum breaker / air-release valve at the highest point of each zone and flush valves at the lowest manifold points achieving >= 0.8 m/s scour velocity.")
+        else:
+            _add_bullet(doc, "Install low-throw, coarse-droplet impact or wobbler sprinklers on purple risers maintaining maximum spray plume height < 1.5 m (zero misting/aerosol drift) with >= 15 m buffer from dwellings, pools, and boundaries.")
+            _add_bullet(doc, "Use tertiary disinfected effluent only (free residual chlorine 0.5–2.0 mg/L; E. coli < 10 cfu/100 mL) delivered through buried purple reclaimed-water piping (AS/NZS 3500).")
         _add_bullet(doc, "Erect compliant reclaimed water warning signage ('RECYCLED WATER — DO NOT DRINK') and submit a Certified Irrigation Design Plan (CIDP — LCC Appendix C & D) with A3 1:200/1:250 plans prior to installation.")
         if _add_figure(
             doc,
             diagrams.get("laa_xsec"),
-            f"Figure {fig_num}: Sub-Surface Drip Irrigation Cross-Section & Hydraulic Control Layout ({tr.trench_length_m:.1f} m × {tr.trench_width_m:.1f} m Contiguous Zone).",
+            f"Figure {fig_num}: {'Surface Spray Irrigation Cross-Section & Plume Clearance Detail' if is_spray else 'Sub-Surface Drip Irrigation Cross-Section & Hydraulic Control Layout'} ({tr.trench_length_m:.1f} m × {tr.trench_width_m:.1f} m Contiguous Zone).",
             width_in=6.4,
         ):
             fig_num += 1
     else:
-        _add_heading(doc, "9.4 ETA Bed Construction Specification (LCC Strategy Appendix B s3.0 & Design 1)", level=2)
-        _add_bullet(doc, f"Excavate {tr.number_of_trenches} × level bed(s) {tr.trench_length_m:.1f} m long × {tr.trench_width_m:.1f} m wide × {int(inp.root_zone_depth_mm + inp.gravel_depth_mm)} mm total depth strictly along the natural ground contour.")
+        eta_style = getattr(inp, "eta_design_style", "lcc_design_2_arch")
+        is_arch_eta = eta_style in ("lcc_design_2_arch", "skinny_trench")
+        eta_lbl = model.eta_design_label or ("LCC Design 2 — 250 mm Trench Arch" if is_arch_eta else "LCC Design 1")
+        _add_heading(doc, f"9.4 ETA Bed Construction Specification ({eta_lbl})", level=2)
+        _add_bullet(doc, f"Excavate {tr.number_of_trenches} × level bed(s) {tr.trench_length_m:.1f} m long × {tr.trench_width_m:.1f} m wide × {int(inp.root_zone_depth_mm + inp.gravel_depth_mm)} mm total depth on the lower wall strictly along the natural ground contour (fed via concrete distribution box).")
         _add_bullet(doc, "Rip/scarify smeared excavation base prior to gravel placement; check base with laser level to ensure dead-level finish lengthwise and crosswise.")
         if audit.requires_gypsum:
             _add_bullet(doc, f"Broadcast agricultural gypsum uniformly across the ripped clay base at {audit.gypsum_rate_kg_m2:.1f} kg/m² to ameliorate Emerson Class 3/4 dispersion.")
-        _add_bullet(doc, f"Place {int(inp.gravel_depth_mm)} mm depth of clean, washed 20–50 mm aggregate/blue metal.")
-        _add_bullet(doc, "Lay 100 mm slotted PVC distribution pipe centrally fed along bed centreline on top of gravel (NO geotextile sock on slotted pipe per LCC Strategy Appendix B s3.0; cap ends with inspection/flush risers).")
-        _add_bullet(doc, f"Cover gravel surface with permeable geotextile fabric (e.g. Bidim A14), backfill with {int(inp.root_zone_depth_mm)} mm friable sandy loam topsoil mounded slightly to shed rainfall, and turf with perennial grass.")
-        _add_bullet(doc, f"Maintain >= {tr.trench_separation_m:.1f} m undisturbed natural soil separation between parallel beds; permanently exclude vehicles, heavy machinery, and livestock.")
+        if is_arch_eta:
+            _add_bullet(doc, f"Place a 50 mm bedding layer of clean washed 20 mm gravel on the ripped base, seat a 250 mm plastic trench arch centrally along the bed, install 100 mm slotted PVC distribution pipe centrally inside the arch (NO geotextile sock), and surround/cover the arch with 20 mm washed gravel to a total gravel depth of {int(inp.gravel_depth_mm)} mm.")
+        else:
+            _add_bullet(doc, f"Place {int(inp.gravel_depth_mm)} mm depth of clean, washed 20–50 mm aggregate/blue metal and lay 100 mm slotted PVC distribution pipe centrally fed along bed centreline (NO geotextile sock on slotted pipe per LCC Strategy Appendix B s3.0; cap ends with inspection/flush risers).")
+        _add_bullet(doc, f"Cover gravel surface with permeable geotextile fabric (e.g. Bidim A14), backfill with {int(inp.root_zone_depth_mm)} mm friable sandy loam topsoil mounded slightly to shed rainfall (or minor terraced finish on slopes > 12%), and turf with perennial grass.")
+        _add_bullet(doc, f"Maintain >= {tr.trench_separation_m:.1f} m undisturbed natural soil separation between parallel beds; install upslope catch drain / diversion swale; permanently exclude vehicles, heavy machinery, and livestock.")
         if _add_figure(
             doc,
             diagrams.get("laa_xsec"),
-            f"Figure {fig_num}: Typical ETA Bed Cross-Section (LCC Design 1 — {tr.trench_width_m:.1f} m Wide × {int(inp.root_zone_depth_mm + inp.gravel_depth_mm)} mm Deep).",
+            f"Figure {fig_num}: Typical ETA Bed Cross-Section ({eta_lbl} — {tr.trench_width_m:.1f} m Wide × {int(inp.root_zone_depth_mm + inp.gravel_depth_mm)} mm Deep).",
             width_in=6.4,
         ):
             fig_num += 1
@@ -977,12 +1080,23 @@ def build_ossm_docx_report(
             [str(next_n), f"Surge / Balance Tank ({model.surge_tank_min_l} L)", "Owner / Plumber", "Every 6 months", "Test dosing timer, float switches, and high-level alarm; check pump intake screen."]
         )
         next_n += 1
-    maint_items.extend([
-        [str(next_n), "Septic Tank Outlet Filter", "Owner / Plumber", "Every 6 months", "Inspect and hose-clean effluent filter into tank inlet; check inlet/outlet junctions for blockage."],
-        [str(next_n + 1), "Septic Tank Desludging", "Licensed Pump-out Contractor", "Every 3–5 years", f"Inspect sludge/scum every 18 months; pump out {model.septic_tank_min_l} L tank when solids reach 1/3 depth; retain docket."],
-        [str(next_n + 2), "Household Chemical Control", "Owner / Occupier", "Ongoing", "Use low-sodium, phosphorus-free biodegradable detergents; never flush bleach, wipes, fats, or solvents."],
-    ])
-    next_n += 3
+    if is_composting:
+        maint_items.append(
+            [str(next_n), f"Waterless Composting Toilet ({inp.composting_toilet_model or 'Dry System'})", "Owner", "Weekly / 6–12 Monthly", "Add carbon bulking agent weekly; verify vent fan draft; harvest & bury matured humus >= 100 mm deep clear of drainage/edibles every 6–12 months."]
+        )
+        next_n += 1
+    if not is_awts:
+        maint_items.extend([
+            [str(next_n), "Septic Tank Outlet Filter", "Owner / Plumber", "Every 6 months", "Inspect and hose-clean effluent filter into tank inlet; check inlet/outlet junctions for blockage."],
+            [str(next_n + 1), "Septic Tank Desludging", "Licensed Pump-out Contractor", "Every 3–5 years", f"Inspect sludge/scum every 18 months; pump out {model.septic_tank_min_l} L tank when solids reach 1/3 depth; retain docket."],
+            [str(next_n + 2), "Household Chemical Control", "Owner / Occupier", "Ongoing", "Use low-sodium, phosphorus-free biodegradable detergents; never flush bleach, wipes, fats, or solvents."],
+        ])
+        next_n += 3
+    else:
+        maint_items.append(
+            [str(next_n), "Household Chemical Control", "Owner / Occupier", "Ongoing", "Use low-sodium, phosphorus-free biodegradable detergents; never flush bleach, antibiotics, wipes, fats, or solvents that kill aerobic bacteria."]
+        )
+        next_n += 1
     if has_rb:
         maint_items.append(
             [str(next_n), "Rigid Reed Bed Inspection & Harvest", "Owner", "Every 6 months (Jan & May)", "Inspect inlet/outlet towers for roots; lower water level 200 mm for 2 wks in summer; harvest shoots to 20 cm (export >= 80% biomass, max 20% mulch)."]
@@ -1066,6 +1180,15 @@ def build_ossm_docx_report(
     rc.bold = True
     rc.font.color.rgb = NAVY
 
+    _add_heading(doc, "12.4 Technical References", level=2)
+    _add_bullet(doc, "AS/NZS 1547:2012 — On-site domestic-wastewater management (Standards Australia / Standards New Zealand).")
+    _add_bullet(doc, "AS/NZS 1546.1 / 1546.2 / 1546.3 — On-site domestic wastewater treatment units (Septic tanks, Waterless composting toilets, Aerated wastewater treatment systems).")
+    _add_bullet(doc, "NSW EPA, DLG, DLWC & NSW Health (1998) — Environment and Health Protection Guidelines: On-site Sewage Management for Single Households (Silver Book).")
+    _add_bullet(doc, "Lismore City Council (2013) — On-Site Sewage and Wastewater Management Strategy & On-Site Wastewater Model (OSmodel300614.xls).")
+    _add_bullet(doc, "Rous Water / Rous County Council (2008) — On-Site Wastewater Management Guidelines for Drinking Water Catchments.")
+    _add_bullet(doc, "Morand, D.T. (1994) — Soil Landscapes of the Lismore–Ballina 1:100,000 Sheet Report, Soil Conservation Service of NSW, Sydney.")
+    _add_bullet(doc, "Headley, T.R. & Davison, L. (2003) — Constructed Wetlands for Domestic Wastewater Treatment, Southern Cross University.")
+
     # =========================================================================
     # CONDITIONALLY TRIGGERED STATUTORY APPENDICES
     # =========================================================================
@@ -1106,21 +1229,39 @@ def build_ossm_docx_report(
             )
 
         if audit.requires_rous_water_assessment:
-            _add_heading(doc, "Appendix A — Rous Water Guidelines (2008) Drinking Water Catchment Assessment", level=2)
+            _add_heading(doc, "Appendix A — Rous Water Guidelines (2008) 5-Step Drinking Water Catchment Assessment", level=2)
             doc.add_paragraph(
                 "The subject allotment intersects a mapped Drinking Water Catchment (Lismore LEP 2012 Cl. 6.4). "
-                "The following multi-barrier risk controls address the Rous Water On-Site Wastewater Management "
-                "Guidelines (2008) to achieve a Neutral or Beneficial Effect (NorBE) on raw drinking water quality:"
+                "The five-step evaluation procedure under the Rous Water On-Site Wastewater Management Guidelines (2008) "
+                "is addressed below to verify Neutral or Beneficial Effect (NorBE) on raw drinking water quality:"
             )
+            wc_dist = se.dist_perennial_watercourse_m if se.dist_perennial_watercourse_m is not None else 150.0
+            over_100m = wc_dist >= 100.0
+            pathogen_risk = "MODERATE" if over_100m else "HIGH"
+            app_a_table = "Table A2 (WWMS > 100 m from watercourse, vegetated pasture/buffer)" if over_100m else "Table A1 (WWMS < 100 m from watercourse)"
+            if is_primary:
+                suitability = "LOW (Primary septic alone unacceptable inside drinking water catchment)"
+                referral_note = "REFERRAL REQUIRED — Upgrade to secondary treatment + enhanced pathogen barrier."
+            elif is_awts or is_composting or (has_rb and over_100m):
+                suitability = "HIGH / MEDIUM Likelihood of Approval (Secondary treatment + subsurface/ETA land application)"
+                referral_note = "NO REFERRAL REQUIRED under Rous Guidelines Section 5.3 Table 5 — Provided Council is satisfied the application comprehensively addresses Rous Water & Council controls."
+            else:
+                suitability = "MEDIUM Likelihood of Approval (verify enhanced buffers & vegetative uptake strip)"
+                referral_note = "Confirm with Council Assessment Officer under Rous Guidelines Section 5.3 Table 5."
             _add_grid_table(
                 doc,
-                ["Rous Water Control Criterion", "Site Design Provision", "Status"],
+                ["Rous Water 5-Step Assessment", "Technical Determination & Reference", "Status"],
                 [
-                    ["Secondary Effluent Quality Barrier", f"{inp.treatment_system.value.replace('_', ' ').title()} (BOD outlet {model.reed_bed_bod_outlet_mgl:.1f} mg/L; N removal {model.n_removal_pct:.1f}%)", "PASS" if not is_primary else "FAIL"],
-                    ["Watercourse & Gully Setback", f"Perennial watercourse: {se.dist_perennial_watercourse_m or 'Verify'} m (req >= 100 m); Gully: {se.dist_gully_m or 'Verify'} m (req >= 40 m)", "PASS" if not any(c.code in ("BUF-WATER", "BUF-GULLY") and c.status != "PASS" for c in audit.checks) else "LIMITATION"],
-                    ["Nutrient Attenuation (N & P)", f"50-yr P-sorption {model.p_sorption_kg_ha_m:,.0f} kg/ha/m; N area {model.nitrogen_area_m2:.1f} m²; P area {model.phosphorus_area_m2:.1f} m²", "PASS"],
-                    ["Zero Surface Ponding / 95th-% Exceedance", f"Alstonville 7,670-day model p95 exceedance = {model.p95_exceedance_mm:.4f} mm across {model.required_laa_m2:.1f} m² LAA", "PASS"],
-                    ["Stormwater Exclusion & Buffer Planting", f"Upslope diversion swale + downslope Lomandra hystrix uptake planting + 100% Reserve LAA ({model.reserve_laa_m2:.1f} m²)", "PASS"],
+                    ["Step 1 — Pathogen Removal Capability (Sec. 4.1 Table 2)", (
+                        "Septic tank = LOW; Constructed Subsurface Reed Bed = MEDIUM; ETA / Subsurface Drip LAA = HIGH."
+                        if has_rb else
+                        ("AWTS with Disinfection = HIGH; Subsurface Drip / ETA LAA = HIGH." if is_awts else "Primary Septic Tank = LOW (upgrade required).")
+                    ), "PASS" if not is_primary else "FAIL"],
+                    ["Step 2 — Pathogen Risk Rating (Sec. 4.2 Table 4)", f"LAA located {wc_dist:.0f} m from watercourse with vegetated pasture/buffer → Risk Rating: {pathogen_risk}.", "PASS" if over_100m else "LIMITATION"],
+                    ["Step 3 — Applicable Appendix A Table", f"Selected assessment matrix: {app_a_table}.", "INFO"],
+                    ["Step 4 — System Suitability & Approval Likelihood (App. A)", f"Nominated train ({trt_title} + {inp.land_application_type.value.replace('_', ' ').title()}) → {suitability}.", "PASS" if not is_primary else "FAIL"],
+                    ["Step 5 — Rous County Council Referral Check (Sec. 5.3 Table 5)", referral_note, "PASS" if not is_primary else "FAIL"],
+                    ["Nutrient & Water Balance NorBE Check", f"50-yr P-sorption {model.p_sorption_kg_ha_m:,.0f} kg/ha/m; Alstonville p95 exceedance = {model.p95_exceedance_mm:.4f} mm across {model.required_laa_m2:.1f} m² LAA + 100% Reserve.", "PASS"],
                 ],
                 status_col=2,
             )

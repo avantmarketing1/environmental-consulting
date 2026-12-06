@@ -353,6 +353,9 @@
               <option value="farm_shed">Farm Shed / Barn</option>
               <option value="commercial_kitchen">Commercial / Food Shed</option>
               <option value="septic_tank">Septic Tank</option>
+              <option value="awts">AWTS Unit</option>
+              <option value="composting_toilet">Composting Toilet</option>
+              <option value="distribution_box">Distribution Box</option>
               <option value="grease_arrestor">Grease Arrestor</option>
               <option value="reed_bed">Reed Bed</option>
               <option value="pump_well">Pump Well</option>
@@ -603,6 +606,44 @@
                   <option value="surface_spray_irrigation">Surface Spray Irrigation (CIDP req.)</option>
                 </select>
               </div>
+              <div class="field" id="wrapTankConst">
+                <label>Septic Tank Construction</label>
+                <select id="mTankConst">
+                  <option value="grahams_concrete">Graham's Precast Concrete (AS/NZS 1546.1)</option>
+                  <option value="duraplas_poly">Duraplas Heavy-Duty Polyethylene</option>
+                  <option value="everhard_concrete">Everhard / Taylex Precast Concrete</option>
+                  <option value="everhard_poly">Everhard / Graf Polyethylene</option>
+                </select>
+              </div>
+              <div class="field" id="wrapRbConst">
+                <label>Reed Bed / Wetland Cell Construction</label>
+                <select id="mRbConst">
+                  <option value="grahams_concrete_cell">Graham's Precast Concrete Cell (3.0×2.4 m · 7.2 m²)</option>
+                  <option value="duraplas_deep">Duraplas Deep Poly Tub (3.0×1.9 m · 5.7 m²)</option>
+                  <option value="duraplas_standard">Duraplas Standard Poly Tub (3.1×2.0 m · 6.2 m²)</option>
+                  <option value="duraplas_extra_deep">Duraplas Extra Deep Poly Tub (3.1×2.0 m · 6.2 m²)</option>
+                  <option value="concrete_custom">Site-Cast / Blockwork Reinforced Concrete Cell (6.0 m²)</option>
+                  <option value="auto">Auto-Select Duraplas by Wetted Depth</option>
+                </select>
+              </div>
+              <div class="field" id="wrapAwtsModel" style="display:none;">
+                <label>AWTS Brand &amp; Tank Construction</label>
+                <select id="mAwtsModel">
+                  <option value="taylex_abs">Taylex ABS Precast Concrete AWTS</option>
+                  <option value="ozzikleen_rp10">Ozzi Kleen RP10A Polyethylene AWTS</option>
+                  <option value="fuji_clean_ce1500">Fuji Clean CE1500EX Fibreglass (FRP) AWTS</option>
+                  <option value="super_treat_se8">Super-Treat SE8 Precast Concrete AWTS</option>
+                  <option value="econocycle_enc10">Econocycle ENC10 Precast Concrete AWTS</option>
+                </select>
+              </div>
+              <div class="field" id="wrapEtaDesign">
+                <label>ETA Bed Construction Design</label>
+                <select id="mEtaDesign">
+                  <option value="lcc_design_2_arch">LCC Design 2 — 250 mm Trench Arch + 50 mm Base Gravel</option>
+                  <option value="lcc_design_1">LCC Design 1 — Gravel Bed + 100 mm Slotted PVC</option>
+                  <option value="skinny_trench">Skinny ETA Trench (0.6–1.0 m Wide for Slopes 10–15%)</option>
+                </select>
+              </div>
               <div class="field"><label>Morand (1994) Soil Unit</label><select id="mMorand"></select></div>
               <div class="field"><label>Soil Texture (Most Limiting Layer)</label><select id="mSoilTexture"></select></div>
               <div class="field"><label>Reed Bed Wetted Depth (m)</label><input id="mRbDepth" type="number" step="0.05" min="0.3" max="1.0" /></div>
@@ -749,8 +790,8 @@
                   <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
                     <div class="kpi-label">Section 3.2 — Infrastructure &amp; GPS Feature Plan (OSSM-GIS-02)</div>
                     <div class="map-basemap-bar" data-pin-backdrop-group role="group" aria-label="Infrastructure map backdrop style">
-                      <button type="button" class="basemap-btn active" data-pin-backdrop="vector">Vector GIS</button>
-                      <button type="button" class="basemap-btn" data-pin-backdrop="aerial">Aerial Backdrop</button>
+                      <button type="button" class="basemap-btn" data-pin-backdrop="vector">Vector GIS</button>
+                      <button type="button" class="basemap-btn active" data-pin-backdrop="aerial">Aerial Overlay</button>
                     </div>
                   </div>
                   <div class="drawing-frame" id="prevPinMap" data-zoom-title="OSSM Infrastructure & GPS Feature Plan (OSSM-GIS-02)"></div>
@@ -767,13 +808,17 @@
                   <div class="kpi-label" style="margin-bottom:4px;">Section 9.1a — Commercial Grease Arrestor Cross-Section</div>
                   <div class="drawing-frame" id="prevGreaseXsec" data-zoom-title="Commercial Grease Arrestor Cross-Section"></div>
                 </div>
+                <div id="prevCompostingWrap" style="display:none;">
+                  <div class="kpi-label" style="margin-bottom:4px;">Section 9.1b — Composting Toilet &amp; Greywater Split Cross-Section</div>
+                  <div class="drawing-frame" id="prevCompostingXsec" data-zoom-title="Composting Toilet & Greywater Split Cross-Section"></div>
+                </div>
                 <div>
-                  <div class="kpi-label" style="margin-bottom:4px;">Section 9.2 — Septic Tank Cross-Section (AS/NZS 1546.1)</div>
-                  <div class="drawing-frame" id="prevSepticXsec" data-zoom-title="Septic Tank Cross-Section"></div>
+                  <div class="kpi-label" style="margin-bottom:4px;" id="prevSepticLabel">Section 9.2 — Septic Tank Cross-Section (AS/NZS 1546.1)</div>
+                  <div class="drawing-frame" id="prevSepticXsec" data-zoom-title="Primary Treatment Cross-Section"></div>
                 </div>
                 <div id="prevReedBedWrap">
-                  <div class="kpi-label" style="margin-bottom:4px;">Section 9.3 — Rigid Reed Bed Cross-Section</div>
-                  <div class="drawing-frame" id="prevReedBedXsec" data-zoom-title="Rigid Reed Bed Cross-Section"></div>
+                  <div class="kpi-label" style="margin-bottom:4px;">Section 9.3 — Subsurface Flow Wetland / Reed Bed Detail</div>
+                  <div class="drawing-frame" id="prevReedBedXsec" data-zoom-title="Subsurface Flow Wetland / Reed Bed Detail"></div>
                 </div>
                 <div>
                   <div class="kpi-label" style="margin-bottom:4px;" id="prevLaaLabel">Section 9.4 — Disposal Field Cross-Section</div>
@@ -1526,6 +1571,6 @@
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/consulting/app/app.js?v=27"></script>
+  <script type="module" src="/consulting/app/app.js?v=28"></script>
 </body>
 </html>

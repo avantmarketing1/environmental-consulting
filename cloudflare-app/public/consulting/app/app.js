@@ -5,11 +5,14 @@ import {
   renderCadLayoutSvg,
   runLismoreModelJS,
   wgs84ToMga56,
-} from "./lismore-engine.js?v=25";
+} from "./lismore-engine.js?v=28";
 import {
   PIN_FEATURE_SPECS,
   computePinMapViewport,
+  computeWholeLotViewport,
+  renderAwtsCrossSectionSvg,
   renderBoreholeProfileSvg,
+  renderCompostingCrossSectionSvg,
   renderEtaCrossSectionSvg,
   renderGisPinDetailMapSvg,
   renderGisSiteMapSvg,
@@ -19,8 +22,9 @@ import {
   renderSdiCrossSectionSvg,
   renderSepticCrossSectionSvg,
   renderSizingAndWaterBalanceSvg,
+  renderSprayCrossSectionSvg,
   renderTreatmentTrainSvg,
-} from "./diagrams.js?v=25";
+} from "./diagrams.js?v=28";
 import {
   deleteOfflineDraft,
   deleteOfflinePhoto,
@@ -225,7 +229,7 @@ const pyPending = new Map();
 
 function getPyWorker() {
   if (!pyWorker) {
-    pyWorker = new Worker("/consulting/app/pyodide-worker.js?v=25");
+    pyWorker = new Worker("/consulting/app/pyodide-worker.js?v=28");
     pyWorker.onmessage = (e) => {
       const msg = e.data;
       if (msg.type === "status") {
@@ -515,7 +519,11 @@ function createBlankAssessment() {
     block_size_m2: 10000,
     development_description: "Combined Secondary On-Site Wastewater Treatment and Disposal System",
     development_category: "single_dwelling",
-    pin_map_backdrop: "vector",
+    pin_map_backdrop: "aerial",
+    tank_construction: "grahams_concrete",
+    reed_bed_construction: "grahams_concrete_cell",
+    awts_model: "taylex_abs",
+    eta_design_style: "lcc_design_2_arch",
     deliverables: { ossm: true, see: true },
     project_brief: "",
     wastewater_sources: [],
@@ -672,6 +680,15 @@ function hydrateFormFromState() {
   document.getElementById("mWaterSupply").value = a.water_supply || "roof_full_water_saving";
   document.getElementById("mTreatment").value = a.treatment_system || "secondary_reed_bed";
   document.getElementById("mLaaType").value = a.land_application_type || "eta_beds";
+  const elTankC = document.getElementById("mTankConst");
+  if (elTankC) elTankC.value = a.tank_construction || "grahams_concrete";
+  const elRbC = document.getElementById("mRbConst");
+  if (elRbC) elRbC.value = a.reed_bed_construction || "grahams_concrete_cell";
+  const elAwtsM = document.getElementById("mAwtsModel");
+  if (elAwtsM) elAwtsM.value = a.awts_model || "taylex_abs";
+  const elEtaD = document.getElementById("mEtaDesign");
+  if (elEtaD) elEtaD.value = a.eta_design_style || "lcc_design_2_arch";
+  syncTreatmentConstructionFields();
   document.getElementById("mMorand").value = a.morand_code || "co";
   document.getElementById("mSoilTexture").value = String(a.soil_texture_id ?? 9);
   document.getElementById("mRbDepth").value = a.reed_bed_wetted_depth_m ?? 0.7;
@@ -797,6 +814,15 @@ function syncStateFromForm() {
   a.water_supply = document.getElementById("mWaterSupply").value;
   a.treatment_system = document.getElementById("mTreatment").value;
   a.land_application_type = document.getElementById("mLaaType").value;
+  const elTankC = document.getElementById("mTankConst");
+  if (elTankC) a.tank_construction = elTankC.value || "grahams_concrete";
+  const elRbC = document.getElementById("mRbConst");
+  if (elRbC) a.reed_bed_construction = elRbC.value || "auto";
+  const elAwtsM = document.getElementById("mAwtsModel");
+  if (elAwtsM) a.awts_model = elAwtsM.value || "taylex_abs";
+  const elEtaD = document.getElementById("mEtaDesign");
+  if (elEtaD) a.eta_design_style = elEtaD.value || "lcc_design_2_arch";
+  syncTreatmentConstructionFields();
   a.morand_code = document.getElementById("mMorand").value;
   a.soil_texture_id = Number(document.getElementById("mSoilTexture").value || 9);
   a.reed_bed_wetted_depth_m = Number(document.getElementById("mRbDepth").value || 0.7);
@@ -1012,8 +1038,21 @@ function renderReadinessBars() {
   }
 }
 
+function syncTreatmentConstructionFields() {
+  const trt = document.getElementById("mTreatment")?.value || "secondary_reed_bed";
+  const laa = document.getElementById("mLaaType")?.value || "eta_beds";
+  const isAwts = trt === "secondary_awts";
+  const hasRb = trt === "secondary_reed_bed" || trt === "composting_toilet_greywater";
+  const isEta = laa === "eta_beds";
+  const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? "" : "none"; };
+  show("wrapTankConst", !isAwts);
+  show("wrapRbConst", hasRb);
+  show("wrapAwtsModel", isAwts);
+  show("wrapEtaDesign", isEta);
+}
+
 function getPinMapBackdropMode() {
-  return assessment?.pin_map_backdrop === "aerial" ? "aerial" : "vector";
+  return assessment?.pin_map_backdrop === "vector" ? "vector" : "aerial";
 }
 
 function syncPinBackdropButtons() {
@@ -1059,36 +1098,21 @@ function loadCorsImage(url, timeoutMs = 8000) {
  */
 async function captureAerialBackdropDataUrl(vp) {
   if (!vp || !navigator.onLine) return null;
-  const preferNsw = activeBasemap === "nsw_aerial";
-  const providers = preferNsw
-    ? [
-        {
-          id: "nsw_aerial",
-          label: "NSW Spatial Services (SIX Maps) Aerial",
-          maxZoom: 20,
-          url: (z, x, y) => `https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/tile/${z}/${y}/${x}`,
-        },
-        {
-          id: "esri_satellite",
-          label: "Esri World Imagery",
-          maxZoom: 19,
-          url: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
-        },
-      ]
-    : [
-        {
-          id: "esri_satellite",
-          label: "Esri World Imagery",
-          maxZoom: 19,
-          url: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
-        },
-        {
-          id: "nsw_aerial",
-          label: "NSW Spatial Services (SIX Maps) Aerial",
-          maxZoom: 20,
-          url: (z, x, y) => `https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/tile/${z}/${y}/${x}`,
-        },
-      ];
+  // Prefer NSW Spatial Services (SIX Maps) high-res aerial imagery across NSW (avoids Esri coastal 500s), fallback to Esri World Imagery
+  const providers = [
+    {
+      id: "nsw_aerial",
+      label: "NSW Spatial Services (SIX Maps) Aerial",
+      maxZoom: 20,
+      url: (z, x, y) => `https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/tile/${z}/${y}/${x}`,
+    },
+    {
+      id: "esri_satellite",
+      label: "Esri World Imagery",
+      maxZoom: 19,
+      url: (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
+    },
+  ];
 
   for (const prov of providers) {
     const z = Math.min(prov.maxZoom, vp.zoom);
@@ -1146,6 +1170,22 @@ async function captureAerialBackdropDataUrl(vp) {
   return null;
 }
 
+async function buildWholeLotGisSvgWithBackdrop(drawingCode, submissionLabel) {
+  const mode = getPinMapBackdropMode();
+  let aerial = null;
+  if (mode === "aerial" && spatial?.parcel_geojson) {
+    const wholeVp = computeWholeLotViewport(spatial);
+    if (wholeVp) aerial = await captureAerialBackdropDataUrl(wholeVp);
+  }
+  return renderGisSiteMapSvg(assessment, spatial, {
+    drawingCode,
+    submissionLabel,
+    model: lastModel,
+    backdropMode: aerial ? "aerial" : "vector",
+    aerialDataUrl: aerial?.dataUrl || null,
+  });
+}
+
 async function buildPinDetailSvgWithBackdrop(drawingCode, submissionLabel) {
   const mode = getPinMapBackdropMode();
   const vp = computePinMapViewport(assessment, spatial);
@@ -1200,14 +1240,19 @@ function renderEmbeddedDrawingsPreview() {
   if (elPinMap) elPinMap.innerHTML = vectorOssmPinSvg;
   if (elSeePinMap) elSeePinMap.innerHTML = vectorSeePinSvg;
 
-  if (getPinMapBackdropMode() === "aerial" && computePinMapViewport(assessment, spatial)) {
+  if (getPinMapBackdropMode() === "aerial") {
+    const hasPinsVp = Boolean(computePinMapViewport(assessment, spatial));
     Promise.all([
-      buildPinDetailSvgWithBackdrop("OSSM-GIS-02", "S68 SUBMISSION"),
-      buildPinDetailSvgWithBackdrop("SEE-GIS-02", "DA SUBMISSION"),
-    ]).then(([ossmAerialSvg, seeAerialSvg]) => {
+      spatial?.parcel_geojson ? buildWholeLotGisSvgWithBackdrop("OSSM-GIS-01", "S68 SUBMISSION") : Promise.resolve(null),
+      spatial?.parcel_geojson ? buildWholeLotGisSvgWithBackdrop("SEE-GIS-01", "DA SUBMISSION") : Promise.resolve(null),
+      hasPinsVp ? buildPinDetailSvgWithBackdrop("OSSM-GIS-02", "S68 SUBMISSION") : Promise.resolve(null),
+      hasPinsVp ? buildPinDetailSvgWithBackdrop("SEE-GIS-02", "DA SUBMISSION") : Promise.resolve(null),
+    ]).then(([ossmWholeSvg, seeWholeSvg, ossmAerialSvg, seeAerialSvg]) => {
       if (seq !== pinMapPreviewSeq) return;
-      if (elPinMap) elPinMap.innerHTML = ossmAerialSvg;
-      if (elSeePinMap) elSeePinMap.innerHTML = seeAerialSvg;
+      if (elGis && ossmWholeSvg) elGis.innerHTML = ossmWholeSvg;
+      if (elSeeGis && seeWholeSvg) elSeeGis.innerHTML = seeWholeSvg;
+      if (elPinMap && ossmAerialSvg) elPinMap.innerHTML = ossmAerialSvg;
+      if (elSeePinMap && seeAerialSvg) elSeePinMap.innerHTML = seeAerialSvg;
     }).catch(() => {});
   }
 
@@ -1215,22 +1260,50 @@ function renderEmbeddedDrawingsPreview() {
   if (elGrWrap) elGrWrap.style.display = hasGrease ? "block" : "none";
   if (elGr && hasGrease) elGr.innerHTML = renderGreaseArrestorCrossSectionSvg(lastModel);
 
-  if (elSep) elSep.innerHTML = renderSepticCrossSectionSvg(lastModel);
+  const isComposting = assessment.treatment_system === "composting_toilet_greywater";
+  const isAwts = assessment.treatment_system === "secondary_awts";
+  const hasRb = assessment.treatment_system === "secondary_reed_bed" || isComposting;
+  const elCompWrap = document.getElementById("prevCompostingWrap");
+  const elComp = document.getElementById("prevCompostingXsec");
+  if (elCompWrap) elCompWrap.style.display = isComposting ? "block" : "none";
+  if (elComp && isComposting) elComp.innerHTML = renderCompostingCrossSectionSvg(assessment, lastModel);
 
-  const hasRb = assessment.treatment_system === "secondary_reed_bed";
+  const elSepLabel = document.getElementById("prevSepticLabel");
+  if (elSepLabel) {
+    elSepLabel.textContent = isAwts
+      ? "Section 9.2 — AWTS 4-Chamber Cross-Section (AS/NZS 1546.3)"
+      : isComposting
+        ? "Section 9.2 — Greywater Septic Tank Cross-Section (AS/NZS 1546.1)"
+        : "Section 9.2 — Primary Septic Tank Cross-Section (AS/NZS 1546.1)";
+  }
+  if (elSep) {
+    elSep.innerHTML = isAwts
+      ? renderAwtsCrossSectionSvg(assessment, lastModel)
+      : renderSepticCrossSectionSvg(lastModel, assessment);
+  }
+
   if (elRbWrap) elRbWrap.style.display = hasRb ? "block" : "none";
   if (elRb && hasRb) elRb.innerHTML = renderReedBedCrossSectionSvg(assessment, lastModel);
 
   const isIrrig = assessment.land_application_type !== "eta_beds";
+  const isSpray = assessment.land_application_type === "surface_spray_irrigation";
   if (elLaaLabel) {
-    elLaaLabel.textContent = isIrrig
-      ? "Section 9.4 — Sub-Surface Drip Irrigation Cross-Section"
-      : "Section 9.4 — ETA Bed Cross-Section (LCC Design 1)";
+    elLaaLabel.textContent = isSpray
+      ? "Section 9.4 — Surface Spray Irrigation Cross-Section"
+      : isIrrig
+        ? "Section 9.4 — Sub-Surface Drip Irrigation Cross-Section"
+        : assessment.eta_design_style === "lcc_design_2_arch"
+          ? "Section 9.4 — ETA Bed Cross-Section (LCC Design 2 — 250 mm Arch)"
+          : assessment.eta_design_style === "skinny_trench"
+            ? "Section 9.4 — Skinny ETA Trench Cross-Section"
+            : "Section 9.4 — ETA Bed Cross-Section (LCC Design 1)";
   }
   if (elLaa) {
-    elLaa.innerHTML = isIrrig
-      ? renderSdiCrossSectionSvg(assessment, lastModel)
-      : renderEtaCrossSectionSvg(assessment, lastModel, lastAudit);
+    elLaa.innerHTML = isSpray
+      ? renderSprayCrossSectionSvg(assessment, lastModel)
+      : isIrrig
+        ? renderSdiCrossSectionSvg(assessment, lastModel)
+        : renderEtaCrossSectionSvg(assessment, lastModel, lastAudit);
   }
 }
 
@@ -3286,12 +3359,15 @@ document.getElementById("btnCompilePackage").addEventListener("click", async () 
   if (prog) prog.classList.add("active");
   try {
     logExport("Rasterizing GIS Site Map, CAD Layout Plan, Treatment Train & Engineering Cross-Sections...");
-    const hasRb = assessment.treatment_system === "secondary_reed_bed";
+    const hasPins = Boolean(computePinMapViewport(assessment, spatial));
+    const isComposting = assessment.treatment_system === "composting_toilet_greywater";
     const isAwts = assessment.treatment_system === "secondary_awts";
+    const hasRb = assessment.treatment_system === "secondary_reed_bed" || isComposting;
     const isIrrig = assessment.land_application_type !== "eta_beds";
+    const isSpray = assessment.land_application_type === "surface_spray_irrigation";
     const hasGrease = (lastModel.grease_arrestor_min_l || 0) > 0;
 
-    const hasPins = Boolean(computePinMapViewport(assessment, spatial));
+    const gisWholeSvg = await buildWholeLotGisSvgWithBackdrop("OSSM-GIS-01", "S68 SUBMISSION");
     const pinDetailSvg = hasPins
       ? await buildPinDetailSvgWithBackdrop("OSSM-GIS-02", "S68 SUBMISSION")
       : null;
@@ -3304,28 +3380,34 @@ document.getElementById("btnCompilePackage").addEventListener("click", async () 
       sizingPngBytes,
       bhPngBytes,
       greasePngBytes,
+      compostingPngBytes,
       septicPngBytes,
+      awtsPngBytes,
       rbPngBytes,
       laaPngBytes,
     ] = await Promise.all([
       rasterizeSvgToPngArrayBuffer(renderCadLayoutSvg(assessment, lastModel), "CAD Layout"),
-      rasterizeSvgToPngArrayBuffer(renderGisSiteMapSvg(assessment, spatial, { drawingCode: "OSSM-GIS-01", submissionLabel: "S68 SUBMISSION", model: lastModel }), "GIS Site Map"),
+      rasterizeSvgToPngArrayBuffer(gisWholeSvg, "GIS Site Map"),
       pinDetailSvg ? rasterizeSvgToPngArrayBuffer(pinDetailSvg, "Infrastructure & GPS Feature Plan") : Promise.resolve(null),
       rasterizeSvgToPngArrayBuffer(renderTreatmentTrainSvg(assessment, lastModel), "Treatment Train"),
       rasterizeSvgToPngArrayBuffer(renderSizingAndWaterBalanceSvg(assessment, lastModel), "Sizing & Water Balance Chart"),
       (assessment.boreholes || []).length ? rasterizeSvgToPngArrayBuffer(renderBoreholeProfileSvg(assessment, lastModel, lastAudit), "Borehole Soil Profile") : Promise.resolve(null),
       hasGrease ? rasterizeSvgToPngArrayBuffer(renderGreaseArrestorCrossSectionSvg(lastModel), "Grease Arrestor Cross-Section") : Promise.resolve(null),
-      !isAwts ? rasterizeSvgToPngArrayBuffer(renderSepticCrossSectionSvg(lastModel), "Septic Cross-Section") : Promise.resolve(null),
+      isComposting ? rasterizeSvgToPngArrayBuffer(renderCompostingCrossSectionSvg(assessment, lastModel), "Composting Toilet Cross-Section") : Promise.resolve(null),
+      !isAwts ? rasterizeSvgToPngArrayBuffer(renderSepticCrossSectionSvg(lastModel, assessment), "Septic Cross-Section") : Promise.resolve(null),
+      isAwts ? rasterizeSvgToPngArrayBuffer(renderAwtsCrossSectionSvg(assessment, lastModel), "AWTS Cross-Section") : Promise.resolve(null),
       hasRb ? rasterizeSvgToPngArrayBuffer(renderReedBedCrossSectionSvg(assessment, lastModel), "Reed Bed Cross-Section") : Promise.resolve(null),
       rasterizeSvgToPngArrayBuffer(
-        isIrrig
-          ? renderSdiCrossSectionSvg(assessment, lastModel)
-          : renderEtaCrossSectionSvg(assessment, lastModel, lastAudit),
-        isIrrig ? "SDI Cross-Section" : "ETA Cross-Section",
+        isSpray
+          ? renderSprayCrossSectionSvg(assessment, lastModel)
+          : isIrrig
+            ? renderSdiCrossSectionSvg(assessment, lastModel)
+            : renderEtaCrossSectionSvg(assessment, lastModel, lastAudit),
+        isSpray ? "Spray Irrigation Cross-Section" : isIrrig ? "SDI Cross-Section" : "ETA Cross-Section",
       ),
     ]);
 
-    const embeddedDrawingsCount = [cadPngBytes, gisPngBytes, pinMapPngBytes, ttPngBytes, sizingPngBytes, bhPngBytes, greasePngBytes, septicPngBytes, rbPngBytes, laaPngBytes].filter(Boolean).length;
+    const embeddedDrawingsCount = [cadPngBytes, gisPngBytes, pinMapPngBytes, ttPngBytes, sizingPngBytes, bhPngBytes, greasePngBytes, compostingPngBytes, septicPngBytes, awtsPngBytes, rbPngBytes, laaPngBytes].filter(Boolean).length;
     logExport(`Rasterized ${embeddedDrawingsCount} engineering drawing(s). Compiling .DOCX + .DXF in Pyodide...`);
 
     const diagrams = {
@@ -3334,7 +3416,9 @@ document.getElementById("btnCompilePackage").addEventListener("click", async () 
       sizing_chart: sizingPngBytes,
       borehole_profile: bhPngBytes,
       grease_xsec: greasePngBytes,
+      composting_xsec: compostingPngBytes,
       septic_xsec: septicPngBytes,
+      awts_xsec: awtsPngBytes,
       reed_bed_xsec: rbPngBytes,
       laa_xsec: laaPngBytes,
     };

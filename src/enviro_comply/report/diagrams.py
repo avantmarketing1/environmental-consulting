@@ -26,12 +26,17 @@ from enviro_comply.schemas.ossm import (
 
 
 def render_treatment_train_png(inp: SiteAssessmentInput, model: WastewaterModelResult, out_png: Path) -> Path:
-    has_rb = inp.treatment_system == TreatmentSystemType.SECONDARY_REED_BED
+    is_composting = inp.treatment_system == TreatmentSystemType.COMPOSTING_TOILET_GREYWATER
+    has_rb = inp.treatment_system in (
+        TreatmentSystemType.SECONDARY_REED_BED,
+        TreatmentSystemType.COMPOSTING_TOILET_GREYWATER,
+    )
     is_awts = inp.treatment_system == TreatmentSystemType.SECONDARY_AWTS
     is_irrig = inp.land_application_type != LandApplicationType.ETA_BEDS
+    is_spray = inp.land_application_type == LandApplicationType.SURFACE_SPRAY_IRRIGATION
     tr = model.trench_layout
 
-    src_title = "MULTI-USE SOURCES" if model.source_breakdown else "SOURCE"
+    src_title = "GREYWATER SOURCE" if is_composting else ("MULTI-USE SOURCES" if model.source_breakdown else "SOURCE")
     src_sub = (
         f"{len(model.source_breakdown)} Sources ({model.design_persons} EP)"
         if model.source_breakdown
@@ -40,6 +45,14 @@ def render_treatment_train_png(inp: SiteAssessmentInput, model: WastewaterModelR
     steps = [
         (src_title, src_sub, f"{model.total_flow_ld:.0f} L/day (BOD {model.weighted_influent_bod_mgl:.0f})", "#f1f5f9", "#334155"),
     ]
+    if is_composting:
+        steps.append((
+            "COMPOSTING TOILET",
+            (inp.composting_toilet_model or "Waterless Dry Toilet")[:22],
+            "100% Blackwater Diverted",
+            "#ecfccb",
+            "#4d7c0f",
+        ))
     if model.grease_arrestor_min_l > 0:
         steps.append((
             "GREASE ARRESTOR",
@@ -48,10 +61,18 @@ def render_treatment_train_png(inp: SiteAssessmentInput, model: WastewaterModelR
             "#fef3c7",
             "#b45309",
         ))
+    tank_short = (model.tank_construction_label or "Septic Tank").split(" ")[0]
+    awts_short = (model.awts_model_label or "NSW Health AWTS")[:22]
     steps.append(
-        ("SECONDARY AWTS", "NSW Health Accredited", "Aeration + Disinfection", "#fed7aa", "#9a3412")
+        ("SECONDARY AWTS", awts_short, "Aeration + Disinfection", "#fed7aa", "#9a3412")
         if is_awts
-        else ("PRIMARY SEPTIC", f"{model.septic_tank_min_l} L Tank", f"Baffle + Filter ({model.septic_retention_days:.1f} d)", "#fed7aa", "#9a3412")
+        else (
+            "GREYWATER SEPTIC" if is_composting else "PRIMARY SEPTIC",
+            f"{model.septic_tank_min_l} L {tank_short}",
+            f"Baffle + Filter ({model.septic_retention_days:.1f} d)",
+            "#fed7aa",
+            "#9a3412",
+        )
     )
     if model.surge_tank_min_l > 0:
         steps.append((
@@ -62,9 +83,10 @@ def render_treatment_train_png(inp: SiteAssessmentInput, model: WastewaterModelR
             "#6d28d9",
         ))
     if has_rb:
+        rb_mat = "Concrete Cell" if "concrete" in (model.recommended_reed_bed_model or "").lower() else "Rigid Tub"
         steps.append((
-            "SECONDARY REED BED",
-            f"{model.recommended_reed_bed_count}× Rigid Tub ({model.recommended_reed_bed_provided_m2:.1f} m²)",
+            "GREYWATER REED BED" if is_composting else "SUBSURFACE WETLAND",
+            f"{model.recommended_reed_bed_count}× {rb_mat} ({model.recommended_reed_bed_provided_m2:.1f} m²)",
             f"HRT {model.reed_bed_hrt_days:.1f} d · {model.n_removal_pct:.0f}% N Rem.",
             "#bbf7d0",
             "#166534",
@@ -72,7 +94,7 @@ def render_treatment_train_png(inp: SiteAssessmentInput, model: WastewaterModelR
     if is_irrig:
         steps.append(("PUMP WELL", "1,800 L + Alarm", "Disc Filter + Index Valve", "#e0f2fe", "#0369a1"))
     steps.append((
-        "IRRIGATION ZONE" if is_irrig else "ETA DISPOSAL FIELD",
+        "SPRAY IRRIGATION" if is_spray else ("IRRIGATION ZONE" if is_irrig else "ETA DISPOSAL FIELD"),
         f"{tr.trench_length_m:.1f} m × {tr.trench_width_m:.1f} m ({model.required_laa_m2:.1f} m²)"
         if is_irrig
         else f"{tr.number_of_trenches}× Bed {tr.trench_length_m:.1f} m × {tr.trench_width_m:.1f} m",
@@ -492,6 +514,114 @@ def render_borehole_profile_png(
     return out_png
 
 
+def render_awts_xsec_png(inp: SiteAssessmentInput, model: WastewaterModelResult, out_png: Path) -> Path:
+    fig, ax = plt.subplots(figsize=(8.4, 4.3), dpi=200)
+    ax.set_xlim(0, 10)
+    ax.set_ylim(0, 5.5)
+    ax.axis("off")
+
+    label = (model.awts_model_label or "NSW Health Accredited AWTS").upper()
+    ax.text(5.0, 5.22, f"CROSS-SECTION — {label} (AS/NZS 1546.3)", ha="center", fontsize=10.2, fontweight="bold", color="#0d241b")
+    ax.text(5.0, 4.92, f"Design Flow: {model.total_flow_ld:.0f} L/d ({model.design_persons} EP) · BOD <= 20 mg/L · TSS <= 30 mg/L · Quarterly Servicing Mandatory", ha="center", fontsize=8.0, color="#475569")
+
+    ax.add_patch(patches.Rectangle((0.3, 0.55), 9.4, 3.15, facecolor="#f5f0e6", edgecolor="none"))
+    ax.plot([0.3, 9.7], [3.7, 3.7], color="#3f6212", lw=2.0, linestyle="--")
+    ax.add_patch(patches.Rectangle((0.8, 0.55), 8.4, 0.25, facecolor="#cbd5e1", edgecolor="#64748b", hatch="..."))
+    ax.text(5.0, 0.30, "100 mm Compacted Level Crusher-Dust Bedding · Install Above 1-in-100 Year Flood Level", ha="center", fontsize=7.4, fontweight="bold", color="#334155")
+
+    # 4-chamber tank shell
+    ax.add_patch(patches.Rectangle((0.9, 0.8), 8.2, 2.75, facecolor="#eff6ff", edgecolor="#1e293b", lw=2.5))
+    ax.add_patch(patches.Rectangle((0.95, 0.85), 8.1, 2.0, facecolor="#dbeafe", edgecolor="none"))
+    for bx in [3.0, 5.6, 7.4]:
+        ax.plot([bx, bx], [0.85, 3.52], color="#475569", lw=2.0)
+
+    ax.text(1.95, 3.25, "1. Primary\nSettling", ha="center", va="center", fontsize=7.6, fontweight="bold", color="#9a3412")
+    ax.text(4.3, 3.25, "2. Aeration &\nBio-Media", ha="center", va="center", fontsize=7.6, fontweight="bold", color="#166534")
+    ax.text(6.5, 3.25, "3. Clarifier\nHopper", ha="center", va="center", fontsize=7.6, fontweight="bold", color="#0369a1")
+    ax.text(8.25, 3.25, "4. Chlorine\n& Pump", ha="center", va="center", fontsize=7.6, fontweight="bold", color="#1e40af")
+
+    # Blower + alarm box above aeration chamber
+    ax.add_patch(patches.Rectangle((3.55, 3.85), 1.5, 0.65, facecolor="#fef3c7", edgecolor="#b45309", lw=1.5))
+    ax.text(4.3, 4.18, "Air Blower +\nHigh-Level Alarm", ha="center", va="center", fontsize=7.0, fontweight="bold", color="#92400e")
+    ax.plot([4.3, 4.3], [3.85, 1.1], color="#b45309", lw=1.8)
+    ax.add_patch(patches.Rectangle((3.4, 1.0), 1.8, 0.16, facecolor="#b45309"))
+    ax.add_patch(patches.Rectangle((8.0, 1.0), 0.55, 0.75, facecolor="#0284c7", edgecolor="#0c4a6e", lw=1.4))
+    ax.text(8.27, 1.38, "PUMP", ha="center", va="center", fontsize=6.5, fontweight="bold", color="white")
+
+    fig.tight_layout(pad=0.15)
+    fig.savefig(out_png, dpi=200, facecolor="white")
+    plt.close(fig)
+    return out_png
+
+
+def render_composting_xsec_png(inp: SiteAssessmentInput, model: WastewaterModelResult, out_png: Path) -> Path:
+    fig, ax = plt.subplots(figsize=(8.4, 4.3), dpi=200)
+    ax.set_xlim(0, 10)
+    ax.set_ylim(0, 5.5)
+    ax.axis("off")
+
+    cmodel = inp.composting_toilet_model or "NSW Health Accredited Waterless Composting System"
+    ax.text(5.0, 5.22, "CROSS-SECTION — WATERLESS COMPOSTING TOILET & GREYWATER SPLIT (AS/NZS 1546.2)", ha="center", fontsize=9.8, fontweight="bold", color="#0d241b")
+    ax.text(5.0, 4.92, f"{cmodel} · Blackwater 100% Diverted · Greywater Flow: {model.total_flow_ld:.0f} L/d -> {model.septic_tank_min_l} L Tank", ha="center", fontsize=8.0, color="#475569")
+
+    # Floor & pedestal
+    ax.add_patch(patches.Rectangle((0.6, 3.0), 4.6, 1.5, facecolor="#f8fafc", edgecolor="#475569", lw=1.4))
+    ax.add_patch(patches.Rectangle((0.5, 2.85), 4.8, 0.18, facecolor="#94a3b8", edgecolor="#334155"))
+    ax.add_patch(patches.Rectangle((1.9, 3.03), 0.8, 0.75, facecolor="#ffffff", edgecolor="#0f172a", lw=1.8))
+    ax.text(2.3, 3.95, "Waterless Pedestal", ha="center", fontsize=7.4, fontweight="bold", color="#0f172a")
+    ax.add_patch(patches.Rectangle((2.05, 2.25), 0.5, 0.6, facecolor="#e2e8f0", edgecolor="#334155"))
+
+    # Composting chamber
+    ax.add_patch(patches.Rectangle((1.0, 0.7), 3.6, 1.55, facecolor="#fefce8", edgecolor="#365314", lw=2.2))
+    ax.add_patch(patches.Polygon([[1.1, 0.75], [1.4, 1.75], [2.4, 1.9], [4.4, 1.15], [4.4, 0.75]], facecolor="#854d0e", alpha=0.82))
+    ax.text(2.5, 1.25, "Aerobic Compost Pile\n& Matured Humus Hatch", ha="center", va="center", fontsize=7.4, fontweight="bold", color="white")
+    ax.add_patch(patches.Rectangle((3.7, 2.25), 0.25, 2.45, facecolor="#cbd5e1", edgecolor="#334155"))
+    ax.text(4.05, 4.5, "150 mm Vent\n+ Fan/Whirlybird", ha="left", va="center", fontsize=7.0, fontweight="bold", color="#365314")
+
+    # Right compliance summary box
+    ax.add_patch(patches.Rectangle((5.5, 0.7), 4.0, 3.8, facecolor="#f7f5ef", edgecolor="#143628", lw=1.3))
+    ax.text(7.5, 4.22, "GREYWATER SPLIT SUMMARY", ha="center", fontsize=8.4, fontweight="bold", color="#143628")
+    ax.text(5.7, 3.7, f"• Greywater Tank: {model.septic_tank_min_l} L + Filter", fontsize=7.6, color="#1e293b")
+    ax.text(5.7, 3.25, f"• Greywater Reed Bed: {model.recommended_reed_bed_provided_m2:.1f} m²", fontsize=7.6, color="#1e293b")
+    ax.text(5.7, 2.8, f"• Reduced LAA: {model.required_laa_m2:.1f} m² (+100% Reserve)", fontsize=7.6, color="#1e293b")
+    ax.text(5.7, 2.25, "• Humus Burial: >= 100 mm cover,", fontsize=7.6, color="#365314", fontweight="bold")
+    ax.text(5.7, 1.9, "  >= 40 m gully / 100 m creek", fontsize=7.6, color="#365314")
+    ax.text(5.7, 1.35, f"• Accred: {inp.composting_accreditation_ref or 'Attach NSW Health Cert'}", fontsize=7.4, color="#9a3412")
+
+    fig.tight_layout(pad=0.15)
+    fig.savefig(out_png, dpi=200, facecolor="white")
+    plt.close(fig)
+    return out_png
+
+
+def render_spray_xsec_png(inp: SiteAssessmentInput, model: WastewaterModelResult, out_png: Path) -> Path:
+    tr = model.trench_layout
+    fig, ax = plt.subplots(figsize=(8.2, 4.2), dpi=200)
+    ax.set_xlim(0, 10)
+    ax.set_ylim(0, 5.4)
+    ax.axis("off")
+
+    ax.text(5.0, 5.15, f"SURFACE SPRAY IRRIGATION CROSS-SECTION — {tr.trench_length_m:.1f} m × {tr.trench_width_m:.1f} m ZONE", ha="center", fontsize=10.0, fontweight="bold", color="#0d241b")
+    ax.text(5.0, 4.85, f"Required LAA: {model.required_laa_m2:.1f} m² · DIR {model.max_deep_drainage_mmd:.1f} mm/d · Tertiary Disinfected Effluent · Low-Throw (< 1.5 m Plume)", ha="center", fontsize=7.9, color="#475569")
+
+    ax.add_patch(patches.Rectangle((0.4, 0.5), 9.2, 1.6, facecolor="#e7dcc9", edgecolor="none"))
+    ax.add_patch(patches.Rectangle((0.4, 2.1), 9.2, 0.85, facecolor="#c7a97e", alpha=0.65, edgecolor="none"))
+    ax.plot([0.4, 9.6], [2.95, 2.95], color="#15803d", lw=2.5)
+    ax.plot([0.4, 9.6], [2.45, 2.45], color="#7e22ce", lw=3.0)
+    ax.plot([0.4, 9.6], [4.35, 4.35], color="#dc2626", lw=1.2, linestyle="--")
+    ax.text(9.5, 4.46, "Max Spray Plume < 1.5 m (Coarse Droplets)", ha="right", fontsize=7.4, fontweight="bold", color="#dc2626")
+
+    for sx in [2.3, 5.0, 7.7]:
+        ax.plot([sx, sx], [2.45, 3.55], color="#7e22ce", lw=2.4)
+        ax.add_patch(patches.Arc((sx, 3.1), 2.2, 1.9, theta1=0, theta2=180, color="#0284c7", lw=1.6, linestyle="--"))
+
+    ax.text(5.0, 1.35, "Buried Purple Reclaimed-Water Supply Line + Low-Throw Impact/Wobbler Sprinklers\nMaintain >= 15 m Spray Drift Buffer · 2× 'RECYCLED WATER — DO NOT DRINK' Signs · Certified Irrigation Design Plan (CIDP)", ha="center", fontsize=7.7, fontweight="bold", color="#1e293b")
+    fig.tight_layout(pad=0.15)
+    fig.savefig(out_png, dpi=200, facecolor="white")
+    plt.close(fig)
+    return out_png
+
+
 def generate_all_report_diagrams(
     inp: SiteAssessmentInput,
     model: WastewaterModelResult,
@@ -508,12 +638,21 @@ def generate_all_report_diagrams(
         out["borehole_profile"] = render_borehole_profile_png(inp, model, audit, output_dir / f"{slug}_Borehole_Profile.png")
     if model.grease_arrestor_min_l > 0:
         out["grease_xsec"] = render_grease_arrestor_xsec_png(model, output_dir / f"{slug}_Grease_Arrestor_XSec.png")
-    if inp.treatment_system != TreatmentSystemType.SECONDARY_AWTS:
+    if inp.treatment_system == TreatmentSystemType.COMPOSTING_TOILET_GREYWATER:
+        out["composting_xsec"] = render_composting_xsec_png(inp, model, output_dir / f"{slug}_Composting_XSec.png")
+    if inp.treatment_system == TreatmentSystemType.SECONDARY_AWTS:
+        out["awts_xsec"] = render_awts_xsec_png(inp, model, output_dir / f"{slug}_AWTS_XSec.png")
+    else:
         out["septic_xsec"] = render_septic_xsec_png(model, output_dir / f"{slug}_Septic_XSec.png")
-    if inp.treatment_system == TreatmentSystemType.SECONDARY_REED_BED:
+    if inp.treatment_system in (
+        TreatmentSystemType.SECONDARY_REED_BED,
+        TreatmentSystemType.COMPOSTING_TOILET_GREYWATER,
+    ):
         out["reed_bed_xsec"] = render_reed_bed_xsec_png(inp, model, output_dir / f"{slug}_ReedBed_XSec.png")
     if inp.land_application_type == LandApplicationType.ETA_BEDS:
         out["laa_xsec"] = render_eta_xsec_png(inp, model, audit, output_dir / f"{slug}_ETA_XSec.png")
+    elif inp.land_application_type == LandApplicationType.SURFACE_SPRAY_IRRIGATION:
+        out["laa_xsec"] = render_spray_xsec_png(inp, model, output_dir / f"{slug}_Spray_XSec.png")
     else:
         out["laa_xsec"] = render_sdi_xsec_png(inp, model, output_dir / f"{slug}_SDI_XSec.png")
     return out

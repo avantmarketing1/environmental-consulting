@@ -204,15 +204,19 @@ def resolve_layout_geometry(
     dw_w = float(dw_pin.width_m) if (dw_pin and dw_pin.width_m) else 10.0
     dw_l = float(dw_pin.length_m) if (dw_pin and dw_pin.length_m) else 6.0
 
-    st_pin = pins_by_type.get("septic_tank")
+    st_pin = pins_by_type.get("septic_tank") or pins_by_type.get("awts")
     st_x, st_y = pin_xy(st_pin, (dw_x, dw_y - dw_l / 2.0 - 4.5))
     st_r = 1.0
 
-    has_rb = inp.treatment_system == TreatmentSystemType.SECONDARY_REED_BED
+    has_rb = inp.treatment_system in (
+        TreatmentSystemType.SECONDARY_REED_BED,
+        TreatmentSystemType.COMPOSTING_TOILET_GREYWATER,
+    )
     rb_pin = pins_by_type.get("reed_bed")
     rb_x, rb_y = pin_xy(rb_pin, (st_x, st_y - 4.0))
-    rb_w = 1.9
-    rb_l = 3.0 * max(1, model.recommended_reed_bed_count)
+    rb_dims = model.recommended_reed_bed_dims or {}
+    rb_w = float(rb_dims.get("width_m") or 1.9)
+    rb_l = float(rb_dims.get("length_m") or 3.0) * max(1, model.recommended_reed_bed_count)
 
     is_irrig = inp.land_application_type != LandApplicationType.ETA_BEDS
     tr = model.trench_layout

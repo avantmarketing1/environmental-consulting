@@ -350,11 +350,20 @@ export function runLismoreModelJS(inp, rules, climate) {
       rbArea = (rbHrt * qM3d) / (wettedDepth * 0.4);
     }
     nRem = Math.max(0, 1.0 - tnOut / tnIn);
-    const bestTray = [...rules.reed_bed_trays].sort((a, b) => Math.abs(a.wetted_depth_m - wettedDepth) - Math.abs(b.wetted_depth_m - wettedDepth))[0];
+    const reqRbConst = inp.reed_bed_construction || "auto";
+    let bestTray = reqRbConst !== "auto" ? rules.reed_bed_trays.find((t) => t.id === reqRbConst) : null;
+    if (!bestTray) {
+      const autoPool = rules.reed_bed_trays.filter((t) => t.auto_pool !== false);
+      const pool = autoPool.length ? autoPool : rules.reed_bed_trays;
+      bestTray = [...pool].sort((a, b) => Math.abs(a.wetted_depth_m - wettedDepth) - Math.abs(b.wetted_depth_m - wettedDepth))[0];
+    }
     rbModel = bestTray.model;
     rbCount = Math.max(1, Math.ceil(rbArea / bestTray.area_m2));
     rbProvided = r2(rbCount * bestTray.area_m2);
     rbDims = {
+      id: bestTray.id || "",
+      manufacturer: bestTray.manufacturer || "",
+      material: bestTray.material || "Polyethylene",
       length_m: bestTray.length_m,
       width_m: bestTray.width_m,
       depth_m: bestTray.depth_m,
@@ -365,6 +374,10 @@ export function runLismoreModelJS(inp, rules, climate) {
     nRem = 0.2;
     bodOut = 20.0;
     tnOut = tnIn * 0.8;
+  } else if (inp.treatment_system === "secondary_generic") {
+    nRem = 0.25;
+    bodOut = 20.0;
+    tnOut = tnIn * 0.75;
   }
 
   // Nitrogen Balance
@@ -495,6 +508,9 @@ export function runLismoreModelJS(inp, rules, climate) {
     recommended_reed_bed_count: rbCount,
     recommended_reed_bed_provided_m2: rbProvided,
     recommended_reed_bed_dims: rbDims,
+    tank_construction_label: rules.tank_constructions?.[inp.tank_construction || "grahams_concrete"]?.label || null,
+    awts_model_label: rules.awts_models?.[inp.awts_model || "taylex_abs"]?.label || null,
+    eta_design_label: rules.eta_designs?.[inp.eta_design_style || "lcc_design_2_arch"]?.label || null,
     hydraulic_area_m2: r1(hyd.area),
     daily_loading_rate_actual_mmd: r2(totalFlowLd / reqLaa),
     exceedance_days_count: hyd.excCount,
@@ -939,13 +955,15 @@ export function renderCadLayoutSvg(inp, model) {
     ? Math.min(20, 390 / Math.max(8, tr.trench_length_m))
     : Math.min(20, (W - 200) / Math.max(8, tr.trench_length_m));
 
-  // Resolve exact rigid reed bed tub physical dimensions (metres)
+  // Resolve exact rigid reed bed cell/tub physical dimensions (metres)
   const rbDims = model.recommended_reed_bed_dims || (
-    String(model.recommended_reed_bed_model || "").toLowerCase().includes("standard")
-      ? { length_m: 3.1, width_m: 2.0, depth_m: 0.64, area_m2: 6.2 }
-      : String(model.recommended_reed_bed_model || "").toLowerCase().includes("extra deep")
-        ? { length_m: 3.1, width_m: 2.0, depth_m: 0.94, area_m2: 6.2 }
-        : { length_m: 3.0, width_m: 1.9, depth_m: 0.87, area_m2: 5.7 }
+    String(model.recommended_reed_bed_model || "").toLowerCase().includes("graham")
+      ? { length_m: 3.0, width_m: 2.4, depth_m: 0.80, area_m2: 7.2 }
+      : String(model.recommended_reed_bed_model || "").toLowerCase().includes("standard")
+        ? { length_m: 3.1, width_m: 2.0, depth_m: 0.64, area_m2: 6.2 }
+        : String(model.recommended_reed_bed_model || "").toLowerCase().includes("extra deep")
+          ? { length_m: 3.1, width_m: 2.0, depth_m: 0.94, area_m2: 6.2 }
+          : { length_m: 3.0, width_m: 1.9, depth_m: 0.87, area_m2: 5.7 }
   );
   const nTrays = hasRb ? Math.max(1, model.recommended_reed_bed_count || 1) : 0;
   const tubPxW = Math.max(24, Math.round(rbDims.length_m * pxPerM));
@@ -1022,12 +1040,26 @@ export function renderCadLayoutSvg(inp, model) {
     const zoneH = Math.max(96, Math.min(190, Math.round(tr.trench_width_m * pxPerM)));
     laaBottomY = laaStartY + zoneH;
 
-    // Draw parallel dripper laterals (1.0 m schematic spacing)
-    const nLaterals = 7;
+    const isSpray = inp.land_application_type === "surface_spray_irrigation";
     let lateralsSvg = "";
-    for (let i = 1; i <= nLaterals; i++) {
-      const ly = laaStartY + (i * zoneH) / (nLaterals + 1);
-      lateralsSvg += `<line x1="${cx - laaDrawW / 2 + 12}" y1="${ly}" x2="${cx + laaDrawW / 2 - 12}" y2="${ly}" stroke="#0284c7" stroke-width="1.3" stroke-dasharray="5,4" />`;
+    if (isSpray) {
+      // Draw low-throw coarse-droplet sprinkler heads + throw circles
+      const sCols = 3, sRows = 2;
+      const rad = Math.min(24, Math.min(laaDrawW / (sCols * 2.1), zoneH / (sRows * 2.1)));
+      for (let r = 0; r < sRows; r++) {
+        for (let c = 0; c < sCols; c++) {
+          const sx = cx - laaDrawW / 2 + ((c + 0.5) * laaDrawW) / sCols;
+          const sy = laaStartY + ((r + 0.5) * zoneH) / sRows;
+          lateralsSvg += `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="${rad.toFixed(1)}" fill="rgba(147,51,234,0.12)" stroke="#7e22ce" stroke-width="1.1" stroke-dasharray="4,3" /><circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="3.2" fill="#6b21a8" />`;
+        }
+      }
+    } else {
+      // Draw parallel dripper laterals (1.0 m schematic spacing)
+      const nLaterals = 7;
+      for (let i = 1; i <= nLaterals; i++) {
+        const ly = laaStartY + (i * zoneH) / (nLaterals + 1);
+        lateralsSvg += `<line x1="${cx - laaDrawW / 2 + 12}" y1="${ly}" x2="${cx + laaDrawW / 2 - 12}" y2="${ly}" stroke="#0284c7" stroke-width="1.3" stroke-dasharray="5,4" />`;
+      }
     }
     // Left supply manifold + right flush manifold
     const manifoldSvg = `
@@ -1151,11 +1183,19 @@ export function renderCadLayoutSvg(inp, model) {
     <!-- Pipe dwelling -> septic -->
     <line x1="${cx}" y1="${dwY + dwH}" x2="${cx}" y2="${stY - 20}" stroke="#dc2626" stroke-width="2" marker-end="url(#arrow)" />
 
-    <!-- Septic Tank -->
-    <circle cx="${cx}" cy="${stY}" r="20" fill="#fed7aa" stroke="#9a3412" stroke-width="2" />
-    <line x1="${cx - 20}" y1="${stY}" x2="${cx + 20}" y2="${stY}" stroke="#9a3412" stroke-width="1.5" />
-    <text x="${cx + 30}" y="${stY - 3}" font-size="11.5" font-weight="700" fill="#7c2d12">${model.septic_tank_min_l} L Septic Tank</text>
-    <text x="${cx + 30}" y="${stY + 12}" font-size="10" fill="#7c2d12">Baffle + External Outlet Filter (${model.septic_retention_days} d HRT)</text>
+    <!-- Primary Treatment Tank / AWTS / Greywater Septic + Composting Toilet -->
+    ${inp.treatment_system === "secondary_awts"
+      ? `<rect x="${cx - 28}" y="${stY - 18}" width="56" height="36" rx="6" fill="#fed7aa" stroke="#9a3412" stroke-width="2" />
+         <line x1="${cx - 10}" y1="${stY - 18}" x2="${cx - 10}" y2="${stY + 18}" stroke="#9a3412" stroke-width="1.2" />
+         <line x1="${cx + 10}" y1="${stY - 18}" x2="${cx + 10}" y2="${stY + 18}" stroke="#9a3412" stroke-width="1.2" />
+         <text x="${cx}" y="${stY + 4}" text-anchor="middle" font-size="8.5" font-weight="800" fill="#7c2d12">AWTS</text>
+         <text x="${cx + 38}" y="${stY - 3}" font-size="11" font-weight="700" fill="#7c2d12">${escXml(model.awts_model_label || "NSW Health Accredited AWTS")}</text>
+         <text x="${cx + 38}" y="${stY + 12}" font-size="9.6" fill="#7c2d12">Aeration + Chlorination + High-Level Alarm (AS/NZS 1546.3)</text>`
+      : `<circle cx="${cx}" cy="${stY}" r="20" fill="#fed7aa" stroke="#9a3412" stroke-width="2" />
+         <line x1="${cx - 20}" y1="${stY}" x2="${cx + 20}" y2="${stY}" stroke="#9a3412" stroke-width="1.5" />
+         <text x="${cx + 30}" y="${stY - 3}" font-size="11" font-weight="700" fill="#7c2d12">${model.septic_tank_min_l} L ${inp.treatment_system === "composting_toilet_greywater" ? "Greywater " : ""}${escXml(model.tank_construction_label || "Septic Tank")}</text>
+         <text x="${cx + 30}" y="${stY + 12}" font-size="9.6" fill="#7c2d12">Baffle + External Outlet Filter (${model.septic_retention_days} d HRT)${inp.treatment_system === "composting_toilet_greywater" ? " · Waterless Composting Toilet Diverts Blackwater" : ""}</text>`
+    }
 
     <!-- Scaled Rigid Reed Bed Tubs (same pxPerM scale as LAA!) -->
     ${rbSvg}

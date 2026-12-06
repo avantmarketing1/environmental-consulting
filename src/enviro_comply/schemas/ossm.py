@@ -181,6 +181,9 @@ class FieldPin(BaseModel):
         "farm_shed",
         "commercial_kitchen",
         "septic_tank",
+        "awts",
+        "composting_toilet",
+        "distribution_box",
         "grease_arrestor",
         "reed_bed",
         "pump_well",
@@ -235,7 +238,12 @@ class SiteAssessmentInput(BaseModel):
     block_size_m2: float = Field(gt=0.0)
     development_description: str = "Combined Secondary On-Site Wastewater Treatment and Disposal System"
     development_category: DevelopmentCategory = DevelopmentCategory.SINGLE_DWELLING
-    pin_map_backdrop: Literal["vector", "aerial"] = "vector"
+    pin_map_backdrop: Literal["vector", "aerial"] = "aerial"
+    # Construction & manufacturer selections
+    tank_construction: str = Field(default="grahams_concrete", description="grahams_concrete | duraplas_poly | everhard_concrete | everhard_poly")
+    reed_bed_construction: str = Field(default="auto", description="auto | grahams_concrete_cell | duraplas_deep | duraplas_standard | duraplas_extra_deep | concrete_custom")
+    awts_model: str = Field(default="taylex_abs", description="taylex_abs | ozzikleen_rp10 | fuji_clean_ce1500 | super_treat_se8 | econocycle_enc10")
+    eta_design_style: str = Field(default="lcc_design_2_arch", description="lcc_design_1 | lcc_design_2_arch | skinny_trench")
     wastewater_sources: list[WastewaterSource] = Field(default_factory=list)
     grease_arrestor_required: bool = False
     grease_arrestor_capacity_l: Optional[int] = Field(default=None, ge=0)
@@ -390,6 +398,10 @@ class WastewaterModelResult(BaseModel):
     recommended_reed_bed_model: Optional[str] = None
     recommended_reed_bed_count: int = 0
     recommended_reed_bed_provided_m2: float = 0.0
+    recommended_reed_bed_dims: Optional[dict[str, Any]] = None
+    tank_construction_label: Optional[str] = None
+    awts_model_label: Optional[str] = None
+    eta_design_label: Optional[str] = None
     # Hydraulic daily water balance (7,670 days)
     hydraulic_area_m2: float
     daily_loading_rate_actual_mmd: float

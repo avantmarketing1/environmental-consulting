@@ -119,8 +119,28 @@
     "wo": {"unit": "Wollongbar",     "group": "Red Basaltic Soils",  "broad_type": "Red Basaltic",                "p_sorption": 10000, "unsuitable": false, "limitations": "High permeability."}
   },
   "reed_bed_trays": [
-    {"model": "Duraplas Standard Reed Bed Tub", "length_m": 3.1, "width_m": 2.0, "depth_m": 0.64, "wetted_depth_m": 0.50, "area_m2": 6.2},
-    {"model": "Duraplas Deep Reed Bed Tub",     "length_m": 3.0, "width_m": 1.9, "depth_m": 0.87, "wetted_depth_m": 0.70, "area_m2": 5.7},
-    {"model": "Duraplas Extra Deep Tub",        "length_m": 3.1, "width_m": 2.0, "depth_m": 0.94, "wetted_depth_m": 0.75, "area_m2": 6.2}
-  ]
+    {"id": "duraplas_standard",     "model": "Duraplas Standard Reed Bed Tub",          "manufacturer": "Duraplas",                  "material": "Polyethylene",     "length_m": 3.1, "width_m": 2.0, "depth_m": 0.64, "wetted_depth_m": 0.50, "area_m2": 6.2, "auto_pool": true},
+    {"id": "duraplas_deep",         "model": "Duraplas Deep Reed Bed Tub",              "manufacturer": "Duraplas",                  "material": "Polyethylene",     "length_m": 3.0, "width_m": 1.9, "depth_m": 0.87, "wetted_depth_m": 0.70, "area_m2": 5.7, "auto_pool": true},
+    {"id": "duraplas_extra_deep",   "model": "Duraplas Extra Deep Tub",                 "manufacturer": "Duraplas",                  "material": "Polyethylene",     "length_m": 3.1, "width_m": 2.0, "depth_m": 0.94, "wetted_depth_m": 0.75, "area_m2": 6.2, "auto_pool": true},
+    {"id": "grahams_concrete_cell", "model": "Graham's Precast Concrete Wetland Cell",  "manufacturer": "Graham's Precast Concrete", "material": "Precast Concrete", "length_m": 3.0, "width_m": 2.4, "depth_m": 0.80, "wetted_depth_m": 0.60, "area_m2": 7.2, "auto_pool": false},
+    {"id": "concrete_custom",       "model": "Site-Cast Reinforced Concrete Cell",      "manufacturer": "Site-Cast / Blockwork",     "material": "Reinforced Concrete", "length_m": 3.0, "width_m": 2.0, "depth_m": 0.80, "wetted_depth_m": 0.60, "area_m2": 6.0, "auto_pool": false}
+  ],
+  "tank_constructions": {
+    "grahams_concrete":  {"label": "Graham's Precast Concrete Septic Tank", "manufacturer": "Graham's Precast Concrete", "material": "Precast Concrete", "wall_style": "concrete", "standard": "AS/NZS 1546.1 (Monolithic Reinforced Concrete)"},
+    "duraplas_poly":     {"label": "Duraplas Heavy-Duty Polyethylene Septic Tank", "manufacturer": "Duraplas", "material": "Polyethylene", "wall_style": "poly", "standard": "AS/NZS 1546.1 (Ribbed UV-Stabilised LLDPE)"},
+    "everhard_concrete": {"label": "Everhard / Taylex Precast Concrete Septic Tank", "manufacturer": "Everhard / Taylex", "material": "Precast Concrete", "wall_style": "concrete", "standard": "AS/NZS 1546.1 (Precast Reinforced Concrete)"},
+    "everhard_poly":     {"label": "Everhard / Graf Polyethylene Septic Tank", "manufacturer": "Everhard / Graf", "material": "Polyethylene", "wall_style": "poly", "standard": "AS/NZS 1546.1 (Rotomoulded Polyethylene)"}
+  },
+  "awts_models": {
+    "taylex_abs":        {"label": "Taylex ABS Precast Concrete AWTS", "manufacturer": "Taylex", "material": "Precast Concrete", "capacity_ep": 10, "daily_capacity_l": 2000, "accreditation": "NSW Health Accredited (AS/NZS 1546.3)", "chambers": "Primary Settling · Submerged Aeration · Clarifier · Chlorine/Pump"},
+    "ozzikleen_rp10":    {"label": "Ozzi Kleen RP10A Polyethylene AWTS", "manufacturer": "Ozzi Kleen (Suncoast)", "material": "Polyethylene", "capacity_ep": 10, "daily_capacity_l": 2000, "accreditation": "NSW Health Accredited (AS/NZS 1546.3)", "chambers": "Cyclic Aerobic Single-Tank Reactor · Decant · Disinfection/Pump"},
+    "fuji_clean_ce1500": {"label": "Fuji Clean CE1500EX Fibreglass (FRP) AWTS", "manufacturer": "Fuji Clean Australia", "material": "Fibreglass (FRP)", "capacity_ep": 10, "daily_capacity_l": 1500, "accreditation": "NSW Health Accredited (AS/NZS 1546.3)", "chambers": "Sedimentation · Anaerobic Contact Media · Aerobic Bio-Filter · Chlorination"},
+    "super_treat_se8":   {"label": "Super-Treat SE8 Precast Concrete AWTS", "manufacturer": "Super-Treat", "material": "Precast Concrete", "capacity_ep": 10, "daily_capacity_l": 2000, "accreditation": "NSW Health Accredited (AS/NZS 1546.3)", "chambers": "Primary · Secondary Aeration · Clarification · Disinfection/Irrigation"},
+    "econocycle_enc10":  {"label": "Econocycle ENC10 Precast Concrete AWTS", "manufacturer": "Econocycle", "material": "Precast Concrete", "capacity_ep": 10, "daily_capacity_l": 2000, "accreditation": "NSW Health Accredited (AS/NZS 1546.3)", "chambers": "Primary · Bio-Media Aeration · Clarifier · Chlorine Contact/Pump"}
+  },
+  "eta_designs": {
+    "lcc_design_1":      {"label": "LCC Design 1 — Gravel Bed + 100 mm Slotted PVC", "has_arch": false, "arch_mm": 0, "base_gravel_mm": 0},
+    "lcc_design_2_arch": {"label": "LCC Design 2 — 250 mm Trench Arch on 50 mm Gravel + 100 mm PVC", "has_arch": true, "arch_mm": 250, "base_gravel_mm": 50},
+    "skinny_trench":     {"label": "Skinny ETA Trench (0.6–1.0 m Wide for Slopes 10–15%)", "has_arch": true, "arch_mm": 250, "base_gravel_mm": 50}
+  }
 }

@@ -23,6 +23,9 @@ export const PIN_FEATURE_SPECS = {
   farm_shed: { label: "Farm Shed / Barn", shortLabel: "FARM SHED", color: "#78350f", bg: "#fef3c7" },
   commercial_kitchen: { label: "Commercial / Food Shed", shortLabel: "FOOD SHED", color: "#be123c", bg: "#ffe4e6" },
   septic_tank: { label: "Septic Tank", shortLabel: "SEPTIC TANK", color: "#9a3412", bg: "#ffedd5" },
+  awts: { label: "AWTS Unit", shortLabel: "AWTS", color: "#c2410c", bg: "#ffedd5" },
+  composting_toilet: { label: "Composting Toilet", shortLabel: "COMPOST TOILET", color: "#4d7c0f", bg: "#ecfccb" },
+  distribution_box: { label: "Distribution Box", shortLabel: "DIST. BOX", color: "#475569", bg: "#e2e8f0" },
   grease_arrestor: { label: "Grease Arrestor", shortLabel: "GREASE TRAP", color: "#b45309", bg: "#fef3c7" },
   reed_bed: { label: "Reed Bed", shortLabel: "REED BED", color: "#15803d", bg: "#dcfce7" },
   pump_well: { label: "Pump Well", shortLabel: "PUMP WELL", color: "#0369a1", bg: "#e0f2fe" },
@@ -109,6 +112,34 @@ export function renderPinGlyphInner(featureType) {
         <rect x="-5" y="-6.8" width="3.4" height="3.2" rx="0.6" fill="#fed7aa" />
         <rect x="2.2" y="-6.8" width="3.4" height="3.2" rx="0.6" fill="#fed7aa" />
         <line x1="-6" y1="1.8" x2="6" y2="1.8" stroke="#60a5fa" stroke-width="1.3" />
+      `;
+    case "awts":
+      return `
+        <circle cx="0" cy="0" r="12.5" fill="${col}" stroke="#ffffff" stroke-width="2" />
+        <rect x="-7.6" y="-4.6" width="15.2" height="9.6" rx="2.2" fill="#ffffff" />
+        <line x1="-2.5" y1="-4.6" x2="-2.5" y2="5" stroke="${col}" stroke-width="1.2" />
+        <line x1="2.5" y1="-4.6" x2="2.5" y2="5" stroke="${col}" stroke-width="1.2" />
+        <circle cx="0" cy="1.8" r="1.2" fill="#38bdf8" />
+        <circle cx="-0.8" cy="-0.8" r="1.0" fill="#38bdf8" />
+        <circle cx="0.9" cy="-2.2" r="0.9" fill="#38bdf8" />
+        <circle cx="5.2" cy="-1.2" r="1.4" fill="#22c55e" />
+      `;
+    case "composting_toilet":
+      return `
+        <circle cx="0" cy="0" r="12.5" fill="${col}" stroke="#ffffff" stroke-width="2" />
+        <rect x="-6.6" y="-1.5" width="13.2" height="7.2" rx="1.6" fill="#ffffff" />
+        <rect x="-3.4" y="-6.4" width="6.8" height="4.8" rx="1.4" fill="#dcfce7" />
+        <line x1="5.2" y1="-1.5" x2="5.2" y2="-7.8" stroke="#ffffff" stroke-width="1.8" />
+        <path d="M -3.5 2.4 Q 0 -0.2 3.5 2.4" fill="none" stroke="${col}" stroke-width="1.5" />
+      `;
+    case "distribution_box":
+      return `
+        <circle cx="0" cy="0" r="12.5" fill="${col}" stroke="#ffffff" stroke-width="2" />
+        <rect x="-5.8" y="-5.8" width="11.6" height="11.6" rx="1.4" fill="#ffffff" />
+        <line x1="-8.5" y1="0" x2="-1" y2="0" stroke="${col}" stroke-width="1.8" />
+        <line x1="0" y1="0" x2="8.5" y2="-4.2" stroke="${col}" stroke-width="1.6" />
+        <line x1="0" y1="0" x2="8.5" y2="0" stroke="${col}" stroke-width="1.6" />
+        <line x1="0" y1="0" x2="8.5" y2="4.2" stroke="${col}" stroke-width="1.6" />
       `;
     case "grease_arrestor":
       return `
@@ -257,23 +288,74 @@ export function renderPinMarkerSvg(featureType, sizePx = 28) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-15 -15 30 30" width="${sizePx}" height="${sizePx}">${renderPinGlyphInner(featureType)}</svg>`;
 }
 
+/** Helper to resolve tank construction metadata */
+function resolveTankSpec(inp, model) {
+  const id = String(inp?.tank_construction || "grahams_concrete");
+  const map = {
+    grahams_concrete: { short: "Graham's Concrete", full: "Graham's Precast Concrete", isConcrete: true, wallDesc: "Monolithic Reinforced Precast Concrete (AS/NZS 1546.1)" },
+    duraplas_poly: { short: "Duraplas Poly", full: "Duraplas Heavy-Duty Polyethylene", isConcrete: false, wallDesc: "Ribbed UV-Stabilised LLDPE Polyethylene (AS/NZS 1546.1)" },
+    everhard_concrete: { short: "Everhard Concrete", full: "Everhard / Taylex Precast Concrete", isConcrete: true, wallDesc: "Reinforced Precast Concrete Tank (AS/NZS 1546.1)" },
+    everhard_poly: { short: "Everhard Poly", full: "Everhard / Graf Polyethylene", isConcrete: false, wallDesc: "Rotomoulded Heavy-Duty Polyethylene (AS/NZS 1546.1)" },
+  };
+  return map[id] || {
+    short: model?.tank_construction_label ? String(model.tank_construction_label).split(" ")[0] : "Precast Concrete",
+    full: model?.tank_construction_label || "NSW Health Accredited Tank",
+    isConcrete: !id.includes("poly"),
+    wallDesc: "NSW Health Accredited Tank (AS/NZS 1546.1)",
+  };
+}
+
+/** Helper to resolve AWTS brand/material metadata */
+function resolveAwtsSpec(inp, model) {
+  const id = String(inp?.awts_model || "taylex_abs");
+  const map = {
+    taylex_abs: { label: "Taylex ABS Concrete AWTS", short: "Taylex ABS", material: "Precast Concrete", isConcrete: true, chambers: "Primary · Aeration · Clarifier · Disinfection" },
+    ozzikleen_rp10: { label: "Ozzi Kleen RP10A Poly AWTS", short: "Ozzi Kleen RP10A", material: "Polyethylene", isConcrete: false, chambers: "Cyclic Aerobic Reactor · Decant · Chlorination" },
+    fuji_clean_ce1500: { label: "Fuji Clean CE1500EX FRP AWTS", short: "Fuji Clean CE1500EX", material: "Fibreglass (FRP)", isConcrete: false, chambers: "Sedimentation · Anaerobic · Aerobic · Chlorine" },
+    super_treat_se8: { label: "Super-Treat SE8 Concrete AWTS", short: "Super-Treat SE8", material: "Precast Concrete", isConcrete: true, chambers: "Primary · Aeration · Clarifier · Disinfection" },
+    econocycle_enc10: { label: "Econocycle ENC10 Concrete AWTS", short: "Econocycle ENC10", material: "Precast Concrete", isConcrete: true, chambers: "Primary · Bio-Media Aeration · Clarifier · Pump" },
+  };
+  return map[id] || {
+    label: model?.awts_model_label || "NSW Health Accredited AWTS",
+    short: "Accredited AWTS",
+    material: "Precast Concrete",
+    isConcrete: true,
+    chambers: "Primary · Aeration · Clarifier · Disinfection",
+  };
+}
+
 /** 1. Cover-page Treatment Train Graphic */
 export function renderTreatmentTrainSvg(inp, model) {
-  const hasRb = inp.treatment_system === "secondary_reed_bed";
+  const isComposting = inp.treatment_system === "composting_toilet_greywater";
+  const hasRb = inp.treatment_system === "secondary_reed_bed" || isComposting;
   const isAwts = inp.treatment_system === "secondary_awts";
+  const isGenericSec = inp.treatment_system === "secondary_generic";
   const isIrrig = inp.land_application_type !== "eta_beds";
+  const isSpray = inp.land_application_type === "surface_spray_irrigation";
   const tr = model.trench_layout;
+  const tankSpec = resolveTankSpec(inp, model);
+  const awtsSpec = resolveAwtsSpec(inp, model);
+  const rbDims = resolveReedBedDims(model, inp);
 
   const hasMulti = Array.isArray(model.source_breakdown) && model.source_breakdown.length > 0;
   const steps = [
     {
-      title: hasMulti ? "MULTI-USE SOURCES" : "SOURCE",
+      title: isComposting ? "GREYWATER SOURCE" : hasMulti ? "MULTI-USE SOURCES" : "SOURCE",
       sub: hasMulti ? `${model.source_breakdown.length} Sources (${model.design_persons} EP)` : `${inp.bedrooms} BR Dwelling (${model.design_persons} EP)`,
-      detail: `${model.total_flow_ld} L/d · BOD ${model.weighted_influent_bod_mgl || 250}`,
+      detail: isComposting ? `${model.total_flow_ld} L/d (Blackwater Split)` : `${model.total_flow_ld} L/d · BOD ${model.weighted_influent_bod_mgl || 250}`,
       fill: "#f1f5f9",
       stroke: "#334155",
     },
   ];
+  if (isComposting) {
+    steps.push({
+      title: "COMPOSTING TOILET",
+      sub: inp.composting_toilet_model ? String(inp.composting_toilet_model).slice(0, 22) : "Waterless Dry System",
+      detail: "100% Blackwater Diverted",
+      fill: "#ecfccb",
+      stroke: "#4d7c0f",
+    });
+  }
   if ((model.grease_arrestor_min_l || 0) > 0) {
     steps.push({
       title: "GREASE ARRESTOR",
@@ -283,11 +365,23 @@ export function renderTreatmentTrainSvg(inp, model) {
       stroke: "#b45309",
     });
   }
-  steps.push(
-    isAwts
-      ? { title: "SECONDARY AWTS", sub: "NSW Health Accredited", detail: "Aeration + Disinfection", fill: "#fed7aa", stroke: "#9a3412" }
-      : { title: "PRIMARY SEPTIC", sub: `${model.septic_tank_min_l} L Poly/Concrete`, detail: `Baffle + Filter (${model.septic_retention_days} d)`, fill: "#fed7aa", stroke: "#9a3412" },
-  );
+  if (isAwts) {
+    steps.push({
+      title: "SECONDARY AWTS",
+      sub: awtsSpec.short,
+      detail: `${awtsSpec.material} · Disinfection`,
+      fill: "#fed7aa",
+      stroke: "#9a3412",
+    });
+  } else {
+    steps.push({
+      title: isComposting ? "GREYWATER SEPTIC" : "PRIMARY SEPTIC",
+      sub: `${model.septic_tank_min_l} L ${tankSpec.short}`,
+      detail: `Baffle + Filter (${model.septic_retention_days} d)`,
+      fill: "#fed7aa",
+      stroke: "#9a3412",
+    });
+  }
   if ((model.surge_tank_min_l || 0) > 0) {
     steps.push({
       title: "BALANCE TANK",
@@ -298,10 +392,19 @@ export function renderTreatmentTrainSvg(inp, model) {
     });
   }
   if (hasRb) {
+    const rbMatShort = String(rbDims.material || "").toLowerCase().includes("concrete") ? "Concrete Cell" : "Rigid Poly Tub";
     steps.push({
-      title: "SECONDARY REED BED",
-      sub: `${model.recommended_reed_bed_count}× Rigid Tub (${model.recommended_reed_bed_provided_m2} m²)`,
+      title: isComposting ? "GREYWATER REED BED" : "SUBSURFACE WETLAND",
+      sub: `${model.recommended_reed_bed_count}× ${rbMatShort} (${model.recommended_reed_bed_provided_m2} m²)`,
       detail: `HRT ${model.reed_bed_hrt_days} d · ${model.n_removal_pct}% N Rem.`,
+      fill: "#bbf7d0",
+      stroke: "#166534",
+    });
+  } else if (isGenericSec) {
+    steps.push({
+      title: "SECONDARY BIO-FILTER",
+      sub: "NSW Health Accredited",
+      detail: `BOD ≤ 20 mg/L · ${model.n_removal_pct}% N Rem.`,
       fill: "#bbf7d0",
       stroke: "#166534",
     });
@@ -309,24 +412,25 @@ export function renderTreatmentTrainSvg(inp, model) {
   if (isIrrig) {
     steps.push({
       title: "PUMP WELL",
-      sub: "1,800 L + Alarm",
-      detail: "Disc Filter + Indexing Valve",
+      sub: isAwts ? "Integral / 1,800 L" : "1,800 L + Alarm",
+      detail: "Disc Filter + Index Valve",
       fill: "#e0f2fe",
       stroke: "#0369a1",
     });
   }
+  const etaStyleTag = inp.eta_design_style === "lcc_design_2_arch" ? "Design 2 Arch" : inp.eta_design_style === "skinny_trench" ? "Skinny Trench" : "Design 1 Bed";
   steps.push({
-    title: isIrrig ? "IRRIGATION ZONE" : "ETA DISPOSAL FIELD",
+    title: isSpray ? "SPRAY IRRIGATION" : isIrrig ? "SUB-SURFACE DRIP" : "ETA DISPOSAL FIELD",
     sub: isIrrig
       ? `${tr.trench_length_m} m × ${tr.trench_width_m} m (${model.required_laa_m2} m²)`
-      : `${tr.number_of_trenches}× Bed ${tr.trench_length_m} m × ${tr.trench_width_m} m`,
+      : `${tr.number_of_trenches}× ${etaStyleTag} (${tr.trench_length_m}×${tr.trench_width_m} m)`,
     detail: `+ 100% Reserve (${model.reserve_laa_m2} m²)`,
     fill: "#dbeafe",
     stroke: "#1e40af",
   });
 
-  const boxW = 165;
-  const gap = 28;
+  const boxW = steps.length >= 6 ? 148 : 165;
+  const gap = steps.length >= 6 ? 20 : 28;
   const W = steps.length * boxW + (steps.length - 1) * gap + 32;
   const H = 108;
 
@@ -335,9 +439,9 @@ export function renderTreatmentTrainSvg(inp, model) {
     const x = 16 + i * (boxW + gap);
     body += `
       <rect x="${x}" y="18" width="${boxW}" height="74" rx="10" fill="${st.fill}" stroke="${st.stroke}" stroke-width="2" />
-      <text x="${x + boxW / 2}" y="38" text-anchor="middle" font-size="10.5" font-weight="800" fill="${st.stroke}">${esc(st.title)}</text>
-      <text x="${x + boxW / 2}" y="57" text-anchor="middle" font-size="10" font-weight="600" fill="#0f172a">${esc(st.sub)}</text>
-      <text x="${x + boxW / 2}" y="74" text-anchor="middle" font-size="9.5" fill="#475569">${esc(st.detail)}</text>
+      <text x="${x + boxW / 2}" y="38" text-anchor="middle" font-size="${steps.length >= 6 ? 9.5 : 10.5}" font-weight="800" fill="${st.stroke}">${esc(st.title)}</text>
+      <text x="${x + boxW / 2}" y="57" text-anchor="middle" font-size="${steps.length >= 6 ? 9.1 : 10}" font-weight="600" fill="#0f172a">${esc(st.sub)}</text>
+      <text x="${x + boxW / 2}" y="74" text-anchor="middle" font-size="${steps.length >= 6 ? 8.6 : 9.5}" fill="#475569">${esc(st.detail)}</text>
     `;
     if (i < steps.length - 1) {
       const ax1 = x + boxW + 3;
@@ -356,20 +460,30 @@ export function renderTreatmentTrainSvg(inp, model) {
   </svg>`;
 }
 
-/** 2. Cross-Section of Conventional Baffled Septic Tank (AS/NZS 1546.1 & LCC Appendix A) */
-export function renderSepticCrossSectionSvg(model) {
-  const W = 740, H = 390;
+/** 2. Cross-Section of Conventional Baffled Septic Tank (AS/NZS 1546.1 — Concrete or Ribbed Poly; All-Wastewater or Greywater-Only) */
+export function renderSepticCrossSectionSvg(model, inp = null) {
+  const W = 740, H = 398;
+  const tankSpec = resolveTankSpec(inp, model);
+  const isGreyOnly = inp?.treatment_system === "composting_toilet_greywater";
+  const shellFill = tankSpec.isConcrete ? "#cbd5e1" : "#1e293b";
+  const shellStroke = tankSpec.isConcrete ? "#334155" : "#0f172a";
+  const wallThick = tankSpec.isConcrete ? 8 : 4;
+  // External poly ribs when Polyethylene is selected
+  const polyRibsSvg = !tankSpec.isConcrete
+    ? [125, 165, 205, 245, 285].map((ry) => `<rect x="81" y="${ry}" width="5" height="14" rx="2" fill="#0f172a" /><rect x="424" y="${ry}" width="5" height="14" rx="2" fill="#0f172a" />`).join("")
+    : `<rect x="82" y="92" width="346" height="226" fill="none" stroke="#475569" stroke-width="7" />`;
+
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="background:#ffffff; border:1px solid #d7dfd9; border-radius:8px; font-family:Inter,sans-serif;">
     <defs>
       <marker id="flowArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
         <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8" />
       </marker>
     </defs>
-    <text x="${W / 2}" y="24" text-anchor="middle" font-size="13.5" font-weight="800" fill="#0d241b">
-      TYPICAL CROSS-SECTION — ${model.septic_tank_min_l} L BAFFLED SEPTIC TANK WITH EFFLUENT FILTER
+    <text x="${W / 2}" y="23" text-anchor="middle" font-size="13" font-weight="800" fill="#0d241b">
+      CROSS-SECTION — ${model.septic_tank_min_l} L ${isGreyOnly ? "GREYWATER " : ""}SEPTIC TANK (${esc(tankSpec.short.toUpperCase())})
     </text>
-    <text x="${W / 2}" y="41" text-anchor="middle" font-size="10" fill="#52635c">
-      AS/NZS 1546.1 &amp; Lismore City Council OSSM Strategy (2013) Appendix A · Retention: ${model.septic_retention_days} days @ ${model.total_flow_ld} L/d
+    <text x="${W / 2}" y="40" text-anchor="middle" font-size="9.8" fill="#52635c">
+      ${esc(tankSpec.wallDesc)} · Retention: ${model.septic_retention_days} days @ ${model.total_flow_ld} L/d
     </text>
 
     <!-- Ground line -->
@@ -378,30 +492,31 @@ export function renderSepticCrossSectionSvg(model) {
     <text x="30" y="77" font-size="8.2" font-weight="700" fill="#15803d">GROUND LEVEL</text>
 
     <!-- Crusher dust bedding -->
-    <rect x="78" y="314" width="354" height="18" fill="#d6d3d1" stroke="#57534e" stroke-width="1.2" />
-    <text x="255" y="327" text-anchor="middle" font-size="9" font-weight="700" fill="#292524">100 mm LEVEL COMPACTED CRUSHER-DUST BEDDING</text>
+    <rect x="76" y="320" width="358" height="18" fill="#d6d3d1" stroke="#57534e" stroke-width="1.2" />
+    <text x="255" y="333" text-anchor="middle" font-size="8.8" font-weight="700" fill="#292524">100 mm LEVEL COMPACTED CRUSHER-DUST BEDDING PAD</text>
 
-    <!-- Tank outer shell -->
-    <rect x="86" y="96" width="338" height="218" fill="#eff6ff" stroke="#1e293b" stroke-width="3.2" />
+    <!-- Tank outer shell (Concrete monolithic vs Ribbed Poly) -->
+    ${polyRibsSvg}
+    <rect x="86" y="96" width="338" height="220" fill="#eff6ff" stroke="${shellStroke}" stroke-width="${wallThick > 5 ? 2.4 : 3.2}" />
 
     <!-- Inspection openings & pump-out access lid -->
-    <rect x="116" y="84" width="34" height="12" fill="#cbd5e1" stroke="#1e293b" stroke-width="1.6" />
-    <rect x="230" y="84" width="52" height="12" fill="#cbd5e1" stroke="#1e293b" stroke-width="1.6" />
-    <rect x="356" y="84" width="34" height="12" fill="#cbd5e1" stroke="#1e293b" stroke-width="1.6" />
+    <rect x="116" y="84" width="34" height="12" fill="${shellFill}" stroke="#1e293b" stroke-width="1.6" />
+    <rect x="230" y="84" width="52" height="12" fill="${shellFill}" stroke="#1e293b" stroke-width="1.6" />
+    <rect x="356" y="84" width="34" height="12" fill="${shellFill}" stroke="#1e293b" stroke-width="1.6" />
     <text x="133" y="76" text-anchor="middle" font-size="10" font-weight="800" fill="#0f172a">1</text>
     <text x="256" y="76" text-anchor="middle" font-size="10" font-weight="800" fill="#0f172a">3</text>
     <text x="373" y="76" text-anchor="middle" font-size="10" font-weight="800" fill="#0f172a">2</text>
 
     <!-- Liquid zone -->
-    <rect x="88" y="156" width="334" height="156" fill="#bfdbfe" />
+    <rect x="88" y="156" width="334" height="158" fill="#bfdbfe" />
     <!-- Scum layer (chamber 1) -->
     <rect x="88" y="148" width="214" height="24" fill="#fde68a" stroke="#b45309" stroke-width="1" />
-    <text x="195" y="164" text-anchor="middle" font-size="9.5" font-weight="700" fill="#78350f">7. SCUM LAYER</text>
+    <text x="195" y="164" text-anchor="middle" font-size="9.5" font-weight="700" fill="#78350f">7. ${isGreyOnly ? "GREYWATER SCUM / LINT" : "SCUM LAYER"}</text>
 
     <!-- Sludge layer -->
-    <path d="M 88 265 Q 155 245 210 278 T 302 288 L 302 312 L 88 312 Z" fill="#a8a29e" stroke="#57534e" stroke-width="1" />
-    <path d="M 310 294 Q 365 288 422 298 L 422 312 L 310 312 Z" fill="#a8a29e" stroke="#57534e" stroke-width="1" />
-    <text x="180" y="298" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1c1917">8. ACCUMULATED SLUDGE</text>
+    <path d="M 88 265 Q 155 245 210 278 T 302 288 L 302 314 L 88 314 Z" fill="#a8a29e" stroke="#57534e" stroke-width="1" />
+    <path d="M 310 294 Q 365 288 422 298 L 422 314 L 310 314 Z" fill="#a8a29e" stroke="#57534e" stroke-width="1" />
+    <text x="180" y="300" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1c1917">8. ACCUMULATED SLUDGE</text>
 
     <!-- Internal baffle wall -->
     <rect x="302" y="114" width="8" height="154" fill="#475569" />
@@ -429,42 +544,258 @@ export function renderSepticCrossSectionSvg(model) {
     <path d="M 272 276 Q 318 282 346 254" fill="none" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#flowArr)" />
 
     <!-- Legend panel -->
-    <rect x="498" y="84" width="222" height="248" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" />
-    <text x="512" y="106" font-size="10.5" font-weight="800" fill="#0d241b">COMPONENT KEY</text>
-    <text x="512" y="128" font-size="9.5" fill="#1e293b">1 &amp; 2. Inspection Openings</text>
-    <text x="512" y="148" font-size="9.5" fill="#1e293b">3. Pump-Out Access Hatch</text>
-    <text x="512" y="168" font-size="9.5" fill="#1e293b">4 &amp; 5. Inlet / Outlet Squares</text>
-    <text x="512" y="188" font-size="9.5" fill="#1e293b">6. Internal Baffle Wall</text>
-    <text x="512" y="208" font-size="9.5" fill="#1e293b">7. Floating Scum Layer</text>
-    <text x="512" y="228" font-size="9.5" fill="#1e293b">8. Settled Sludge Zone</text>
-    <text x="512" y="248" font-size="9.5" font-weight="700" fill="#9a3412">9. Outlet Effluent Filter</text>
-    <text x="524" y="263" font-size="8.6" fill="#475569">(External U-trap recommended)</text>
-    <line x1="510" y1="278" x2="706" y2="278" stroke="#cbd5e1" />
-    <text x="512" y="295" font-size="8.6" fill="#334155">• Setback &gt; 3.0 m from buildings</text>
-    <text x="512" y="310" font-size="8.6" fill="#334155">• Desludge every 3–5 years</text>
-    <text x="512" y="325" font-size="8.6" fill="#334155">• Clean filter every 6 months</text>
+    <rect x="498" y="76" width="224" height="262" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" />
+    <text x="512" y="96" font-size="10.2" font-weight="800" fill="#0d241b">CONSTRUCTION &amp; KEY</text>
+    <text x="512" y="112" font-size="8.4" font-weight="700" fill="#14532d">${esc(tankSpec.full)}</text>
+    <text x="512" y="131" font-size="9.2" fill="#1e293b">1 &amp; 2. Inspection Openings</text>
+    <text x="512" y="149" font-size="9.2" fill="#1e293b">3. Pump-Out Access Hatch</text>
+    <text x="512" y="167" font-size="9.2" fill="#1e293b">4 &amp; 5. Inlet / Outlet Squares</text>
+    <text x="512" y="185" font-size="9.2" fill="#1e293b">6. Internal Baffle Wall</text>
+    <text x="512" y="203" font-size="9.2" fill="#1e293b">7. Floating Scum Layer</text>
+    <text x="512" y="221" font-size="9.2" fill="#1e293b">8. Settled Sludge Zone</text>
+    <text x="512" y="239" font-size="9.2" font-weight="700" fill="#9a3412">9. Outlet Effluent Filter</text>
+    <text x="524" y="253" font-size="8.4" fill="#475569">(Biotube / Zabel / Taylex)</text>
+    <line x1="510" y1="266" x2="708" y2="266" stroke="#cbd5e1" />
+    <text x="512" y="282" font-size="8.4" fill="#334155">• Setback &gt; 3.0 m from buildings</text>
+    <text x="512" y="297" font-size="8.4" fill="#334155">• ${tankSpec.isConcrete ? "Heavy monolithic anti-flotation base" : "Fill w/ water while backfilling"}</text>
+    <text x="512" y="312" font-size="8.4" fill="#334155">• Desludge every 3–5 years</text>
+    <text x="512" y="327" font-size="8.4" fill="#334155">• Clean filter every 6 months</text>
 
-    <text x="${W / 2}" y="370" text-anchor="middle" font-size="9.5" fill="#52635c">
-      NOT TO SCALE — All plumbing &amp; tank installation to AS/NZS 3500 &amp; NSW Health Accreditation
+    <text x="${W / 2}" y="376" text-anchor="middle" font-size="9.3" fill="#52635c">
+      NOT TO SCALE — All plumbing &amp; tank installation to AS/NZS 3500, AS/NZS 1546.1 &amp; NSW Health Accreditation
     </text>
   </svg>`;
 }
 
-/** Helper to resolve physical Duraplas rigid reed bed tub dimensions (metres) */
+/** 2b. Cross-Section of NSW Health Accredited Aerated Wastewater Treatment System (AWTS — AS/NZS 1546.3) */
+export function renderAwtsCrossSectionSvg(inp, model) {
+  const W = 760, H = 420;
+  const awts = resolveAwtsSpec(inp, model);
+  const isIrrig = inp?.land_application_type !== "eta_beds";
+  const shellStroke = awts.isConcrete ? "#334155" : "#0f172a";
+  const shellBorder = awts.isConcrete
+    ? `<rect x="52" y="106" width="656" height="206" fill="none" stroke="#64748b" stroke-width="7" />`
+    : [130, 175, 220, 265].map((ry) => `<rect x="51" y="${ry}" width="5" height="16" rx="2" fill="#0f172a" /><rect x="704" y="${ry}" width="5" height="16" rx="2" fill="#0f172a" />`).join("");
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="background:#ffffff; border:1px solid #d7dfd9; border-radius:8px; font-family:Inter,sans-serif;">
+    <defs>
+      <marker id="awtsArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8" />
+      </marker>
+    </defs>
+    <text x="${W / 2}" y="24" text-anchor="middle" font-size="13.2" font-weight="800" fill="#0d241b">
+      CROSS-SECTION — ${esc(awts.label.toUpperCase())} (AS/NZS 1546.3)
+    </text>
+    <text x="${W / 2}" y="40" text-anchor="middle" font-size="9.8" fill="#52635c">
+      NSW Health Accredited Secondary Treatment · ${esc(awts.material)} Tank · Design Flow ${model.total_flow_ld} L/d (${model.design_persons} EP) · BOD ≤ 20 mg/L · TSS ≤ 30 mg/L
+    </text>
+
+    <!-- Finished ground level -->
+    <line x1="22" y1="98" x2="738" y2="98" stroke="#15803d" stroke-width="2" stroke-dasharray="8,4" />
+    <text x="26" y="90" font-size="8.2" font-weight="700" fill="#15803d">FINISHED GROUND LEVEL (ABOVE 1:100 FLOOD)</text>
+
+    <!-- External Blower & High-Level Audio/Visual Alarm Pedestal -->
+    <rect x="278" y="54" width="112" height="44" rx="5" fill="#fef3c7" stroke="#b45309" stroke-width="1.6" />
+    <text x="334" y="71" text-anchor="middle" font-size="8.2" font-weight="800" fill="#92400e">AIR BLOWER + ALARM</text>
+    <text x="334" y="84" text-anchor="middle" font-size="7.4" fill="#78350f">240V Weatherproof Box</text>
+    <line x1="322" y1="98" x2="322" y2="278" stroke="#b45309" stroke-width="2.2" />
+
+    <!-- Access risers -->
+    <rect x="112" y="92" width="52" height="18" fill="#cbd5e1" stroke="#1e293b" stroke-width="1.4" />
+    <rect x="466" y="92" width="52" height="18" fill="#cbd5e1" stroke="#1e293b" stroke-width="1.4" />
+    <rect x="614" y="92" width="52" height="18" fill="#cbd5e1" stroke="#1e293b" stroke-width="1.4" />
+
+    <!-- Outer Shell -->
+    ${shellBorder}
+    <rect x="56" y="110" width="648" height="198" fill="#eff6ff" stroke="${shellStroke}" stroke-width="2.6" />
+
+    <!-- Liquid body across 4 chambers -->
+    <rect x="58" y="156" width="644" height="150" fill="#dbeafe" />
+
+    <!-- Chamber 1: Primary Anaerobic Settling (58..224) -->
+    <rect x="58" y="148" width="166" height="18" fill="#fde68a" stroke="#b45309" stroke-width="0.9" />
+    <path d="M 58 268 Q 130 252 224 276 L 224 306 L 58 306 Z" fill="#a8a29e" />
+    <text x="141" y="135" text-anchor="middle" font-size="8.6" font-weight="800" fill="#9a3412">1. PRIMARY SETTLING</text>
+    <text x="141" y="216" text-anchor="middle" font-size="8.2" font-weight="700" fill="#1e293b">Anaerobic Digestion</text>
+    <text x="141" y="294" text-anchor="middle" font-size="8.0" font-weight="700" fill="#1c1917">Sludge Sump</text>
+
+    <!-- Divider 1-2 -->
+    <rect x="224" y="112" width="7" height="162" fill="#475569" />
+
+    <!-- Chamber 2: Aeration & Bio-Media (231..430) -->
+    <rect x="246" y="176" width="168" height="76" rx="4" fill="#bbf7d0" fill-opacity="0.55" stroke="#166534" stroke-width="1.2" stroke-dasharray="4,3" />
+    <text x="330" y="135" text-anchor="middle" font-size="8.6" font-weight="800" fill="#166534">2. AERATION CHAMBER</text>
+    <text x="330" y="210" text-anchor="middle" font-size="8.3" font-weight="700" fill="#14532d">Submerged Fixed-Film</text>
+    <text x="330" y="223" text-anchor="middle" font-size="8.0" fill="#14532d">Aerobic Bio-Media</text>
+    <!-- Air diffuser bar + rising bubbles -->
+    <rect x="256" y="278" width="148" height="8" rx="3" fill="#b45309" />
+    ${[272, 296, 320, 344, 368, 392].map((bx) => `<circle cx="${bx}" cy="264" r="3" fill="#ffffff" stroke="#0284c7" stroke-width="1" /><circle cx="${bx + 4}" cy="242" r="2.4" fill="#ffffff" stroke="#0284c7" stroke-width="0.9" /><circle cx="${bx - 3}" cy="166" r="2.6" fill="#ffffff" stroke="#0284c7" stroke-width="0.9" />`).join("")}
+
+    <!-- Divider 2-3 -->
+    <rect x="430" y="112" width="7" height="148" fill="#475569" />
+
+    <!-- Chamber 3: Clarifier Hopper (437..572) -->
+    <polygon points="437,258 504,306 572,258 572,306 437,306" fill="#cbd5e1" stroke="#475569" stroke-width="1.1" />
+    <text x="504" y="135" text-anchor="middle" font-size="8.6" font-weight="800" fill="#0369a1">3. CLARIFIER</text>
+    <text x="504" y="212" text-anchor="middle" font-size="8.0" font-weight="700" fill="#0c4a6e">Sedimentation</text>
+    <text x="504" y="225" text-anchor="middle" font-size="7.6" fill="#0c4a6e">Sludge Return Lift</text>
+    <!-- Sludge return pipe -->
+    <path d="M 504 294 L 504 170 L 188 170" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="4,2" marker-end="url(#awtsArr)" />
+
+    <!-- Divider 3-4 -->
+    <rect x="572" y="112" width="7" height="194" fill="#475569" />
+
+    <!-- Chamber 4: Chlorination + Pump Chamber (579..702) -->
+    <text x="640" y="135" text-anchor="middle" font-size="8.4" font-weight="800" fill="#1e40af">4. DISINFECTION</text>
+    <rect x="588" y="152" width="22" height="58" rx="3" fill="#fef08a" stroke="#ca8a04" stroke-width="1.4" />
+    <text x="599" y="185" text-anchor="middle" font-size="7.2" font-weight="800" fill="#854d0e" transform="rotate(-90 599 185)">CHLORINE</text>
+    <!-- Submersible pump -->
+    <rect x="634" y="252" width="38" height="44" rx="4" fill="#0284c7" stroke="#0c4a6e" stroke-width="1.6" />
+    <text x="653" y="278" text-anchor="middle" font-size="7.6" font-weight="800" fill="#ffffff">PUMP</text>
+    <!-- Discharge riser out right -->
+    <path d="M 653 252 L 653 142 L 736 142" fill="none" stroke="#7e22ce" stroke-width="3.2" marker-end="url(#awtsArr)" />
+    <text x="736" y="133" text-anchor="end" font-size="8.0" font-weight="800" fill="#6b21a8">${isIrrig ? "TO IRRIGATION" : "TO ETA LAA"}</text>
+
+    <!-- Inlet pipe left -->
+    <rect x="22" y="132" width="56" height="10" fill="#94a3b8" stroke="#1e293b" stroke-width="1.1" />
+    <line x1="16" y1="137" x2="54" y2="137" stroke="#1d4ed8" stroke-width="2" marker-end="url(#awtsArr)" />
+    <text x="24" y="126" font-size="8.0" font-weight="800" fill="#1e293b">100 mm INLET</text>
+
+    <!-- Bedding pad -->
+    <rect x="48" y="312" width="664" height="16" fill="#d6d3d1" stroke="#57534e" stroke-width="1.1" />
+    <text x="${W / 2}" y="323" text-anchor="middle" font-size="8.2" font-weight="700" fill="#292524">
+      100 mm COMPACTED LEVEL CRUSHER-DUST BEDDING · ${awts.isConcrete ? "MONOLITHIC CONCRETE ANTI-FLOTATION BASE" : "ANCHOR / WATER-BALLAST PER MANUFACTURER SPEC"}
+    </text>
+
+    <!-- Mandatory Compliance Footer -->
+    <rect x="48" y="340" width="664" height="58" rx="6" fill="#f7f5ef" stroke="#143628" stroke-width="1.1" />
+    <text x="60" y="357" font-size="8.8" font-weight="800" fill="#0d241b">
+      MANDATORY AWTS CONTROLS (AS/NZS 1546.3 &amp; NSW HEALTH ACCREDITATION):
+    </text>
+    <text x="60" y="372" font-size="8.4" fill="#334155">
+      • Continuous 240V dedicated power supply + audible/visual high-level &amp; blower failure alarm · Install above 1:100 flood level
+    </text>
+    <text x="60" y="387" font-size="8.4" fill="#334155">
+      • Quarterly servicing (every 3 months) by Council-accredited technician mandatory · Free residual chlorine 0.5–2.0 mg/L for irrigation
+    </text>
+  </svg>`;
+}
+
+/** 2c. Cross-Section of Waterless Composting Toilet & Greywater Split System (AS/NZS 1546.2) */
+export function renderCompostingCrossSectionSvg(inp, model) {
+  const W = 760, H = 415;
+  const compModel = inp?.composting_toilet_model || "Clivus Multrum / Nature Loo (NSW Health Accredited)";
+  const burialM = inp?.composting_humus_burial_setback_m != null ? `${inp.composting_humus_burial_setback_m} m` : "≥ 40 m gully / 100 m creek";
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="background:#ffffff; border:1px solid #d7dfd9; border-radius:8px; font-family:Inter,sans-serif;">
+    <defs>
+      <marker id="compArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#166534" />
+      </marker>
+    </defs>
+    <text x="${W / 2}" y="24" text-anchor="middle" font-size="13.2" font-weight="800" fill="#0d241b">
+      CROSS-SECTION — WATERLESS COMPOSTING TOILET &amp; GREYWATER SPLIT (AS/NZS 1546.2)
+    </text>
+    <text x="${W / 2}" y="40" text-anchor="middle" font-size="9.8" fill="#52635c">
+      ${esc(compModel)} · 100% Blackwater Diverted (Saves ~32% Water &amp; ~70% Nitrogen) · Greywater Flow: ${model.total_flow_ld} L/d
+    </text>
+
+    <!-- Dwelling bathroom floor & wall (Left half) -->
+    <rect x="44" y="64" width="376" height="106" fill="#f8fafc" stroke="#475569" stroke-width="1.6" />
+    <text x="58" y="82" font-size="8.6" font-weight="800" fill="#334155">BATHROOM FLOOR LEVEL</text>
+
+    <!-- Dry Toilet Pedestal -->
+    <path d="M 148 168 L 154 116 L 198 116 L 204 168 Z" fill="#ffffff" stroke="#0f172a" stroke-width="2" />
+    <rect x="148" y="110" width="56" height="8" rx="3" fill="#e2e8f0" stroke="#0f172a" stroke-width="1.4" />
+    <text x="176" y="102" text-anchor="middle" font-size="8.2" font-weight="800" fill="#0f172a">WATERLESS PEDESTAL</text>
+
+    <!-- Floor slab -->
+    <rect x="38" y="168" width="390" height="14" fill="#94a3b8" stroke="#334155" stroke-width="1.4" />
+
+    <!-- Chute dropping into sub-floor composting chamber -->
+    <rect x="160" y="182" width="32" height="40" fill="#e2e8f0" stroke="#334155" stroke-width="1.6" />
+
+    <!-- Sub-floor ground / plinth -->
+    <line x1="28" y1="322" x2="438" y2="322" stroke="#15803d" stroke-width="2" />
+    <text x="34" y="336" font-size="8.0" font-weight="700" fill="#15803d">SUB-FLOOR SLAB / GROUND LEVEL</text>
+
+    <!-- Composting Chamber Tank -->
+    <rect x="92" y="218" width="248" height="104" rx="8" fill="#fefce8" stroke="#365314" stroke-width="2.6" />
+    <!-- Aerobic compost pile -->
+    <path d="M 104 318 L 122 252 Q 176 226 232 256 L 318 292 L 318 318 Z" fill="#854d0e" opacity="0.82" />
+    <path d="M 244 278 L 326 296 L 326 318 L 244 318 Z" fill="#451a03" opacity="0.9" />
+    <text x="178" y="276" text-anchor="middle" font-size="8.4" font-weight="800" fill="#ffffff">AEROBIC COMPOST</text>
+    <text x="178" y="289" text-anchor="middle" font-size="7.6" fill="#fef08a">(+ Carbon Bulking Agent)</text>
+    <text x="285" y="310" text-anchor="middle" font-size="7.6" font-weight="800" fill="#fef08a">HUMUS</text>
+
+    <!-- Humus Access Door -->
+    <rect x="334" y="274" width="12" height="38" fill="#a16207" stroke="#451a03" stroke-width="1.4" />
+    <text x="352" y="290" font-size="8.0" font-weight="700" fill="#78350f">Humus Removal</text>
+    <text x="352" y="301" font-size="7.6" fill="#78350f">Access Hatch</text>
+
+    <!-- Vent Stack + Fan / Whirlybird -->
+    <rect x="280" y="64" width="16" height="156" fill="#cbd5e1" stroke="#334155" stroke-width="1.5" />
+    <circle cx="288" cy="58" r="11" fill="#ecfccb" stroke="#365314" stroke-width="1.6" />
+    <text x="305" y="60" font-size="8.0" font-weight="800" fill="#365314">150 mm Vent Stack</text>
+    <text x="305" y="71" font-size="7.5" fill="#475569">+ 12V Fan / Whirlybird</text>
+    <line x1="288" y1="204" x2="288" y2="112" stroke="#166534" stroke-width="1.8" stroke-dasharray="4,3" marker-end="url(#compArr)" />
+
+    <!-- Excess liquid / leachate drain -->
+    <line x1="92" y1="308" x2="46" y2="308" stroke="#0369a1" stroke-width="2.4" />
+    <text x="46" y="300" font-size="7.6" font-weight="700" fill="#0369a1">Leachate Drain</text>
+    <text x="46" y="319" font-size="7.2" fill="#475569">(To small trench)</text>
+
+    <!-- Right Info Panel: Greywater Split & Statutory Compliance -->
+    <rect x="448" y="64" width="286" height="270" rx="8" fill="#f7f5ef" stroke="#143628" stroke-width="1.3" />
+    <rect x="448" y="64" width="286" height="26" rx="7" fill="#143628" />
+    <text x="591" y="81" text-anchor="middle" font-size="9.2" font-weight="800" fill="#ffffff">GREYWATER SPLIT &amp; COMPLIANCE</text>
+
+    <text x="462" y="109" font-size="8.8" font-weight="800" fill="#143628">1. Separate Greywater Plumbing (AS/NZS 3500.2)</text>
+    <text x="462" y="124" font-size="8.2" fill="#334155">• Shower, bath, laundry &amp; kitchen routed to</text>
+    <text x="462" y="137" font-size="8.2" fill="#334155">  ${model.septic_tank_min_l} L Greywater Septic Tank + Outlet Filter</text>
+    <text x="462" y="150" font-size="8.2" fill="#334155">• Secondary Greywater Reed Bed (${model.recommended_reed_bed_provided_m2 || model.reed_bed_required_m2} m²)</text>
+    <text x="462" y="163" font-size="8.2" fill="#334155">• Reduced LAA footprint: ${model.required_laa_m2} m² (+100% Reserve)</text>
+
+    <line x1="460" y1="176" x2="722" y2="176" stroke="#cbd5e1" />
+    <text x="462" y="194" font-size="8.8" font-weight="800" fill="#365314">2. Compost Humus End-Product Burial</text>
+    <text x="462" y="209" font-size="8.2" fill="#334155">• Minimum 6–12 months maturation in chamber</text>
+    <text x="462" y="222" font-size="8.2" fill="#334155">• Bury ≥ 100 mm deep in dedicated rural zone</text>
+    <text x="462" y="235" font-size="8.2" fill="#334155">• Setback: ${esc(burialM)} (clear of veg gardens)</text>
+
+    <line x1="460" y1="248" x2="722" y2="248" stroke="#cbd5e1" />
+    <text x="462" y="266" font-size="8.8" font-weight="800" fill="#9a3412">3. NSW Health Accreditation</text>
+    <text x="462" y="281" font-size="8.2" fill="#334155">• Ref: ${esc(inp?.composting_accreditation_ref || "Attach NSW Health Certificate")}</text>
+    <text x="462" y="294" font-size="8.2" fill="#334155">• Continuous vent draft prevents odour/flies</text>
+    <text x="462" y="307" font-size="8.2" fill="#334155">• Add carbon bulking agent (shavings/coir)</text>
+    <text x="462" y="320" font-size="8.2" fill="#334155">  regularly per manufacturer manual</text>
+
+    <text x="${W / 2}" y="394" text-anchor="middle" font-size="9.2" fill="#52635c">
+      NOT TO SCALE — Install in accordance with AS/NZS 1546.2, NSW Health Waterless Composting Toilet Guidelines &amp; Council s68 Conditions
+    </text>
+  </svg>`;
+}
+
+/** Helper to resolve physical reed bed cell/tub dimensions & material (metres) */
 function resolveReedBedDims(model, inp) {
   if (model?.recommended_reed_bed_dims && model.recommended_reed_bed_dims.length_m > 0) {
     return model.recommended_reed_bed_dims;
   }
+  const constId = String(inp?.reed_bed_construction || "");
   const name = String(model?.recommended_reed_bed_model || "").toLowerCase();
+  if (constId === "grahams_concrete_cell" || name.includes("graham")) {
+    return { id: "grahams_concrete_cell", manufacturer: "Graham's Precast Concrete", material: "Precast Concrete", length_m: 3.0, width_m: 2.4, depth_m: 0.80, wetted_depth_m: 0.60, area_m2: 7.2 };
+  }
+  if (constId === "concrete_custom" || name.includes("site-cast") || name.includes("blockwork")) {
+    return { id: "concrete_custom", manufacturer: "Site-Cast / Blockwork", material: "Reinforced Concrete", length_m: 3.0, width_m: 2.0, depth_m: 0.80, wetted_depth_m: 0.60, area_m2: 6.0 };
+  }
   if (name.includes("extra deep")) {
-    return { length_m: 3.1, width_m: 2.0, depth_m: 0.94, wetted_depth_m: 0.75, area_m2: 6.2 };
+    return { id: "duraplas_extra_deep", manufacturer: "Duraplas", material: "Polyethylene", length_m: 3.1, width_m: 2.0, depth_m: 0.94, wetted_depth_m: 0.75, area_m2: 6.2 };
   }
   if (name.includes("standard")) {
-    return { length_m: 3.1, width_m: 2.0, depth_m: 0.64, wetted_depth_m: 0.50, area_m2: 6.2 };
+    return { id: "duraplas_standard", manufacturer: "Duraplas", material: "Polyethylene", length_m: 3.1, width_m: 2.0, depth_m: 0.64, wetted_depth_m: 0.50, area_m2: 6.2 };
   }
   // Default: Duraplas Deep Reed Bed Tub
   const wd = Number(inp?.reed_bed_wetted_depth_m || 0.70);
-  return { length_m: 3.0, width_m: 1.9, depth_m: 0.87, wetted_depth_m: wd, area_m2: 5.7 };
+  return { id: "duraplas_deep", manufacturer: "Duraplas", material: "Polyethylene", length_m: 3.0, width_m: 1.9, depth_m: 0.87, wetted_depth_m: wd, area_m2: 5.7 };
 }
 
 /** 3. True-to-Scale Plan & Elevation Cross-Section of Rigid Reed Bed Tub(s) (LCC Reed Bed Guide & Strategy Appendix A s4.0) */
@@ -573,14 +904,21 @@ export function renderReedBedCrossSectionSvg(inp, model) {
     }
   }
 
-  // Inlet pipe (left of Tub 1) & Outlet pipe (right of Last Tub)
   const planMidY = py + drawTubH / 2;
   const firstSpX = startX + Math.max(6, ballastInPlan * 0.45) - Math.max(5, Math.min(10, planScale * 0.10)) / 2;
   const lastOutRight = startX + arrW - ballastOutPlan * 0.48 + outBoxR - 1;
   const planDimY = py + drawTubH + 20;
   const legendY = planDimY + 24;
-  const footerY = legendY + 42;
+  const detailBoxY = legendY + 42;
+  const detailBoxH = 112;
+  const footerY = detailBoxY + detailBoxH + 10;
   const H = footerY + 46;
+
+  const isConcreteCell = String(dims.material || "").toLowerCase().includes("concrete");
+  const cellNoun = isConcreteCell ? "PRECAST CONCRETE CELL" : "RIGID POLY TUB";
+  const shellWallSvg = isConcreteCell
+    ? `<rect x="${ex - 4}" y="${ey - 2}" width="${elevW + 8}" height="${elevH + 6}" fill="none" stroke="#475569" stroke-width="5" />`
+    : "";
 
   // Graphic scale bar (1.0 m exact at planScale)
   const scaleBarM = planScale < 45 ? 2.0 : 1.0;
@@ -590,7 +928,7 @@ export function renderReedBedCrossSectionSvg(inp, model) {
 
   const overallDimText = nTrays === 1
     ? `${tubL.toFixed(1)} m (${Math.round(tubL * 1000)} mm) LENGTH`
-    : `${nTrays}× TUBS IN SERIES — ${totalSeriesM.toFixed(1)} m OVERALL (${nTrays} × ${tubL.toFixed(1)} m + 0.5 m LINKS)`;
+    : `${nTrays}× CELLS IN SERIES — ${totalSeriesM.toFixed(1)} m OVERALL (50 mm CASCADE STEP BETWEEN CELLS)`;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="background:#ffffff; border:1px solid #d7dfd9; border-radius:8px; font-family:Inter,sans-serif;">
     <defs>
@@ -603,10 +941,10 @@ export function renderReedBedCrossSectionSvg(inp, model) {
     </defs>
 
     <!-- Title Block -->
-    <text x="${W / 2}" y="24" text-anchor="middle" font-size="13.5" font-weight="800" fill="#0d241b">
-      CONSTRUCTION DETAIL — HORIZONTAL SUBSURFACE FLOW REED BED (${nTrays}× RIGID TUB)
+    <text x="${W / 2}" y="24" text-anchor="middle" font-size="13.2" font-weight="800" fill="#0d241b">
+      SUBSURFACE FLOW WETLAND DETAIL — ${nTrays}× ${cellNoun}${nTrays > 1 ? "S" : ""}
     </text>
-    <text x="${W / 2}" y="40" text-anchor="middle" font-size="10" fill="#52635c">
+    <text x="${W / 2}" y="40" text-anchor="middle" font-size="9.8" fill="#52635c">
       ${esc(model.recommended_reed_bed_model)} (${tubL.toFixed(1)} m × ${tubW.toFixed(1)} m × ${tubD.toFixed(2)} m D) · Provided ${model.recommended_reed_bed_provided_m2} m² · Wetted ${wettedD.toFixed(2)} m · HRT ${model.reed_bed_hrt_days} d
     </text>
 
@@ -614,7 +952,7 @@ export function renderReedBedCrossSectionSvg(inp, model) {
     <!-- A. LONGITUDINAL ELEVATION SECTION (TRUE 1:1 SCALE)               -->
     <!-- ================================================================ -->
     <text x="36" y="64" font-size="10.5" font-weight="800" fill="#143628">
-      A. LONGITUDINAL ELEVATION SECTION (TRUE SCALE: 1 TUB = ${tubL.toFixed(1)} m L × ${tubD.toFixed(2)} m D)
+      A. LONGITUDINAL ELEVATION SECTION (TRUE SCALE: 1 CELL = ${tubL.toFixed(1)} m L × ${tubD.toFixed(2)} m D · BASE FALL &lt; 0.1%)
     </text>
 
     <!-- Surrounding ground level (100 mm below rim) -->
@@ -622,25 +960,29 @@ export function renderReedBedCrossSectionSvg(inp, model) {
     <line x1="${ex + elevW}" y1="${gndY}" x2="${W - 36}" y2="${gndY}" stroke="#4d7c0f" stroke-width="1.8" />
     <text x="${ex - 8}" y="${ey + 6}" text-anchor="end" font-size="8.2" font-weight="700" fill="#9a3412">Rim ≥ 100 mm proud</text>
 
-    <!-- Outer Rigid Tub Shell -->
-    <rect x="${ex}" y="${ey}" width="${elevW}" height="${elevH}" fill="#e5e7eb" stroke="#1e293b" stroke-width="2.8" />
+    <!-- Outer Shell (Concrete precast wall vs Rigid Poly tub) -->
+    ${shellWallSvg}
+    <rect x="${ex}" y="${ey}" width="${elevW}" height="${elevH}" fill="#e5e7eb" stroke="#1e293b" stroke-width="2.6" />
     <!-- Wetted aggregate zone -->
     <rect x="${ex + 2}" y="${waterY}" width="${elevW - 4}" height="${wettedH - 1}" fill="#cbd5e1" />
-    <!-- Inlet & outlet coarse rock zones (50-100 mm) -->
+    <!-- Inlet & outlet coarse rock zones (40-60 mm cobble) -->
     <rect x="${ex + 2}" y="${ey + 2}" width="${ballastInW}" height="${elevH - 4}" fill="#d6d3d1" stroke="#b45309" stroke-width="1.2" stroke-dasharray="4,3" />
     <rect x="${ex + elevW - ballastOutW - 2}" y="${ey + 2}" width="${ballastOutW}" height="${elevH - 4}" fill="#d6d3d1" stroke="#b45309" stroke-width="1.2" stroke-dasharray="4,3" />
     <!-- Effluent water surface line -->
     <line x1="${ex + 2}" y1="${waterY}" x2="${ex + elevW - 2}" y2="${waterY}" stroke="#1d4ed8" stroke-width="2" stroke-dasharray="6,3" />
+    <!-- 100mm PVC Capped Sampling / Pump-Out Standpipe -->
+    <rect x="${ex + ballastInW + 14}" y="${ey - 12}" width="10" height="${elevH + 8}" fill="#ffffff" stroke="#334155" stroke-width="1.2" />
+    <text x="${ex + ballastInW + 19}" y="${ey - 16}" text-anchor="middle" font-size="7.4" font-weight="700" fill="#334155">100 mm Sampling / Pump-Out PVC</text>
 
     <!-- Interior Elevation Labels (clearly separated vertically) -->
-    <text x="${ex + elevW / 2 - 4}" y="${waterY - 4}" text-anchor="middle" font-size="8.2" font-weight="700" fill="#1d4ed8">
-      WATER LEVEL (50–100 mm BELOW GRAVEL · WETTED ${wettedD.toFixed(2)} m)
+    <text x="${ex + elevW / 2 - 4}" y="${waterY - 4}" text-anchor="middle" font-size="8.0" font-weight="700" fill="#1d4ed8">
+      WATER LEVEL (${Math.round(wettedD * 1000)} mm WETTED · 50–100 mm BELOW GRAVEL)
     </text>
-    <text x="${ex + elevW / 2 - 4}" y="${waterY + Math.round(wettedH * 0.48)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1e293b">
-      CLEAN WASHED 20 mm AGGREGATE (POROSITY 0.40)
+    <text x="${ex + elevW / 2 - 4}" y="${waterY + Math.round(wettedH * 0.48)}" text-anchor="middle" font-size="9.2" font-weight="700" fill="#1e293b">
+      WASHED 10–20 mm BLUE METAL AGGREGATE (POROSITY 0.40)
     </text>
-    <text x="${ex + elevW / 2 - 4}" y="${waterY + Math.round(wettedH * 0.78)}" text-anchor="middle" font-size="8.4" fill="#475569">
-      50–100 mm clean rock packed around inlet &amp; outlet zones
+    <text x="${ex + elevW / 2 - 4}" y="${waterY + Math.round(wettedH * 0.78)}" text-anchor="middle" font-size="8.2" fill="#475569">
+      40–60 mm washed coarse cobble around inlet &amp; outlet zones
     </text>
 
     <!-- Inlet pipe (100mm PVC) -->
@@ -648,13 +990,13 @@ export function renderReedBedCrossSectionSvg(inp, model) {
     <line x1="${ex - 96}" y1="${waterY + 8.5}" x2="${ex - 42}" y2="${waterY + 8.5}" stroke="#14532d" stroke-width="1.8" marker-end="url(#rbArr)" />
     <text x="${ex - 10}" y="${waterY + 26}" text-anchor="end" font-size="8.5" font-weight="700" fill="#14532d">100 mm INLET</text>
 
-    <!-- 150mm PVC outlet control box with adjustable standpipe -->
+    <!-- Outlet collection & Reln 410 level control box -->
     <rect x="${ex + elevW - Math.round(ballastOutW * 0.72)}" y="${ey - 6}" width="32" height="${elevH + 4}" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.6" />
     <rect x="${ex + elevW - Math.round(ballastOutW * 0.72) + 12}" y="${waterY}" width="8" height="${ey + elevH - waterY - 8}" fill="#64748b" />
     <rect x="${ex + elevW - Math.round(ballastOutW * 0.72) + 12}" y="${ey + elevH - 16}" width="${Math.round(ballastOutW * 0.72) + 64}" height="9" fill="#94a3b8" stroke="#1e293b" stroke-width="1.1" />
     <line x1="${ex + elevW + 14}" y1="${ey + elevH - 11.5}" x2="${ex + elevW + 84}" y2="${ey + elevH - 11.5}" stroke="#14532d" stroke-width="1.8" marker-end="url(#rbArr)" />
-    <text x="${ex + elevW + 12}" y="${ey + elevH - 22}" text-anchor="start" font-size="8.5" font-weight="700" fill="#14532d">TO LAA (100 mm PVC)</text>
-    <text x="${ex + elevW + 12}" y="${ey - 10}" text-anchor="end" font-size="8.5" font-weight="700" fill="#1d4ed8">150 mm PVC OUTLET BOX + STANDPIPE</text>
+    <text x="${ex + elevW + 12}" y="${ey + elevH - 22}" text-anchor="start" font-size="8.2" font-weight="700" fill="#14532d">TO DIST. BOX / LAA</text>
+    <text x="${ex + elevW + 12}" y="${ey - 10}" text-anchor="end" font-size="8.2" font-weight="700" fill="#1d4ed8">LEVEL CONTROL BOX (SEE DETAIL A-A)</text>
 
     <!-- Left Depth Dimension Line (Elevation) -->
     <line x1="${ex - 116}" y1="${ey}" x2="${ex - 116}" y2="${ey + elevH}" stroke="#475569" stroke-width="1.1" marker-start="url(#dimTick)" marker-end="url(#dimTick)" />
@@ -666,7 +1008,7 @@ export function renderReedBedCrossSectionSvg(inp, model) {
     <!-- Crusher dust base -->
     <rect x="${ex - 12}" y="${ey + elevH}" width="${elevW + 24}" height="${baseH}" fill="#d6d3d1" stroke="#57534e" stroke-width="1" />
     <text x="${ex + elevW / 2}" y="${ey + elevH + baseH - 3}" text-anchor="middle" font-size="8" font-weight="700" fill="#292524">
-      75–100 mm LEVEL COMPACTED CRUSHER-DUST BASE
+      75–100 mm LEVEL COMPACTED CRUSHER-DUST BASE (${esc(dims.material || "Rigid Impermeable")})
     </text>
 
     <!-- Elevation Length Dimension Line -->
@@ -675,55 +1017,55 @@ export function renderReedBedCrossSectionSvg(inp, model) {
     <line x1="${ex + elevW}" y1="${elevDimY - 5}" x2="${ex + elevW}" y2="${elevDimY + 5}" stroke="#475569" stroke-width="1" />
     <rect x="${ex + elevW / 2 - 72}" y="${elevDimY - 8}" width="144" height="16" rx="3" fill="#ffffff" />
     <text x="${ex + elevW / 2}" y="${elevDimY + 3.5}" text-anchor="middle" font-size="8.8" font-weight="700" fill="#334155">
-      ${tubL.toFixed(1)} m (${Math.round(tubL * 1000)} mm) TUB LENGTH
+      ${tubL.toFixed(1)} m (${Math.round(tubL * 1000)} mm) CELL LENGTH
     </text>
 
     <!-- ================================================================ -->
-    <!-- B. TRUE-TO-SCALE PLAN VIEW (ALL RIGID TUBS IN SERIES)            -->
+    <!-- B. TRUE-TO-SCALE PLAN VIEW (ALL CELLS IN SERIES)                 -->
     <!-- ================================================================ -->
     <text x="36" y="${planHeaderY}" font-size="10.5" font-weight="800" fill="#143628">
-      B. PLAN VIEW — TRUE TO SCALE (${nTrays}× ${tubL.toFixed(1)} m × ${tubW.toFixed(1)} m RIGID TUB${nTrays > 1 ? "S IN SERIES" : ""} · TOTAL ${model.recommended_reed_bed_provided_m2} m²)
+      B. PLAN VIEW — TRUE TO SCALE (${nTrays}× ${tubL.toFixed(1)} m × ${tubW.toFixed(1)} m ${cellNoun}${nTrays > 1 ? "S IN SERIES" : ""} · TOTAL ${model.recommended_reed_bed_provided_m2} m²)
     </text>
 
-    <!-- Inlet pipe entering Tub 1 -->
+    <!-- Inlet pipe entering Cell 1 -->
     <rect x="${(startX - 54).toFixed(1)}" y="${(planMidY - 4.5).toFixed(1)}" width="${(firstSpX - (startX - 54)).toFixed(1)}" height="9" fill="#94a3b8" stroke="#1e293b" stroke-width="1.1" />
     <line x1="${(startX - 78).toFixed(1)}" y1="${planMidY.toFixed(1)}" x2="${(startX - 36).toFixed(1)}" y2="${planMidY.toFixed(1)}" stroke="#14532d" stroke-width="1.8" marker-end="url(#rbArr)" />
     <text x="${(startX - 10).toFixed(1)}" y="${(planMidY + 18).toFixed(1)}" text-anchor="end" font-size="8.4" font-weight="700" fill="#14532d">100 mm INLET</text>
 
-    <!-- Outlet pipe leaving Last Tub -->
+    <!-- Outlet pipe leaving Last Cell -->
     <rect x="${lastOutRight.toFixed(1)}" y="${(planMidY - 4.5).toFixed(1)}" width="${(startX + arrW + 54 - lastOutRight).toFixed(1)}" height="9" fill="#94a3b8" stroke="#1e293b" stroke-width="1.1" />
     <line x1="${(startX + arrW + 24).toFixed(1)}" y1="${planMidY.toFixed(1)}" x2="${(startX + arrW + 76).toFixed(1)}" y2="${planMidY.toFixed(1)}" stroke="#14532d" stroke-width="1.8" marker-end="url(#rbArr)" />
-    <text x="${(startX + arrW + 10).toFixed(1)}" y="${(planMidY + 18).toFixed(1)}" text-anchor="start" font-size="8.4" font-weight="700" fill="#14532d">TO LAA (100 mm)</text>
+    <text x="${(startX + arrW + 10).toFixed(1)}" y="${(planMidY + 18).toFixed(1)}" text-anchor="start" font-size="8.2" font-weight="700" fill="#14532d">TO DIST. BOX / LAA</text>
 
-    <!-- All Scaled Rigid Tubs + Series Links -->
+    <!-- All Scaled Cells + Series Links -->
     ${planTubsSvg}
 
-    <!-- Vertical Width Dimension Arrow (left of Tub 1, above inlet pipe) -->
+    <!-- Vertical Width Dimension Arrow -->
     <line x1="${(startX - 24).toFixed(1)}" y1="${py.toFixed(1)}" x2="${(startX - 24).toFixed(1)}" y2="${(py + drawTubH).toFixed(1)}" stroke="#475569" stroke-width="1.1" marker-start="url(#dimTick)" marker-end="url(#dimTick)" />
     <line x1="${(startX - 30).toFixed(1)}" y1="${py.toFixed(1)}" x2="${(startX - 18).toFixed(1)}" y2="${py.toFixed(1)}" stroke="#475569" stroke-width="1" />
     <line x1="${(startX - 30).toFixed(1)}" y1="${(py + drawTubH).toFixed(1)}" x2="${(startX - 18).toFixed(1)}" y2="${(py + drawTubH).toFixed(1)}" stroke="#475569" stroke-width="1" />
     <rect x="${(startX - 52).toFixed(1)}" y="${(py + drawTubH * 0.22 - 8).toFixed(1)}" width="56" height="16" rx="3" fill="#ffffff" />
     <text x="${(startX - 24).toFixed(1)}" y="${(py + drawTubH * 0.22 + 3.5).toFixed(1)}" text-anchor="middle" font-size="8.5" font-weight="700" fill="#334155">${tubW.toFixed(1)} m W</text>
 
-    <!-- Horizontal Overall Length Dimension Arrow (cleanly below plan tubs) -->
+    <!-- Horizontal Overall Length Dimension Arrow -->
     <line x1="${startX.toFixed(1)}" y1="${planDimY.toFixed(1)}" x2="${(startX + arrW).toFixed(1)}" y2="${planDimY.toFixed(1)}" stroke="#475569" stroke-width="1.1" marker-start="url(#dimTick)" marker-end="url(#dimTick)" />
     <line x1="${startX.toFixed(1)}" y1="${(planDimY - 5).toFixed(1)}" x2="${startX.toFixed(1)}" y2="${(planDimY + 5).toFixed(1)}" stroke="#475569" stroke-width="1" />
     <line x1="${(startX + arrW).toFixed(1)}" y1="${(planDimY - 5).toFixed(1)}" x2="${(startX + arrW).toFixed(1)}" y2="${(planDimY + 5).toFixed(1)}" stroke="#475569" stroke-width="1" />
-    <rect x="${(W / 2 - (nTrays === 1 ? 82 : 168)).toFixed(1)}" y="${(planDimY - 8).toFixed(1)}" width="${nTrays === 1 ? 164 : 336}" height="16" rx="3" fill="#ffffff" />
-    <text x="${W / 2}" y="${(planDimY + 3.5).toFixed(1)}" text-anchor="middle" font-size="8.8" font-weight="700" fill="#334155">
+    <rect x="${(W / 2 - (nTrays === 1 ? 82 : 186)).toFixed(1)}" y="${(planDimY - 8).toFixed(1)}" width="${nTrays === 1 ? 164 : 372}" height="16" rx="3" fill="#ffffff" />
+    <text x="${W / 2}" y="${(planDimY + 3.5).toFixed(1)}" text-anchor="middle" font-size="8.6" font-weight="700" fill="#334155">
       ${overallDimText}
     </text>
 
-    <!-- Non-Overlapping Plan Component Legend + Metric Scale Bar -->
+    <!-- Plan Component Legend + Metric Scale Bar -->
     <rect x="36" y="${legendY - 6}" width="12" height="10" fill="#94a3b8" stroke="#1e293b" stroke-width="1" />
-    <text x="54" y="${legendY + 2}" font-size="8.6" font-weight="700" fill="#334155">100 mm Slotted Inlet Spreader (in 50–100 mm ballast)</text>
+    <text x="54" y="${legendY + 2}" font-size="8.4" font-weight="700" fill="#334155">100 mm Slotted Inlet Spreader (40–60 mm cobble)</text>
 
-    <circle cx="352" cy="${legendY - 1}" r="5.5" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.6" />
-    <text x="364" y="${legendY + 2}" font-size="8.6" font-weight="700" fill="#1d4ed8">150 mm PVC Outlet Box + Rubber Seal</text>
+    <circle cx="356" cy="${legendY - 1}" r="5.5" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.6" />
+    <text x="368" y="${legendY + 2}" font-size="8.4" font-weight="700" fill="#1d4ed8">Water Level Control Pit / Standpipe</text>
 
     <circle cx="42" cy="${legendY + 19}" r="5.5" fill="#4ade80" stroke="#166534" stroke-width="1.2" />
-    <text x="54" y="${legendY + 22}" font-size="8.6" font-weight="700" fill="#166534">
-      Dense Macrophytes (4–5/m² ≈ ${plantsPerTray}/tub · ${plantsPerTray * nTrays} total: Lomandra hystrix / Schoenoplectus validus)
+    <text x="54" y="${legendY + 22}" font-size="8.4" font-weight="700" fill="#166534">
+      Native Macrophytes (4–5/m² ≈ ${plantsPerTray}/cell · ${plantsPerTray * nTrays} total: Phragmites, Baumea, Lomandra, Schoenoplectus)
     </text>
 
     <!-- True Graphic Scale Bar (Plan View) -->
@@ -731,31 +1073,93 @@ export function renderReedBedCrossSectionSvg(inp, model) {
     <rect x="${scaleBarX + Math.round(scaleBarPx / 2)}" y="${scaleBarY}" width="${scaleBarPx - Math.round(scaleBarPx / 2)}" height="6" fill="#ffffff" stroke="#0d241b" stroke-width="1" />
     <text x="${scaleBarX + scaleBarPx / 2}" y="${scaleBarY - 3}" text-anchor="middle" font-size="7.8" font-weight="700" fill="#0d241b">PLAN SCALE: ${scaleBarM.toFixed(0)} m</text>
 
+    <!-- ================================================================ -->
+    <!-- C. DETAIL A-A: WATER LEVEL CONTROL BOX (RELN 410 / ADJUSTABLE)   -->
+    <!-- ================================================================ -->
+    <rect x="36" y="${detailBoxY}" width="${W - 72}" height="${detailBoxH}" rx="6" fill="#f8fafc" stroke="#1e293b" stroke-width="1.1" />
+    <text x="48" y="${detailBoxY + 16}" font-size="9.0" font-weight="800" fill="#0d241b">
+      C. DETAIL A-A — OUTLET WATER LEVEL CONTROL BOX (RELN 410 PIT 460×460×625H OR 150 mm PVC STANDPIPE)
+    </text>
+    <!-- Mini schematic on left side of inset -->
+    <rect x="52" y="${detailBoxY + 34}" width="110" height="62" fill="#e2e8f0" stroke="#334155" stroke-width="1.6" />
+    <rect x="48" y="${detailBoxY + 28}" width="118" height="7" fill="#64748b" stroke="#0f172a" stroke-width="1" />
+    <line x1="54" y1="${detailBoxY + 52}" x2="160" y2="${detailBoxY + 52}" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="4,2" />
+    <!-- Adjustable standpipe elbow inside pit -->
+    <path d="M 38 ${detailBoxY + 84} L 104 ${detailBoxY + 84} L 104 ${detailBoxY + 52}" fill="none" stroke="#0369a1" stroke-width="5" />
+    <path d="M 104 ${detailBoxY + 84} L 182 ${detailBoxY + 84}" fill="none" stroke="#14532d" stroke-width="4" />
+    <text x="107" y="${detailBoxY + 46}" text-anchor="middle" font-size="7.2" font-weight="700" fill="#1d4ed8">Swivel / Risers (-200 mm)</text>
+    <text x="107" y="${detailBoxY + 106}" text-anchor="middle" font-size="7.2" font-weight="700" fill="#334155">Checker-Plate Lid Above Gravel</text>
+    <!-- Numbered installation notes on right side of inset -->
+    <text x="200" y="${detailBoxY + 36}" font-size="8.2" font-weight="700" fill="#143628">Water Level Control Box Installation Notes:</text>
+    <text x="200" y="${detailBoxY + 51}" font-size="8.0" fill="#334155">1. Ensure all pipe wall penetrations &amp; rubber grommets are 100% watertight.</text>
+    <text x="200" y="${detailBoxY + 65}" font-size="8.0" fill="#334155">2. Fit interchangeable standpipe / swivel elbow allowing 200 mm summer water-level drawdown.</text>
+    <text x="200" y="${detailBoxY + 79}" font-size="8.0" fill="#334155">3. Bed pit on stable compacted crusher dust; top lid must sit proud of wetland gravel surface.</text>
+    <text x="200" y="${detailBoxY + 93}" font-size="8.0" fill="#334155">4. Maintain standing water level 50–100 mm below gravel top so effluent is never contactable.</text>
+
     <!-- Key Spec Footer -->
     <rect x="36" y="${footerY}" width="${W - 72}" height="38" rx="6" fill="#f7f5ef" stroke="#143628" stroke-width="1" />
-    <text x="48" y="${footerY + 15}" font-size="8.8" font-weight="700" fill="#0d241b">
-      LCC MANDATORY CONTROLS: Rigid impermeable mould only (flexible liners prohibited) · Lip ≥ 100 mm above ground · Backfill walls while filling gravel
+    <text x="48" y="${footerY + 15}" font-size="8.6" font-weight="700" fill="#0d241b">
+      MANDATORY CONTROLS: Rigid impermeable ${isConcreteCell ? "precast concrete cells" : "polyethylene tubs"} only (flexible liners prohibited) · Rim ≥ 100 mm proud of ground
     </text>
-    <text x="48" y="${footerY + 29}" font-size="8.6" fill="#334155">
-      Multiple trays must be connected in SERIES at identical level · Maintain adjustable standpipe for summer aeration (200 mm drop for 2 weeks).
+    <text x="48" y="${footerY + 29}" font-size="8.4" fill="#334155">
+      Position cells with &lt; 0.1% internal fall and 50 mm step-down between series cells · Wash all aggregate prior to placement · Plant 4–8 macrophytes/cell.
     </text>
   </svg>`;
 }
 
-/** 4. Dynamically Dimensioned Cross-Section of ETA Bed (LCC Strategy Appendix B Design 1) */
+/** 4. Dynamically Dimensioned Cross-Section of ETA Bed (LCC Design 1 OR LCC Design 2 with 250 mm Trench Arch) */
 export function renderEtaCrossSectionSvg(inp, model, audit) {
-  const W = 740, H = 390;
-  const rootMm = Math.round(Number(inp.root_zone_depth_mm || 300));
+  const W = 740, H = 410;
+  const rootMm = Math.round(Number(inp.root_zone_depth_mm || 150));
   const gravMm = Math.round(Number(inp.gravel_depth_mm || 300));
   const totalMm = rootMm + gravMm;
   const tr = model.trench_layout;
-  const gypNote = audit?.requires_gypsum ? `APPLY GYPSUM @ ${audit.gypsum_rate_kg_m2.toFixed(1)} kg/m² TO RIPPED BASE` : "RIP BASE LEVEL PRIOR TO BACKFILLING";
+  const designStyle = inp.eta_design_style || "lcc_design_2_arch";
+  const isArch = designStyle === "lcc_design_2_arch" || designStyle === "skinny_trench";
+  const designTitle =
+    designStyle === "skinny_trench"
+      ? "SKINNY ETA TRENCH (SLOPING SITE 10–15%)"
+      : isArch
+        ? "EVAPOTRANSPIRATION / ABSORPTION (ETA) BED (LCC DESIGN 2 — 250 mm TRENCH ARCH)"
+        : "EVAPOTRANSPIRATION / ABSORPTION (ETA) BED (LCC DESIGN 1)";
+  const gypNote = audit?.requires_gypsum
+    ? `APPLY GYPSUM @ ${audit.gypsum_rate_kg_m2.toFixed(1)} kg/m² TO RIPPED BASE`
+    : "RIP / SCARIFY BASE LEVEL PRIOR TO BACKFILLING";
+
+  const shoulderMinMm = Math.max(150, Math.round((tr.trench_width_m * 1000 - 460) / 2));
+  const pipeAndArchSvg = isArch
+    ? `
+      <!-- 50 mm Base Gravel Layer beneath Arch -->
+      <rect x="180" y="276" width="380" height="18" fill="#94a3b8" stroke="#334155" stroke-width="1.2" />
+      <text x="242" y="288" text-anchor="middle" font-size="7.6" font-weight="700" fill="#ffffff">50 mm Base Gravel</text>
+      <!-- 250 mm Plastic Trench Arch (LCC Design 2) -->
+      <path d="M 326 276 L 326 236 A 44 40 0 0 1 414 236 L 414 276 Z" fill="#ffffff" stroke="#0f172a" stroke-width="2.6" />
+      <path d="M 318 276 L 332 276 M 408 276 L 422 276" stroke="#0f172a" stroke-width="3" />
+      <!-- 100 mm Slotted PVC Pipe centrally inside arch -->
+      <circle cx="370" cy="256" r="13" fill="#eff6ff" stroke="#dc2626" stroke-width="2.4" />
+      <circle cx="370" cy="256" r="5" fill="none" stroke="#dc2626" stroke-width="1.2" stroke-dasharray="2,2" />
+      <!-- Arch Callout Leader -->
+      <line x1="414" y1="234" x2="574" y2="234" stroke="#0f172a" stroke-width="1.2" />
+      <text x="580" y="229" font-size="8.6" font-weight="800" fill="#0f172a">250 mm Trench Arch</text>
+      <text x="580" y="241" font-size="7.8" fill="#475569">on 50 mm gravel base</text>
+      <text x="252" y="242" text-anchor="middle" font-size="8.6" font-weight="700" fill="#1e293b">20 mm Gravel</text>
+      <text x="252" y="255" text-anchor="middle" font-size="8.0" fill="#334155">(${shoulderMinMm} mm shoulder)</text>
+      <text x="486" y="254" text-anchor="middle" font-size="8.2" font-weight="700" fill="#1e293b">20 mm Gravel</text>
+    `
+    : `
+      <text x="352" y="264" text-anchor="middle" font-size="9.6" font-weight="700" fill="#1e293b">
+        CLEAN WASHED 20–50 mm BLUE METAL / GRAVEL (${gravMm} mm DEEP)
+      </text>
+      <!-- 100mm slotted PVC pipe (NO geotextile sock!) -->
+      <circle cx="370" cy="218" r="14" fill="#ffffff" stroke="#dc2626" stroke-width="2.5" />
+      <circle cx="370" cy="218" r="6" fill="none" stroke="#dc2626" stroke-width="1.2" stroke-dasharray="2,2" />
+    `;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="background:#ffffff; border:1px solid #d7dfd9; border-radius:8px; font-family:Inter,sans-serif;">
-    <text x="${W / 2}" y="24" text-anchor="middle" font-size="13.5" font-weight="800" fill="#0d241b">
-      CROSS-SECTION — EVAPOTRANSPIRATION / ABSORPTION (ETA) BED (LCC DESIGN 1)
+    <text x="${W / 2}" y="24" text-anchor="middle" font-size="12.6" font-weight="800" fill="#0d241b">
+      CROSS-SECTION — ${designTitle}
     </text>
-    <text x="${W / 2}" y="41" text-anchor="middle" font-size="10" fill="#52635c">
+    <text x="${W / 2}" y="41" text-anchor="middle" font-size="9.8" fill="#52635c">
       ${tr.number_of_trenches}× Bed(s): ${tr.trench_length_m} m Long × ${tr.trench_width_m} m Wide × ${totalMm} mm Deep · ${esc(model.soil_texture_name)} (DLR ${model.max_deep_drainage_mmd} mm/d)
     </text>
 
@@ -766,53 +1170,50 @@ export function renderEtaCrossSectionSvg(inp, model, audit) {
     <!-- Crowned perennial grass topsoil mound -->
     <path d="M 180 154 Q 370 116 560 154 L 560 200 L 180 200 Z" fill="#d9a973" stroke="#92400e" stroke-width="1.5" />
     <path d="M 178 154 Q 370 114 562 154" fill="none" stroke="#15803d" stroke-width="4.5" />
-    <text x="352" y="168" text-anchor="middle" font-size="9.4" font-weight="700" fill="#451a03">FRIABLE TOPSOIL (${rootMm} mm) + MOWED PERENNIAL GRASS</text>
+    <text x="352" y="168" text-anchor="middle" font-size="9.2" font-weight="700" fill="#451a03">FRIABLE TOPSOIL (${rootMm} mm) + MOWED PERENNIAL GRASS</text>
 
     <!-- Geotextile matting separator -->
-    <path d="M 180 200 L 315 200 Q 370 184 425 200 L 560 200" fill="none" stroke="#0f172a" stroke-width="3.2" />
+    <path d="M 180 200 L 560 200" fill="none" stroke="#0f172a" stroke-width="3.2" />
 
     <!-- Clean gravel bed -->
     <rect x="180" y="202" width="380" height="92" fill="#cbd5e1" stroke="#1e293b" stroke-width="2.2" />
-    <text x="352" y="264" text-anchor="middle" font-size="9.8" font-weight="700" fill="#1e293b">
-      CLEAN WASHED 20–50 mm BLUE METAL / GRAVEL (${gravMm} mm DEEP)
-    </text>
+    ${pipeAndArchSvg}
 
-    <!-- 100mm slotted PVC pipe (NO geotextile sock!) -->
-    <circle cx="370" cy="218" r="14" fill="#ffffff" stroke="#dc2626" stroke-width="2.5" />
-    <circle cx="370" cy="218" r="6" fill="none" stroke="#dc2626" stroke-width="1.2" stroke-dasharray="2,2" />
-
-    <!-- Inspection shaft (positioned near right edge of gravel bed to avoid crossing layer labels) -->
+    <!-- Inspection shaft -->
     <rect x="524" y="142" width="14" height="152" fill="#fef08a" stroke="#854d0e" stroke-width="1.5" />
 
     <!-- Callout leaders -->
-    <line x1="370" y1="204" x2="370" y2="96" stroke="#dc2626" stroke-width="1.2" />
-    <text x="370" y="78" text-anchor="middle" font-size="9.5" font-weight="800" fill="#dc2626">100 mm SLOTTED PVC PIPE (CENTRALLY FED)</text>
-    <text x="370" y="91" text-anchor="middle" font-size="8.8" font-weight="700" fill="#991b1b">NO GEOTEXTILE SOCK ON PIPE (LCC Strategy App. B s3.0)</text>
+    <line x1="370" y1="${isArch ? 243 : 204}" x2="370" y2="96" stroke="#dc2626" stroke-width="1.2" />
+    <text x="370" y="78" text-anchor="middle" font-size="9.4" font-weight="800" fill="#dc2626">100 mm SLOTTED PVC PIPE (CENTRALLY FED${isArch ? " INSIDE ARCH" : ""})</text>
+    <text x="370" y="91" text-anchor="middle" font-size="8.6" font-weight="700" fill="#991b1b">NO GEOTEXTILE SOCK ON PIPE (LCC Strategy App. B s3.0)</text>
 
     <line x1="531" y1="142" x2="572" y2="112" stroke="#854d0e" stroke-width="1.2" />
-    <text x="577" y="114" font-size="9" font-weight="700" fill="#854d0e">100 mm Inspection Shaft</text>
+    <text x="577" y="114" font-size="8.8" font-weight="700" fill="#854d0e">100 mm Inspection Shaft</text>
 
     <line x1="255" y1="200" x2="215" y2="114" stroke="#0f172a" stroke-width="1.2" />
-    <text x="210" y="112" text-anchor="end" font-size="9" font-weight="700" fill="#0f172a">Geotextile Fabric Mat</text>
+    <text x="210" y="112" text-anchor="end" font-size="8.8" font-weight="700" fill="#0f172a">Geotextile Fabric Mat</text>
 
-    <!-- Dimension bars (Left: depths & 2m separation; Bottom: width) -->
+    <!-- Dimension bars -->
     <line x1="158" y1="154" x2="158" y2="200" stroke="#0f172a" stroke-width="1.3" />
-    <text x="150" y="180" text-anchor="end" font-size="9.5" font-weight="700" fill="#0f172a">${rootMm} mm</text>
+    <text x="150" y="180" text-anchor="end" font-size="9.2" font-weight="700" fill="#0f172a">${rootMm} mm</text>
     <line x1="158" y1="202" x2="158" y2="294" stroke="#0f172a" stroke-width="1.3" />
-    <text x="150" y="252" text-anchor="end" font-size="9.5" font-weight="700" fill="#0f172a">${gravMm} mm</text>
+    <text x="150" y="252" text-anchor="end" font-size="9.2" font-weight="700" fill="#0f172a">${gravMm} mm</text>
 
     <line x1="28" y1="236" x2="174" y2="236" stroke="#1e40af" stroke-width="1.8" />
-    <text x="100" y="229" text-anchor="middle" font-size="9" font-weight="800" fill="#1e40af">≥ ${tr.trench_separation_m.toFixed(1)} m between beds</text>
+    <text x="100" y="229" text-anchor="middle" font-size="8.8" font-weight="800" fill="#1e40af">≥ ${tr.trench_separation_m.toFixed(1)} m between beds</text>
 
     <line x1="180" y1="316" x2="560" y2="316" stroke="#0f172a" stroke-width="1.6" />
     <line x1="180" y1="308" x2="180" y2="324" stroke="#0f172a" stroke-width="1.6" />
     <line x1="560" y1="308" x2="560" y2="324" stroke="#0f172a" stroke-width="1.6" />
-    <text x="370" y="332" text-anchor="middle" font-size="10.5" font-weight="800" fill="#0f172a">BED WIDTH = ${tr.trench_width_m.toFixed(1)} m (MAX LENGTH 20.0 m · MAX SLOPE 15%)</text>
+    <text x="370" y="332" text-anchor="middle" font-size="10.2" font-weight="800" fill="#0f172a">BED WIDTH = ${tr.trench_width_m.toFixed(1)} m (MAX LENGTH 20.0 m · MAX SLOPE 15%)</text>
 
     <!-- Base treatment callout -->
-    <rect x="44" y="346" width="652" height="30" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.2" />
-    <text x="370" y="365" text-anchor="middle" font-size="9.5" font-weight="800" fill="#92400e">
-      BASE PREPARATION: ${gypNote} · EXCLUDE VEHICLES &amp; LIVESTOCK PERMANENTLY
+    <rect x="44" y="346" width="652" height="46" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.2" />
+    <text x="370" y="364" text-anchor="middle" font-size="9.2" font-weight="800" fill="#92400e">
+      BASE PREPARATION: ${gypNote} · INSTALL UPSLOPE CATCH DRAIN / DIVERSION SWALE
+    </text>
+    <text x="370" y="380" text-anchor="middle" font-size="8.4" fill="#78350f">
+      Establish grass cover immediately · Exclude vehicles &amp; livestock permanently · Construct dead-level on natural contour
     </text>
   </svg>`;
 }
@@ -854,6 +1255,63 @@ export function renderSdiCrossSectionSvg(inp, model) {
     </text>
     <text x="68" y="328" font-size="8.8" fill="#155e75">
       Above-ground 130 µm disc filter + liquid-filled pressure gauges · Scour flush velocity ≥ 0.8 m/s · Quarterly servicing &amp; Council report within 7 days.
+    </text>
+  </svg>`;
+}
+
+/** 5b. Cross-Section of Surface Spray Irrigation (AS/NZS 1547 & LCC Strategy Appendix B s4.0) */
+export function renderSprayCrossSectionSvg(inp, model) {
+  const W = 740, H = 385;
+  const tr = model.trench_layout;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="background:#ffffff; border:1px solid #d7dfd9; border-radius:8px; font-family:Inter,sans-serif;">
+    <text x="${W / 2}" y="24" text-anchor="middle" font-size="13.2" font-weight="800" fill="#0d241b">
+      CROSS-SECTION — SURFACE SPRAY IRRIGATION (DISINFECTED EFFLUENT)
+    </text>
+    <text x="${W / 2}" y="40" text-anchor="middle" font-size="9.8" fill="#52635c">
+      Contiguous Zone: ${tr.trench_length_m} m × ${tr.trench_width_m} m = ${model.required_laa_m2} m² · DIR ${model.max_deep_drainage_mmd} mm/d · Requires Tertiary Disinfection &amp; CIDP
+    </text>
+
+    <!-- Plume height limit line (< 1.5 m) -->
+    <line x1="54" y1="88" x2="686" y2="88" stroke="#dc2626" stroke-width="1.3" stroke-dasharray="5,3" />
+    <text x="684" y="81" text-anchor="end" font-size="8.4" font-weight="800" fill="#dc2626">MAX SPRAY PLUME HEIGHT &lt; 1.5 m (COARSE DROPLETS · NO MISTING)</text>
+
+    <!-- Soil profile layers -->
+    <rect x="54" y="196" width="632" height="58" fill="#d9a973" stroke="#92400e" stroke-width="1.4" />
+    <rect x="54" y="254" width="632" height="50" fill="#cbd5e1" stroke="#475569" stroke-width="1.4" />
+    <line x1="54" y1="196" x2="686" y2="196" stroke="#15803d" stroke-width="5" />
+
+    <!-- Buried purple reclaimed-water supply line -->
+    <line x1="54" y1="226" x2="686" y2="226" stroke="#7e22ce" stroke-width="4" />
+    <text x="370" y="244" text-anchor="middle" font-size="8.4" font-weight="800" fill="#6b21a8">BURIED PURPLE RECLAIMED-WATER SUPPLY LINE (AS/NZS 3500 · 150 mm COVER)</text>
+
+    <!-- Low-throw wobbler / impact sprinklers with coarse-droplet spray arcs -->
+    ${[175, 370, 565].map((sx) => `
+      <line x1="${sx}" y1="226" x2="${sx}" y2="152" stroke="#7e22ce" stroke-width="3.2" />
+      <rect x="${sx - 6}" y="144" width="12" height="10" rx="2" fill="#4c1d95" />
+      <path d="M ${sx} 144 Q ${sx - 52} 102 ${sx - 96} 194" fill="none" stroke="#0284c7" stroke-width="2" stroke-dasharray="4,3" />
+      <path d="M ${sx} 144 Q ${sx + 52} 102 ${sx + 96} 194" fill="none" stroke="#0284c7" stroke-width="2" stroke-dasharray="4,3" />
+      <path d="M ${sx} 144 Q ${sx - 34} 118 ${sx - 64} 194" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3,3" />
+      <path d="M ${sx} 144 Q ${sx + 34} 118 ${sx + 64} 194" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3,3" />
+    `).join("")}
+
+    <!-- Mandatory Reclaimed Water Warning Sign -->
+    <rect x="74" y="138" width="54" height="32" rx="3" fill="#7e22ce" stroke="#ffffff" stroke-width="1.4" />
+    <text x="101" y="151" text-anchor="middle" font-size="6.4" font-weight="800" fill="#ffffff">RECYCLED</text>
+    <text x="101" y="160" text-anchor="middle" font-size="6.4" font-weight="800" fill="#ffffff">WATER</text>
+    <text x="101" y="167" text-anchor="middle" font-size="5.6" fill="#fef08a">DO NOT DRINK</text>
+    <line x1="101" y1="170" x2="101" y2="196" stroke="#334155" stroke-width="2.5" />
+
+    <text x="370" y="284" text-anchor="middle" font-size="9.0" fill="#334155">SUBSOIL HORIZON (${esc(model.soil_texture_name)}) · DEDICATED GRASSED / LANDSCAPED ZONE + 100% RESERVE</text>
+
+    <rect x="54" y="316" width="632" height="54" rx="6" fill="#f3e8ff" stroke="#7e22ce" stroke-width="1.2" />
+    <text x="68" y="335" font-size="8.8" font-weight="800" fill="#581c87">
+      MANDATORY SURFACE SPRAY CONTROLS (AS/NZS 1547 &amp; LCC APPENDIX B s4.0, C &amp; D):
+    </text>
+    <text x="68" y="350" font-size="8.4" fill="#581c87">
+      • Tertiary disinfected AWTS effluent only (free Cl₂ 0.5–2.0 mg/L; E. coli &lt; 10 cfu/100 mL) · Low-throw coarse-droplet sprinklers (&lt; 1.5 m plume)
+    </text>
+    <text x="68" y="364" font-size="8.4" fill="#581c87">
+      • Maintain ≥ 15 m spray drift buffer from dwellings, pools, patios &amp; boundaries · Erect 2× Reclaimed Water signs · Submit Certified Irrigation Plan (CIDP)
     </text>
   </svg>`;
 }
@@ -975,7 +1433,67 @@ export function computePinMapViewport(inp, spatial, options = {}) {
   };
 }
 
-/** 6. Browser-Rendered GDA2020 / MGA Zone 56 Whole-Parcel Site Location & Constraints Map (Drawing 1 — Clean Locality, No Pin Clutter) */
+/**
+ * Computes exact Web Mercator viewport for Drawing 1 (Whole-Parcel Site Location Map) so SIX Maps aerial tiles align 0 px error.
+ */
+export function computeWholeLotViewport(spatial, options = {}) {
+  const mapX = options.mapX ?? 56;
+  const mapY = options.mapY ?? 44;
+  const mapW = options.mapW ?? 738;
+  const mapH = options.mapH ?? 408;
+  const geom = spatial?.parcel_geojson?.geometry;
+  if (!geom) return null;
+
+  const rings =
+    geom.type === "Polygon" ? geom.coordinates : geom.type === "MultiPolygon" ? geom.coordinates.flat() : [];
+  let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
+  for (const ring of rings) {
+    for (const [lon, lat] of ring) {
+      if (lon < minLon) minLon = lon;
+      if (lon > maxLon) maxLon = lon;
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+    }
+  }
+  if (!Number.isFinite(minLon)) return null;
+
+  const midLat = (minLat + maxLat) / 2;
+  const midLon = (minLon + maxLon) / 2;
+  const mPerDegLat = 111132;
+  const mPerDegLon = 111320 * Math.cos((midLat * Math.PI) / 180);
+  const rawW = Math.max(80, (maxLon - minLon) * mPerDegLon);
+  const rawH = Math.max(80, (maxLat - minLat) * mPerDegLat);
+  const pad = Math.max(rawW, rawH) * 0.35;
+  let targetWM = rawW + pad * 2;
+  let targetHM = rawH + pad * 2;
+  const aspect = mapW / mapH;
+  if (targetWM / targetHM < aspect) targetWM = targetHM * aspect;
+  else targetHM = targetWM / aspect;
+
+  const halfLon = targetWM / 2 / mPerDegLon;
+  const halfLat = targetHM / 2 / mPerDegLat;
+  const mercMinX = lonToMercX(midLon - halfLon);
+  const mercMaxX = lonToMercX(midLon + halfLon);
+  const mercMinY = latToMercY(midLat + halfLat);
+  const mercMaxY = latToMercY(midLat - halfLat);
+  const mercSpanX = Math.max(1e-12, mercMaxX - mercMinX);
+  const mercSpanY = Math.max(1e-12, mercMaxY - mercMinY);
+  const worldPxNeeded = (mapW * 1.3) / mercSpanX;
+  const idealZoom = Math.max(13, Math.min(19, Math.round(Math.log2(worldPxNeeded / 256))));
+  const scalePxPerM = mapW / targetWM;
+  const proj = (lon, lat) => [
+    mapX + ((lonToMercX(lon) - mercMinX) / mercSpanX) * mapW,
+    mapY + ((latToMercY(lat) - mercMinY) / mercSpanY) * mapH,
+  ];
+  return {
+    midLat, midLon,
+    mercMinX, mercMaxX, mercMinY, mercMaxY,
+    targetWM, targetHM, scalePxPerM, zoom: idealZoom,
+    mapX, mapY, mapW, mapH, proj,
+  };
+}
+
+/** 6. Browser-Rendered GDA2020 / MGA Zone 56 Whole-Parcel Site Location & Constraints Map (Drawing 1 — Vector or Aerial Overlay) */
 export function renderGisSiteMapSvg(inp, spatial, options = {}) {
   const drawingCode = options.drawingCode || "OSSM-GIS-01";
   const detailCode = options.detailDrawingCode || (drawingCode.startsWith("SEE") ? "SEE-GIS-02" : "OSSM-GIS-02");
@@ -994,6 +1512,9 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
     </svg>`;
   }
 
+  const isAerial = options.backdropMode === "aerial" && Boolean(options.aerialDataUrl);
+  const wholeVp = computeWholeLotViewport(spatial, { mapX, mapY, mapW, mapH });
+
   const coordsOf = (geom) => {
     if (!geom) return [];
     if (geom.type === "Polygon") return geom.coordinates;
@@ -1004,40 +1525,8 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
   };
 
   const subjRings = coordsOf(spatial.parcel_geojson.geometry);
-  let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
-  for (const ring of subjRings) {
-    for (const [lon, lat] of ring) {
-      if (lon < minLon) minLon = lon;
-      if (lon > maxLon) maxLon = lon;
-      if (lat < minLat) minLat = lat;
-      if (lat > maxLat) maxLat = lat;
-    }
-  }
-  const midLat = (minLat + maxLat) / 2;
-  const mPerDegLat = 111132;
-  const mPerDegLon = 111320 * Math.cos((midLat * Math.PI) / 180);
-
-  const spanLonM = Math.max(80, (maxLon - minLon) * mPerDegLon);
-  const spanLatM = Math.max(80, (maxLat - minLat) * mPerDegLat);
-  const padM = Math.max(spanLonM, spanLatM) * 0.35;
-
-  const viewMinLon = minLon - padM / mPerDegLon;
-  const viewMaxLon = maxLon + padM / mPerDegLon;
-  const viewMinLat = minLat - padM / mPerDegLat;
-  const viewMaxLat = maxLat + padM / mPerDegLat;
-
-  const viewWM = (viewMaxLon - viewMinLon) * mPerDegLon;
-  const viewHM = (viewMaxLat - viewMinLat) * mPerDegLat;
-  const scale = Math.min(mapW / viewWM, mapH / viewHM);
-  const usedW = viewWM * scale;
-  const usedH = viewHM * scale;
-  const offX = mapX + (mapW - usedW) / 2;
-  const offY = mapY + (mapH - usedH) / 2;
-
-  const proj = (lon, lat) => [
-    offX + (lon - viewMinLon) * mPerDegLon * scale,
-    offY + (viewMaxLat - lat) * mPerDegLat * scale,
-  ];
+  const scale = wholeVp.scalePxPerM;
+  const proj = wholeVp.proj;
 
   const polyPath = (rings) =>
     rings
@@ -1068,14 +1557,14 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
   for (const nf of spatial.neighbour_parcels_geojson || []) {
     const rings = coordsOf(nf.geometry);
     if (!rings.length) continue;
-    nbSvg += `<path d="${polyPath(rings)}" fill="#ffffff" stroke="#94a3b8" stroke-width="0.9" />`;
+    nbSvg += `<path d="${polyPath(rings)}" fill="${isAerial ? "none" : "#ffffff"}" stroke="${isAerial ? "rgba(255,255,255,0.58)" : "#94a3b8"}" stroke-width="0.95" />`;
     const r0 = rings[0];
     let sx = 0, sy = 0;
     for (const [lo, la] of r0) { sx += lo; sy += la; }
     const [lx, ly] = proj(sx / r0.length, sy / r0.length);
     if (lx > mapX + 20 && lx < mapX + mapW - 20 && ly > mapY + 14 && ly < mapY + mapH - 14) {
       const p = nf.properties || {};
-      nbSvg += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" font-size="8" fill="#475569">Lot ${esc(p.lotnumber || "")} ${esc(p.planlabel || "")}</text>`;
+      nbSvg += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" font-size="7.8" font-weight="600" fill="${isAerial ? "#ffffff" : "#475569"}" ${isAerial ? 'stroke="rgba(15,23,42,0.8)" stroke-width="2.2" paint-order="stroke"' : ""}>Lot ${esc(p.lotnumber || "")} ${esc(p.planlabel || "")}</text>`;
     }
   }
 
@@ -1087,7 +1576,8 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
     if (!lines.length) continue;
     const elev = Number(cf.properties?.elevation);
     const isIndex = Number.isFinite(elev) && elev % 50 === 0;
-    contSvg += `<path d="${linePath(lines)}" fill="none" stroke="${isIndex ? "#a68a64" : "#cbb89d"}" stroke-width="${isIndex ? "1.15" : "0.7"}" opacity="${isIndex ? "0.9" : "0.75"}" />`;
+    const cStroke = isAerial ? (isIndex ? "rgba(253,230,138,0.86)" : "rgba(253,230,138,0.52)") : (isIndex ? "#a68a64" : "#cbb89d");
+    contSvg += `<path d="${linePath(lines)}" fill="none" stroke="${cStroke}" stroke-width="${isIndex ? "1.2" : "0.75"}" opacity="0.88" />`;
     if (Number.isFinite(elev) && lines[0]?.length >= 2) {
       const midPt = lines[0][Math.floor(lines[0].length / 2)];
       const [ex, ey] = proj(midPt[0], midPt[1]);
@@ -1099,7 +1589,7 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
         placedElevPts.every(([px, py]) => Math.hypot(ex - px, ey - py) > 54)
       ) {
         placedElevPts.push([ex, ey]);
-        contSvg += `<text x="${ex.toFixed(1)}" y="${ey.toFixed(1)}" text-anchor="middle" font-size="6.8" font-weight="${isIndex ? "800" : "600"}" fill="#7c5d3b" stroke="#ffffff" stroke-width="2.2" paint-order="stroke">${Math.round(elev)}m</text>`;
+        contSvg += `<text x="${ex.toFixed(1)}" y="${ey.toFixed(1)}" text-anchor="middle" font-size="6.8" font-weight="${isIndex ? "800" : "600"}" fill="${isAerial ? "#fef08a" : "#7c5d3b"}" stroke="${isAerial ? "rgba(15,23,42,0.82)" : "#ffffff"}" stroke-width="2.2" paint-order="stroke">${Math.round(elev)}m</text>`;
       }
     }
   }
@@ -1162,7 +1652,7 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
 
   // Subject parcel + centroid pill (shown cleanly when no Detail Extent box occupies the center)
   const subjD = polyPath(subjRings);
-  const [cx, cy] = proj(spatial.centroid_lon || (minLon + maxLon) / 2, spatial.centroid_lat || (minLat + maxLat) / 2);
+  const [cx, cy] = proj(spatial.centroid_lon || wholeVp.midLon, spatial.centroid_lat || wholeVp.midLat);
 
   // Nice metric scale bar
   const targetM = (mapW / scale) * 0.22;
@@ -1182,11 +1672,12 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
       ${esc(gisTitleText)}
     </text>
 
-    <rect x="${mapX}" y="${mapY}" width="${mapW}" height="${mapH}" fill="#f8fafc" stroke="#1e293b" stroke-width="1.4" />
+    <rect x="${mapX}" y="${mapY}" width="${mapW}" height="${mapH}" fill="${isAerial ? "#1a2420" : "#f8fafc"}" stroke="#1e293b" stroke-width="1.4" />
     <g clip-path="url(#gisClip)">
+      ${isAerial ? `<image href="${esc(options.aerialDataUrl)}" x="${mapX}" y="${mapY}" width="${mapW}" height="${mapH}" preserveAspectRatio="none" />` : ""}
       ${nbSvg}
       ${contSvg}
-      <path d="${subjD}" fill="#fecaca" fill-opacity="0.52" stroke="#991b1b" stroke-width="2.4" />
+      <path d="${subjD}" fill="${isAerial ? "rgba(250,204,21,0.12)" : "#fecaca"}" fill-opacity="${isAerial ? "1" : "0.52"}" stroke="${isAerial ? "#facc15" : "#991b1b"}" stroke-width="${isAerial ? "2.8" : "2.4"}" />
       ${wcBuf100Svg}
       ${wcBufSvg}
       ${wcLineSvg}
@@ -1378,52 +1869,149 @@ export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
     }
   }
 
-  // Scaled true-size footprints + Exact-GPS Custom SVG Pins (ZERO text labels, ZERO artificial nudging)
+  // Scaled true-size footprints (individual ETA beds + individual wetland cells + upslope catch drain + connecting pipes + setback callouts)
   const model = options.model || null;
   let footprintsSvg = "";
+  let pipeRunsSvg = "";
+  let setbackLinesSvg = "";
   let pinsSvg = "";
   let hasFootprints = false;
   const typeCounts = new Map();
+  const pinPixelsByType = new Map();
 
   for (const item of vp.pins) {
     const { pin, spec, lon, lat } = item;
     const [px, py] = proj(lon, lat);
     typeCounts.set(pin.feature_type, (typeCounts.get(pin.feature_type) || 0) + 1);
+    if (!pinPixelsByType.has(pin.feature_type)) pinPixelsByType.set(pin.feature_type, { px, py, lon, lat, pin });
 
-    // True-to-scale footprint rectangle beneath area features
-    let lM = pin.length_m ? Number(pin.length_m) : 0;
-    let wM = pin.width_m ? Number(pin.width_m) : 0;
-    if ((!lM || !wM) && model) {
+    const rot = Number(pin.rotation_deg || 0);
+    const isEtaLaa = (inp?.land_application_type || "eta_beds") === "eta_beds";
+
+    if ((pin.feature_type === "eta_bed" || pin.feature_type === "reserve_laa") && model && isEtaLaa) {
+      // Draw INDIVIDUAL parallel scaled ETA beds (matching Greg Alderson Exhibit No. 2!)
       const tr = model.trench_layout || {};
-      if (pin.feature_type === "eta_bed" || pin.feature_type === "reserve_laa") {
-        lM = Number(tr.trench_length_m || 0);
-        const nTr = Math.max(1, Number(tr.number_of_trenches || 1));
-        wM = nTr * Number(tr.trench_width_m || 2) + (nTr - 1) * Number(tr.trench_separation_m || 0);
-      } else if (pin.feature_type === "reed_bed" && (model.recommended_reed_bed_count || 0) > 0) {
-        const d = resolveReedBedDims(model, inp);
-        const nRb = Math.max(1, Number(model.recommended_reed_bed_count || 1));
-        lM = nRb * Number(d.length_m || 3.0) + (nRb - 1) * 0.5;
-        wM = Number(d.width_m || 1.9);
-      } else if (pin.feature_type === "septic_tank") {
-        lM = 2.6;
-        wM = 1.6;
-      } else if (pin.feature_type === "grease_arrestor") {
-        lM = 1.8;
-        wM = 1.2;
-      }
-    }
-    const fw = lM * scale;
-    const fh = wM * scale;
-    if (fw >= 6 || fh >= 6) {
+      const nBeds = Math.max(1, Number(tr.number_of_trenches || 1));
+      const bLen = Number(pin.length_m || tr.trench_length_m || 12);
+      const bWid = Number(tr.trench_width_m || 2.0);
+      const bSep = Number(tr.trench_separation_m || 2.0);
+      const envW = nBeds * bWid + (nBeds - 1) * bSep;
+      const bedPxL = Math.max(8, bLen * scale);
+      const bedPxW = Math.max(4, bWid * scale);
+      const sepPx = Math.max(2, bSep * scale);
+      const envPxW = nBeds * bedPxW + (nBeds - 1) * sepPx;
+      const isRes = pin.feature_type === "reserve_laa";
+      const fillCol = isRes ? (isAerial ? "rgba(250,204,21,0.22)" : "rgba(15,118,110,0.18)") : (isAerial ? "rgba(220,38,38,0.45)" : "rgba(29,78,216,0.24)");
+      const strokeCol = isRes ? (isAerial ? "#fde047" : "#0f766e") : (isAerial ? "#ffedd5" : "#dc2626");
+      const dash = isRes ? ' stroke-dasharray="4,3"' : "";
       hasFootprints = true;
-      const rot = Number(pin.rotation_deg || 0);
-      const dash = pin.feature_type === "reserve_laa" ? ' stroke-dasharray="5,3"' : "";
-      footprintsSvg += `<rect x="${(px - fw / 2).toFixed(1)}" y="${(py - fh / 2).toFixed(1)}" width="${Math.max(5, fw).toFixed(1)}" height="${Math.max(5, fh).toFixed(1)}" rx="2" fill="${spec.color}" fill-opacity="${isAerial ? "0.34" : "0.20"}" stroke="${isAerial ? "#ffffff" : spec.color}" stroke-width="${isAerial ? "2.0" : "1.5"}"${dash} transform="rotate(${rot.toFixed(1)} ${px.toFixed(1)} ${py.toFixed(1)})" />`;
+
+      let groupInner = "";
+      for (let b = 0; b < nBeds; b++) {
+        const by = py - envPxW / 2 + b * (bedPxW + sepPx);
+        groupInner += `<rect x="${(px - bedPxL / 2).toFixed(1)}" y="${by.toFixed(1)}" width="${bedPxL.toFixed(1)}" height="${bedPxW.toFixed(1)}" fill="${fillCol}" stroke="${strokeCol}" stroke-width="${isAerial ? "1.8" : "1.5"}"${dash} />`;
+        // Center slotted distribution pipe line inside primary beds
+        if (!isRes) {
+          groupInner += `<line x1="${(px - bedPxL / 2 + 2).toFixed(1)}" y1="${(by + bedPxW / 2).toFixed(1)}" x2="${(px + bedPxL / 2 - 2).toFixed(1)}" y2="${(by + bedPxW / 2).toFixed(1)}" stroke="${isAerial ? "#fef08a" : "#dc2626"}" stroke-width="1.1" stroke-dasharray="3,2" />`;
+        }
+      }
+      // Upslope catch drain line above Primary ETA envelope
+      if (!isRes) {
+        const swaleY = py - envPxW / 2 - Math.max(6, 2.0 * scale);
+        groupInner += `<line x1="${(px - bedPxL / 2 - 8).toFixed(1)}" y1="${swaleY.toFixed(1)}" x2="${(px + bedPxL / 2 + 8).toFixed(1)}" y2="${swaleY.toFixed(1)}" stroke="#38bdf8" stroke-width="2.0" stroke-dasharray="6,3" />`;
+      }
+      footprintsSvg += `<g transform="rotate(${rot.toFixed(1)} ${px.toFixed(1)} ${py.toFixed(1)})">${groupInner}</g>`;
+    } else if (pin.feature_type === "reed_bed" && model && (model.recommended_reed_bed_count || 0) > 0) {
+      // Draw INDIVIDUAL scaled wetland cells in series (e.g. 4x Graham's 3.0x2.4m!)
+      const d = resolveReedBedDims(model, inp);
+      const nRb = Math.max(1, Number(model.recommended_reed_bed_count || 1));
+      const cL = Math.max(5, Number(d.length_m || 3.0) * scale);
+      const cW = Math.max(4, Number(d.width_m || 2.0) * scale);
+      const cGap = Math.max(1.5, 0.45 * scale);
+      const totL = nRb * cL + (nRb - 1) * cGap;
+      hasFootprints = true;
+      let cellsInner = "";
+      for (let c = 0; c < nRb; c++) {
+        const cxCell = px - totL / 2 + c * (cL + cGap);
+        cellsInner += `<rect x="${cxCell.toFixed(1)}" y="${(py - cW / 2).toFixed(1)}" width="${cL.toFixed(1)}" height="${cW.toFixed(1)}" fill="${isAerial ? "rgba(34,197,94,0.48)" : "rgba(21,128,61,0.28)"}" stroke="${isAerial ? "#ffffff" : "#14532d"}" stroke-width="1.6" />`;
+      }
+      footprintsSvg += `<g transform="rotate(${rot.toFixed(1)} ${px.toFixed(1)} ${py.toFixed(1)})">${cellsInner}</g>`;
+    } else {
+      // True-to-scale footprint rectangle beneath irrigation zone or tanks
+      let lM = pin.length_m ? Number(pin.length_m) : 0;
+      let wM = pin.width_m ? Number(pin.width_m) : 0;
+      if ((!lM || !wM) && model) {
+        const tr = model.trench_layout || {};
+        if (pin.feature_type === "eta_bed" || pin.feature_type === "reserve_laa") {
+          lM = Number(tr.trench_length_m || 0);
+          wM = Number(tr.trench_width_m || 0);
+        } else if (pin.feature_type === "septic_tank" || pin.feature_type === "awts") {
+          lM = 2.6;
+          wM = 1.8;
+        } else if (pin.feature_type === "grease_arrestor") {
+          lM = 1.8;
+          wM = 1.2;
+        }
+      }
+      const fw = lM * scale;
+      const fh = wM * scale;
+      if (fw >= 6 || fh >= 6) {
+        hasFootprints = true;
+        const dash = pin.feature_type === "reserve_laa" ? ' stroke-dasharray="5,3"' : "";
+        footprintsSvg += `<rect x="${(px - fw / 2).toFixed(1)}" y="${(py - fh / 2).toFixed(1)}" width="${Math.max(5, fw).toFixed(1)}" height="${Math.max(5, fh).toFixed(1)}" rx="2" fill="${spec.color}" fill-opacity="${isAerial ? "0.34" : "0.20"}" stroke="${isAerial ? "#ffffff" : spec.color}" stroke-width="${isAerial ? "2.0" : "1.5"}"${dash} transform="rotate(${rot.toFixed(1)} ${px.toFixed(1)} ${py.toFixed(1)})" />`;
+      }
     }
 
     // Exact GPS symbol (scaled cleanly for zoomed plan)
-    const symScale = vp.pins.length > 8 ? 0.86 : 0.96;
+    const symScale = vp.pins.length > 8 ? 0.82 : 0.92;
     pinsSvg += `<g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)}) scale(${symScale.toFixed(2)})">${renderPinGlyphInner(pin.feature_type)}</g>`;
+  }
+
+  // Connecting sanitary pipe runs along treatment train order
+  const flowChainOrder = ["dwelling", "commercial_kitchen", "grease_arrestor", "septic_tank", "awts", "reed_bed", "distribution_box", "pump_well", "eta_bed"];
+  const chainPts = flowChainOrder.map((k) => pinPixelsByType.get(k)).filter(Boolean);
+  for (let i = 0; i < chainPts.length - 1; i++) {
+    const a = chainPts[i];
+    const b = chainPts[i + 1];
+    pipeRunsSvg += `<line x1="${a.px.toFixed(1)}" y1="${a.py.toFixed(1)}" x2="${b.px.toFixed(1)}" y2="${b.py.toFixed(1)}" stroke="${isAerial ? "#fb923c" : "#dc2626"}" stroke-width="2.2" stroke-dasharray="6,3" />`;
+  }
+
+  // Dimensioned Setback Callout Lines from Primary LAA to closest Parcel Boundary & Watercourse (Greg Alderson Exhibit 2 style!)
+  const laaPinPt = pinPixelsByType.get("eta_bed");
+  if (laaPinPt && spatial) {
+    const mPerDegLat = 111132;
+    const mPerDegLon = 111320 * Math.cos((laaPinPt.lat * Math.PI) / 180);
+    const closestVertex = (coordLists) => {
+      let best = null;
+      for (const pts of coordLists) {
+        for (const [lo, la] of pts) {
+          const dM = Math.hypot((lo - laaPinPt.lon) * mPerDegLon, (la - laaPinPt.lat) * mPerDegLat);
+          if (!best || dM < best.dM) best = { lon: lo, lat: la, dM };
+        }
+      }
+      return best;
+    };
+    const drawCallout = (target, labelPrefix, strokeCol) => {
+      if (!target || target.dM < 2 || target.dM > 600) return;
+      const [tx, ty] = proj(target.lon, target.lat);
+      if (tx < mapX || tx > mapX + mapW || ty < mapY || ty > mapY + mapH) return;
+      const mx = (laaPinPt.px + tx) / 2;
+      const my = (laaPinPt.py + ty) / 2;
+      const txt = `${Math.round(target.dM)} m ${labelPrefix}`;
+      const tw = txt.length * 4.8 + 10;
+      setbackLinesSvg += `
+        <line x1="${laaPinPt.px.toFixed(1)}" y1="${laaPinPt.py.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="${strokeCol}" stroke-width="1.6" stroke-dasharray="4,3" />
+        <rect x="${(mx - tw / 2).toFixed(1)}" y="${(my - 8).toFixed(1)}" width="${tw.toFixed(1)}" height="15" rx="3" fill="rgba(15,23,42,0.88)" stroke="${strokeCol}" stroke-width="0.9" />
+        <text x="${mx.toFixed(1)}" y="${(my + 2.5).toFixed(1)}" text-anchor="middle" font-size="7.4" font-weight="800" fill="#ffffff">${esc(txt)}</text>
+      `;
+    };
+    if (spatial.parcel_geojson?.geometry) {
+      drawCallout(closestVertex(coordsOf(spatial.parcel_geojson.geometry)), "to Boundary", "#facc15");
+    }
+    const wcLines = (spatial.watercourses_geojson || []).flatMap((w) => coordsOf(w.geometry));
+    if (wcLines.length) {
+      drawCallout(closestVertex(wcLines), "to Creek", "#38bdf8");
+    }
   }
 
   // Metric Scale Bar tailored for zoomed extent (5 m, 10 m, 20 m, 25 m, 50 m, 100 m)
@@ -1499,7 +2087,9 @@ export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
       ${wcBuf100Svg}
       ${wcBufSvg}
       ${wcLineSvg}
+      ${pipeRunsSvg}
       ${footprintsSvg}
+      ${setbackLinesSvg}
       ${pinsSvg}
     </g>
 

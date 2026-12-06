@@ -78,14 +78,36 @@ def _compute_septic_tank_min_l(
     return base
 
 
-def _select_reed_bed_trays(rules: dict[str, Any], required_m2: float, wetted_depth_m: float) -> tuple[str, int, float]:
+def _select_reed_bed_trays(
+    rules: dict[str, Any],
+    required_m2: float,
+    wetted_depth_m: float,
+    construction_id: str = "auto",
+) -> tuple[str, int, float, dict[str, Any] | None]:
     if required_m2 <= 0.0:
-        return ("None", 0, 0.0)
+        return ("None", 0, 0.0, None)
     trays = rules["reed_bed_trays"]
-    # Pick tray whose nominal wetted depth is closest to requested wetted depth
-    best = min(trays, key=lambda t: abs(t["wetted_depth_m"] - wetted_depth_m))
-    count = max(1, math.ceil(required_m2 / best["area_m2"]))
-    return (best["model"], count, round(count * best["area_m2"], 2))
+    chosen = None
+    if construction_id and construction_id != "auto":
+        for t in trays:
+            if t.get("id") == construction_id:
+                chosen = t
+                break
+    if chosen is None:
+        pool = [t for t in trays if t.get("auto_pool", True)] or trays
+        chosen = min(pool, key=lambda t: abs(t["wetted_depth_m"] - wetted_depth_m))
+    count = max(1, math.ceil(required_m2 / chosen["area_m2"]))
+    dims = {
+        "id": chosen.get("id", ""),
+        "manufacturer": chosen.get("manufacturer", ""),
+        "material": chosen.get("material", "Polyethylene"),
+        "length_m": chosen["length_m"],
+        "width_m": chosen["width_m"],
+        "depth_m": chosen["depth_m"],
+        "wetted_depth_m": chosen["wetted_depth_m"],
+        "area_m2": chosen["area_m2"],
+    }
+    return (chosen["model"], count, round(count * chosen["area_m2"], 2), dims)
 
 
 def _simulate_daily_water_balance(
@@ -439,21 +461,30 @@ def run_lismore_wastewater_model(inp: SiteAssessmentInput) -> WastewaterModelRes
             bod_outlet_mgl = co_bod_target
             rb_area_m2 = rb_hrt_days * q_m3_d / (wetted_depth * porosity_rb)
         n_removal_frac = max(0.0, 1.0 - tn_outlet_mgl / tn_inlet_mgl)
-        rb_model, rb_count, rb_provided_m2 = _select_reed_bed_trays(rules, rb_area_m2, wetted_depth)
+        rb_model, rb_count, rb_provided_m2, rb_dims = _select_reed_bed_trays(
+            rules, rb_area_m2, wetted_depth, inp.reed_bed_construction
+        )
     elif inp.treatment_system == TreatmentSystemType.SECONDARY_AWTS:
         n_removal_frac = 0.20  # AD20
         rb_area_m2 = 0.0
         rb_hrt_days = 0.0
         bod_outlet_mgl = 20.0
         tn_outlet_mgl = tn_inlet_mgl * (1.0 - n_removal_frac)
-        rb_model, rb_count, rb_provided_m2 = None, 0, 0.0
+        rb_model, rb_count, rb_provided_m2, rb_dims = None, 0, 0.0, None
+    elif inp.treatment_system == TreatmentSystemType.SECONDARY_GENERIC:
+        n_removal_frac = 0.25
+        rb_area_m2 = 0.0
+        rb_hrt_days = 0.0
+        bod_outlet_mgl = 20.0
+        tn_outlet_mgl = tn_inlet_mgl * (1.0 - n_removal_frac)
+        rb_model, rb_count, rb_provided_m2, rb_dims = None, 0, 0.0, None
     else:
         n_removal_frac = 0.0
         rb_area_m2 = 0.0
         rb_hrt_days = 0.0
         bod_outlet_mgl = bod_inlet_mgl
         tn_outlet_mgl = tn_inlet_mgl
-        rb_model, rb_count, rb_provided_m2 = None, 0, 0.0
+        rb_model, rb_count, rb_provided_m2, rb_dims = None, 0, 0.0, None
 
     # 5. Nitrogen balance & Buffer Encroachment Penalty (OSmodel AK14..AK26)
     n_loss_laa = 0.20  # AK17
@@ -537,6 +568,10 @@ def run_lismore_wastewater_model(inp: SiteAssessmentInput) -> WastewaterModelRes
         is_irrigation=is_irrigation,
     )
 
+    tank_info = (rules.get("tank_constructions") or {}).get(inp.tank_construction, {})
+    awts_info = (rules.get("awts_models") or {}).get(inp.awts_model, {})
+    eta_info = (rules.get("eta_designs") or {}).get(inp.eta_design_style, {})
+
     return WastewaterModelResult(
         design_persons=persons,
         flow_rate_lpd=flow_lpd,
@@ -568,6 +603,10 @@ def run_lismore_wastewater_model(inp: SiteAssessmentInput) -> WastewaterModelRes
         recommended_reed_bed_model=rb_model,
         recommended_reed_bed_count=rb_count,
         recommended_reed_bed_provided_m2=rb_provided_m2,
+        recommended_reed_bed_dims=rb_dims,
+        tank_construction_label=tank_info.get("label"),
+        awts_model_label=awts_info.get("label"),
+        eta_design_label=eta_info.get("label"),
         hydraulic_area_m2=round(hydraulic_area_m2, 1),
         daily_loading_rate_actual_mmd=round(total_flow_ld / required_laa_m2, 2),
         exceedance_days_count=exc_count,

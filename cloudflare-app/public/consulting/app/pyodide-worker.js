@@ -53,7 +53,7 @@ async function initPyodide() {
 
   postMessage({ type: "status", message: "Mounting Field To Forest Python engines (OSSM, SEE, SECP, VMP, KPoM, RFI)..." });
   for (const rel of PY_FILES) {
-    const resp = await fetch(`/consulting/py/${rel}?v=25`);
+    const resp = await fetch(`/consulting/py/${rel}?v=28`);
     if (!resp.ok) throw new Error(`Failed to fetch /consulting/py/${rel}`);
     const content = await resp.text();
     const parts = rel.split("/");
