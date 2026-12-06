@@ -3,8 +3,25 @@
  * Designed for Cloudflare Workers Free Plan (< 5 ms CPU; all network I/O runs concurrently).
  */
 
+export interface MorandSoilUnitMatch {
+  code: string;
+  salis_code: string;
+  name: string;
+  variant: string | null;
+  sheet: string | null;
+  group: string | null;
+  broad_type: string | null;
+  p_sorption: number | null;
+  unsuitable: boolean;
+  limitations: string | null;
+  in_lismore_model: boolean;
+}
+
 export interface SpatialPreCheckPayload {
   lot_id_string: string;
+  lot_number: string | null;
+  section_number: string | null;
+  plan_label: string | null;
   fetched_live: boolean;
   crs_epsg: number;
   crs_name: string;
@@ -42,6 +59,8 @@ export interface SpatialPreCheckPayload {
   in_lismore_ckpom_area: boolean;
   bushfire_prone_land: string[];
   nearest_watercourse_m: number | null;
+  morand_soil_primary: MorandSoilUnitMatch | null;
+  morand_soils_all: MorandSoilUnitMatch[];
   pre_site_flags: string[];
   warnings: string[];
   fetched_at: string;
@@ -75,6 +94,41 @@ const KOALA_LAYER =
   "https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/Planning/Koala_Management_Areas/MapServer/0";
 const ADMIN_BASE =
   "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Administrative_Boundaries_Theme/MapServer";
+const SOIL_LANDSCAPES_LAYER =
+  "https://mapprod1.environment.nsw.gov.au/arcgis/rest/services/Soil/SoilLandscapes_CentralAndEasternNSW/MapServer/0";
+
+const LISMORE_MORAND_META: Record<
+  string,
+  { unit: string; group: string; broad_type: string; p_sorption: number | null; unsuitable: boolean; limitations: string }
+> = {
+  ba: { unit: "Bagotville", group: "Duplex Soils", broad_type: "Sandy Duplex", p_sorption: 8000, unsuitable: false, limitations: "Flood prone footslopes." },
+  bg: { unit: "Bangalow", group: "Red Basaltic Soils", broad_type: "Red Basaltic", p_sorption: 10000, unsuitable: false, limitations: "Steep, shallow. May need skinny beds/trenches on slopes." },
+  bp: { unit: "Burns Point", group: "Unsuitable", broad_type: "Alluvial / Humic Gleys", p_sorption: null, unsuitable: true, limitations: "Unsuitable for effluent disposal." },
+  cc: { unit: "Coffee Camp", group: "Duplex Soils", broad_type: "Sandy Duplex", p_sorption: 8000, unsuitable: false, limitations: "Shallow, steep. May need skinny beds/trenches on slopes." },
+  ck: { unit: "Coraki", group: "Duplex Soils", broad_type: "Sandy Duplex", p_sorption: 8000, unsuitable: false, limitations: "Low CEC. Localised seasonal waterlogging." },
+  cl: { unit: "Calico", group: "Duplex Soils", broad_type: "Clayey Duplex", p_sorption: 8000, unsuitable: false, limitations: "Steep, dispersive soils. Mass movement. May need skinny beds/trenches on slopes." },
+  co: { unit: "Coolamon", group: "Red Basaltic Soils", broad_type: "Red Basaltic / Dark Basaltic", p_sorption: 10000, unsuitable: false, limitations: "Steep, shallow, stony soils, mass movement." },
+  dp: { unit: "Disputed Plain", group: "Alluvial Soils", broad_type: "Alluvial (highly reactive)", p_sorption: 10000, unsuitable: false, limitations: "Waterlogged, impermeable soils, high watertables." },
+  du: { unit: "Dungarubba", group: "Unsuitable", broad_type: "Includes some Humic Gley", p_sorption: null, unsuitable: true, limitations: "Flood hazard, waterlogging, permanently high watertables. Unsuitable for effluent disposal." },
+  el: { unit: "Eltham", group: "Red Basaltic Soils", broad_type: "Red Basaltic", p_sorption: 10000, unsuitable: false, limitations: "Locally waterlogged, flood hazard, proximity to streams." },
+  ep: { unit: "Empire Vale", group: "Alluvial Soils", broad_type: "Alluvial (highly reactive)", p_sorption: 10000, unsuitable: false, limitations: "Dispersive, waterlogged subsoils, high watertables." },
+  ew: { unit: "Ewingsdale", group: "Red Basaltic Soils", broad_type: "Red Basaltic", p_sorption: 10000, unsuitable: false, limitations: "High permeability, but mass movement hazard near drainage lines, waterlogging on lower slopes." },
+  fr: { unit: "Frederick", group: "Dark Basaltic Soils", broad_type: "Dark Basaltic", p_sorption: 12000, unsuitable: false, limitations: "Low to moderate permeability. May be shallow and rocky, seasonal waterlogging." },
+  ge: { unit: "Georgica", group: "Dark Basaltic Soils", broad_type: "Dark Basaltic", p_sorption: 12000, unsuitable: false, limitations: "Low to moderate permeability. May be shallow and rocky, seasonal waterlogging." },
+  le: { unit: "Leycester", group: "Alluvial Soils", broad_type: "Alluvial (highly reactive)", p_sorption: 10000, unsuitable: false, limitations: "Shrink-swell soils, localised waterlogging and high watertables." },
+  ma: { unit: "Mackellar", group: "Dark Basaltic Soils", broad_type: "Dark Basaltic", p_sorption: 12000, unsuitable: false, limitations: "Very steep slopes, shallow soils." },
+  mb: { unit: "Mount Burrel", group: "Red Basaltic Soils", broad_type: "Red Basaltic / Dark Basaltic", p_sorption: 10000, unsuitable: false, limitations: "Steep slopes, mass movement." },
+  mc: { unit: "McKee", group: "Dark Basaltic Soils", broad_type: "Dark Basaltic", p_sorption: 12000, unsuitable: false, limitations: "Shallow soils, seasonal waterlogging." },
+  mi: { unit: "Minyon", group: "Duplex Soils", broad_type: "Sandy / Clayey Duplex", p_sorption: 8000, unsuitable: false, limitations: "Steep slopes, rockiness, seasonal waterlogging and shallow soils." },
+  nc: { unit: "North Casino", group: "Alluvial Soils", broad_type: "Alluvial (highly reactive)", p_sorption: 10000, unsuitable: false, limitations: "Shrink-swell soils, localised waterlogging and high watertables." },
+  ni: { unit: "Nightcap", group: "Duplex Soils", broad_type: "Varied: Red Basaltic / Clayey Duplex", p_sorption: 8000, unsuitable: false, limitations: "Steep slopes, mass movement, rockiness." },
+  nr: { unit: "Nimbin Rocks", group: "Unsuitable", broad_type: "Nimbin Rhyolite", p_sorption: null, unsuitable: true, limitations: "Severe limitations for development on cliff-footslopes." },
+  ro: { unit: "Rosebank", group: "Red Basaltic Soils", broad_type: "Red Basaltic", p_sorption: 10000, unsuitable: false, limitations: "Steep slopes, mass movement." },
+  te: { unit: "Terania", group: "Alluvial Soils", broad_type: "Alluvial (varied)", p_sorption: 10000, unsuitable: false, limitations: "Close to watercourse, flooding, stream-bank erosion, slumping." },
+  tu: { unit: "Tuckean", group: "Unsuitable", broad_type: "Humic Gley", p_sorption: null, unsuitable: true, limitations: "Unsuitable for effluent disposal." },
+  ty: { unit: "Tyagarah", group: "Podzol Soils", broad_type: "Alluvial / Sandy Podzolic", p_sorption: 1000, unsuitable: false, limitations: "Waterlogging, high watertables, low CEC." },
+  wo: { unit: "Wollongbar", group: "Red Basaltic Soils", broad_type: "Red Basaltic", p_sorption: 10000, unsuitable: false, limitations: "High permeability." },
+};
 
 const SE_LISMORE_CKPOM_SUBURBS = new Set([
   "GOONELLABAH",
@@ -604,18 +658,94 @@ function uniqueLabels(attrsList: Record<string, unknown>[], keys: string[]): str
   return out;
 }
 
-export async function runNswSpatialPrecheck(
-  lotNumber: string,
-  planLabel: string,
-  sectionNumber?: string | null,
-): Promise<SpatialPreCheckPayload> {
-  const lotClean = lotNumber.trim();
-  const planClean = planLabel.replace(/\s+/g, "").toUpperCase();
-  const secClean = sectionNumber?.trim() || "";
-  const lotId = `${lotClean}/${secClean}/${planClean}`;
+function parseMorandSoilMatch(attrs: Record<string, unknown>): MorandSoilUnitMatch | null {
+  const rawCode = String(attrs.CODE || attrs.SALIS_CODE || "").trim();
+  const rawName = String(attrs.NAME || "").trim();
+  if (!rawCode && !rawName) return null;
 
-  const result: SpatialPreCheckPayload = {
+  let sheet: string | null = null;
+  let code = "";
+  let variant: string | null = null;
+
+  const m = rawCode.match(/^(\d{4})([a-z]{2})([a-z0-9]*)$/i);
+  if (m) {
+    sheet = m[1];
+    code = m[2].toLowerCase();
+    variant = m[3] ? m[3].toLowerCase() : null;
+  } else {
+    const letters = rawCode.replace(/[^a-z]/gi, "").toLowerCase();
+    code = letters.slice(0, 2);
+    variant = letters.length > 2 ? letters.slice(2) : null;
+  }
+
+  const meta = code ? LISMORE_MORAND_META[code] : undefined;
+  return {
+    code: code || rawCode.toLowerCase(),
+    salis_code: rawCode || code,
+    name: rawName || meta?.unit || code.toUpperCase(),
+    variant,
+    sheet,
+    group: meta?.group ?? null,
+    broad_type: meta?.broad_type ?? null,
+    p_sorption: meta ? meta.p_sorption : null,
+    unsuitable: meta?.unsuitable ?? false,
+    limitations: meta?.limitations ?? null,
+    in_lismore_model: Boolean(meta),
+  };
+}
+
+function dedupeMorandSoils(list: Array<MorandSoilUnitMatch | null>): MorandSoilUnitMatch[] {
+  const out: MorandSoilUnitMatch[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    if (!item) continue;
+    const k = `${item.salis_code.toLowerCase()}|${item.name.toLowerCase()}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(item);
+  }
+  return out;
+}
+
+async function queryLayerAttrsAtPoint(
+  layerUrl: string,
+  lon: number,
+  lat: number,
+): Promise<Record<string, unknown>[]> {
+  const data = await fetchJson(`${layerUrl}/query`, {
+    geometry: JSON.stringify({ x: lon, y: lat, spatialReference: { wkid: 4326 } }),
+    geometryType: "esriGeometryPoint",
+    inSR: "4326",
+    spatialRel: "esriSpatialRelIntersects",
+    outFields: "*",
+    returnGeometry: "false",
+    f: "json",
+  });
+  if (data.error) return [];
+  const feats = (data.features as Array<{ attributes?: Record<string, unknown> }> | undefined) ?? [];
+  return feats.map((f) => f.attributes ?? {});
+}
+
+export async function queryMorandSoilAtPoint(
+  lat: number,
+  lon: number,
+): Promise<{ primary: MorandSoilUnitMatch | null; matches: MorandSoilUnitMatch[] }> {
+  const attrs = await queryLayerAttrsAtPoint(SOIL_LANDSCAPES_LAYER, lon, lat);
+  const matches = dedupeMorandSoils(attrs.map(parseMorandSoilMatch));
+  return { primary: matches[0] ?? null, matches };
+}
+
+function createEmptyPrecheckPayload(
+  lotClean: string,
+  planClean: string,
+  secClean: string,
+): SpatialPreCheckPayload {
+  const lotId = lotClean && planClean ? `${lotClean}/${secClean}/${planClean}` : "";
+  return {
     lot_id_string: lotId,
+    lot_number: lotClean || null,
+    section_number: secClean || null,
+    plan_label: planClean || null,
     fetched_live: false,
     crs_epsg: 7856,
     crs_name: "GDA2020 / MGA zone 56",
@@ -653,10 +783,23 @@ export async function runNswSpatialPrecheck(
     in_lismore_ckpom_area: false,
     bushfire_prone_land: [],
     nearest_watercourse_m: null,
+    morand_soil_primary: null,
+    morand_soils_all: [],
     pre_site_flags: [],
     warnings: [],
     fetched_at: new Date().toISOString(),
   };
+}
+
+export async function runNswSpatialPrecheck(
+  lotNumber: string,
+  planLabel: string,
+  sectionNumber?: string | null,
+): Promise<SpatialPreCheckPayload> {
+  const lotClean = lotNumber.trim();
+  const planClean = planLabel.replace(/\s+/g, "").toUpperCase();
+  const secClean = sectionNumber?.trim() || "";
+  const result = createEmptyPrecheckPayload(lotClean, planClean, secClean);
 
   // Validate inputs to prevent SQL injection into ArcGIS WHERE clause
   if (!/^[A-Z0-9]+$/i.test(lotClean) || !/^(DP|SP|CP)[0-9]+$/i.test(planClean)) {
@@ -669,13 +812,110 @@ export async function runNswSpatialPrecheck(
     where += ` AND sectionnumber='${secClean}'`;
   }
 
-  const lotFeats = await queryGeoJson(CADASTRE_LOT_URL, { where, outFields: "lotnumber,planlabel,lotidstring,urbanity" });
+  const lotFeats = await queryGeoJson(CADASTRE_LOT_URL, {
+    where,
+    outFields: "lotnumber,planlabel,lotidstring,sectionnumber,urbanity",
+  });
   if (!lotFeats.length) {
-    result.warnings.push(`Parcel '${lotId}' was not found in NSW Spatial Services Cadastre.`);
+    result.warnings.push(`Parcel '${result.lot_id_string}' was not found in NSW Spatial Services Cadastre.`);
     return result;
   }
 
-  const parcel = lotFeats[0];
+  return completePrecheckFromParcel(lotFeats[0], lotClean, planClean, secClean, null, null);
+}
+
+export async function runNswSpatialPrecheckByPoint(
+  lat: number,
+  lon: number,
+): Promise<SpatialPreCheckPayload> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -38 || lat > -27.5 || lon < 140 || lon > 154.5) {
+    const empty = createEmptyPrecheckPayload("", "", "");
+    empty.warnings.push("Coordinates appear to be outside New South Wales. Please adjust the map pin onto an NSW property.");
+    return empty;
+  }
+
+  // 1. Exact point intersection on NSW Cadastre Lot layer
+  let feats = await queryGeoJson(CADASTRE_LOT_URL, {
+    geometry: JSON.stringify({ x: lon, y: lat, spatialReference: { wkid: 4326 } }),
+    geometryType: "esriGeometryPoint",
+    inSR: "4326",
+    spatialRel: "esriSpatialRelIntersects",
+    outFields: "lotnumber,planlabel,lotidstring,sectionnumber,urbanity",
+  });
+
+  const isRealLot = (f: GeoJsonFeature) => {
+    const p = f.properties || {};
+    return Boolean(String(p.lotnumber ?? "").trim() && String(p.planlabel ?? "").trim());
+  };
+
+  let match = feats.find(isRealLot) || null;
+
+  // 2. Road-verge fallback: if geocoded street address landed slightly on the road reserve, search a ±18 m envelope
+  if (!match) {
+    const d = 0.00018;
+    feats = await queryGeoJson(CADASTRE_LOT_URL, {
+      geometry: JSON.stringify({
+        xmin: lon - d,
+        ymin: lat - d,
+        xmax: lon + d,
+        ymax: lat + d,
+        spatialReference: { wkid: 4326 },
+      }),
+      geometryType: "esriGeometryEnvelope",
+      inSR: "4326",
+      spatialRel: "esriSpatialRelIntersects",
+      outFields: "lotnumber,planlabel,lotidstring,sectionnumber,urbanity",
+    });
+    const realLots = feats.filter(isRealLot);
+    if (realLots.length === 1) {
+      match = realLots[0];
+    } else if (realLots.length > 1) {
+      // Choose lot whose centroid is closest to the requested point
+      let best = realLots[0];
+      let bestDist = Infinity;
+      for (const f of realLots) {
+        const c = polygonAreaAndCentroid(f.geometry);
+        const dist = Math.hypot(c.lon - lon, c.lat - lat);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = f;
+        }
+      }
+      match = best;
+    }
+  }
+
+  if (!match) {
+    const empty = createEmptyPrecheckPayload("", "", "");
+    empty.centroid_lat = Math.round(lat * 1e6) / 1e6;
+    empty.centroid_lon = Math.round(lon * 1e6) / 1e6;
+    // Still look up Morand soil at the point even if pin landed in road/water reserve
+    const soil = await queryMorandSoilAtPoint(lat, lon).catch(() => ({ primary: null, matches: [] }));
+    empty.morand_soil_primary = soil.primary;
+    empty.morand_soils_all = soil.matches;
+    empty.warnings.push(
+      "No NSW Cadastre Lot/DP parcel found directly under that pin (it may have landed on a road reserve or crown waterway). Drag the pin onto the property boundary and try again.",
+    );
+    return empty;
+  }
+
+  const props = match.properties || {};
+  const lotClean = String(props.lotnumber ?? "").trim().toUpperCase();
+  const planClean = String(props.planlabel ?? "").trim().replace(/\s+/g, "").toUpperCase();
+  const secClean = String(props.sectionnumber ?? "").trim().toUpperCase();
+  return completePrecheckFromParcel(match, lotClean, planClean, secClean, lat, lon);
+}
+
+async function completePrecheckFromParcel(
+  parcel: GeoJsonFeature,
+  lotClean: string,
+  planClean: string,
+  secClean: string,
+  pinLat: number | null,
+  pinLon: number | null,
+): Promise<SpatialPreCheckPayload> {
+  const result = createEmptyPrecheckPayload(lotClean, planClean, secClean);
+  const lotId = result.lot_id_string;
   const { areaM2, lon, lat, bbox } = polygonAreaAndCentroid(parcel.geometry);
   const [easting, northing] = wgs84ToMga56(lon, lat);
 
@@ -705,8 +945,10 @@ export async function runNswSpatialPrecheck(
 
   // Build compact whole-parcel Esri polygon for exact statutory overlay intersection across the entire lot
   const parcelEsriPoly = buildEsriParcelPolygon(parcel.geometry, 48);
+  const soilQueryLon = pinLon ?? lon;
+  const soilQueryLat = pinLat ?? lat;
 
-  // Run all remaining 22 NSW Spatial & Planning Portal queries concurrently (23 total subrequests << 50 Free cap)
+  // Run all remaining 25 NSW Spatial, Planning Portal & NSW SEED Soil Landscape queries concurrently (26 total << 50 Free cap)
   const [
     neighboursRes,
     waterRes,
@@ -731,6 +973,8 @@ export async function runNswSpatialPrecheck(
     koalaRes,
     suburbRes,
     lgaRes,
+    soilParcelRes,
+    soilPointRes,
   ] = await Promise.allSettled([
     queryGeoJson(CADASTRE_LOT_URL, { ...spatialParams, outFields: "lotnumber,planlabel,lotidstring" }),
     queryGeoJson(HYDRO_LINE_URL, { ...spatialParams, outFields: "hydroname,perenniality,classsubtype" }),
@@ -755,6 +999,8 @@ export async function runNswSpatialPrecheck(
     queryOverlayAttrsForParcel(KOALA_LAYER, parcelEsriPoly, bbox),
     queryOverlayAttrsForParcel(`${ADMIN_BASE}/2`, parcelEsriPoly, bbox),
     queryOverlayAttrsForParcel(`${ADMIN_BASE}/8`, parcelEsriPoly, bbox),
+    queryOverlayAttrsForParcel(SOIL_LANDSCAPES_LAYER, parcelEsriPoly, bbox),
+    queryLayerAttrsAtPoint(SOIL_LANDSCAPES_LAYER, soilQueryLon, soilQueryLat),
   ]);
 
   const clipBox: [number, number, number, number] = [
@@ -879,8 +1125,37 @@ export async function runNswSpatialPrecheck(
     }
   }
 
+  // NSW SEED Portal / eSPADE Soil Landscapes (Morand 1994 Lismore-Ballina 1:100,000 Sheet)
+  const pointSoils =
+    soilPointRes.status === "fulfilled" ? dedupeMorandSoils(soilPointRes.value.map(parseMorandSoilMatch)) : [];
+  const parcelSoils =
+    soilParcelRes.status === "fulfilled" ? dedupeMorandSoils(soilParcelRes.value.map(parseMorandSoilMatch)) : [];
+  const allSoils = dedupeMorandSoils([...pointSoils, ...parcelSoils]);
+  result.morand_soil_primary = pointSoils[0] ?? parcelSoils[0] ?? null;
+  result.morand_soils_all = allSoils;
+
   // Synthesize Lismore Strategy 2013 Pre-Site Brief Flags
   const flags: string[] = [];
+  if (result.morand_soil_primary) {
+    const m = result.morand_soil_primary;
+    const extras = allSoils
+      .filter((s) => s.salis_code !== m.salis_code)
+      .map((s) => `${s.name} (${s.code})`);
+    const extraNote = extras.length ? ` Also intersects: ${extras.join(", ")}.` : "";
+    if (m.unsuitable) {
+      flags.push(
+        `MORAND SOIL WARNING — ${m.name.toUpperCase()} (${m.code} / ${m.salis_code}): Mapped UNSUITABLE for standard effluent disposal under Lismore Strategy 2013 (${m.limitations || "severe site constraints"}).${extraNote}`,
+      );
+    } else if (m.code === "cl" || m.code === "ep") {
+      flags.push(
+        `DISPERSIVE MORAND SOIL — ${m.name} (${m.code} / ${m.salis_code}): ${m.broad_type || m.group || "Dispersive unit"} — Modified Emerson test & gypsum amelioration required.${extraNote}`,
+      );
+    } else {
+      const grp = m.broad_type ? ` — ${m.broad_type}` : m.group ? ` — ${m.group}` : "";
+      const pNote = m.p_sorption ? ` (P-sorption ${m.p_sorption.toLocaleString()} kg/ha)` : "";
+      flags.push(`MORAND SOIL LANDSCAPE: ${m.name} (${m.code} / ${m.salis_code})${grp}${pNote}.${extraNote}`);
+    }
+  }
   if (result.drinking_water_catchment) {
     flags.push("DRINKING WATER CATCHMENT: Rous Water On-site Wastewater Management Guidelines (2008) apply.");
   }

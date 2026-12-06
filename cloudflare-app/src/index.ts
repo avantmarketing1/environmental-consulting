@@ -24,7 +24,11 @@ import {
   extractStructuredAssessmentWithGemini,
   type GeminiFilePart,
 } from "./gemini";
-import { runNswSpatialPrecheck } from "./nswSpatial";
+import {
+  queryMorandSoilAtPoint,
+  runNswSpatialPrecheck,
+  runNswSpatialPrecheckByPoint,
+} from "./nswSpatial";
 
 export interface Env {
   ASSETS: Fetcher;
@@ -39,6 +43,7 @@ export interface Env {
   GEMINI_MODEL?: string;
   GEMINI_FILE_SEARCH_STORE?: string;
   GEMINI_RAG_DOCS_COUNT?: string;
+  GOOGLE_MAPS_API_KEY?: string;
   ADMIN_PASSWORD?: string;
   SESSION_SECRET?: string;
   TRUST_CF_ACCESS?: string;
@@ -267,26 +272,44 @@ app.get("/consulting/api/health", (c) => {
   });
 });
 
-// Live NSW Spatial Services & NSW Planning Portal GIS Pre-Check
+// Live NSW Spatial Services, NSW Planning Portal & NSW SEED Soil Landscapes GIS Pre-Check
+// Accepts EITHER ?lot=12&plan=DP123456 OR ?lat=-28.729&lon=153.405 (from Google Places / map pin)
 app.get("/consulting/api/spatial/precheck", async (c) => {
   const clientIp = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for") || "local";
-  const rl = checkRateLimit(`gis:${clientIp}`, 30, 60 * 1000);
+  const rl = checkRateLimit(`gis:${clientIp}`, 40, 60 * 1000);
   if (!rl.allowed) {
     return c.json({ error: "Rate limit exceeded. Please wait a moment before running another lookup." }, 429, {
       "Retry-After": String(rl.retryAfterSec),
     });
   }
 
+  const latRaw = c.req.query("lat")?.trim();
+  const lonRaw = (c.req.query("lon") ?? c.req.query("lng"))?.trim();
   const lot = c.req.query("lot")?.trim();
   const plan = c.req.query("plan")?.trim();
   const section = c.req.query("section")?.trim() || null;
-
-  if (!lot || !plan) {
-    return c.json({ error: "Query parameters 'lot' and 'plan' are required (e.g. ?lot=12&plan=DP123456)." }, 400);
-  }
-
   const fresh = c.req.query("fresh") === "1";
+
   try {
+    if (latRaw && lonRaw) {
+      const lat = Number(latRaw);
+      const lon = Number(lonRaw);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+        return c.json({ error: "Invalid 'lat' or 'lon' coordinates." }, 400);
+      }
+      const result = await runNswSpatialPrecheckByPoint(lat, lon);
+      return c.json(result, 200, {
+        "Cache-Control": fresh ? "no-store" : "public, max-age=120",
+      });
+    }
+
+    if (!lot || !plan) {
+      return c.json(
+        { error: "Provide either 'lat' & 'lon' coordinates OR 'lot' & 'plan' (e.g. ?lot=12&plan=DP123456)." },
+        400,
+      );
+    }
+
     const result = await runNswSpatialPrecheck(lot, plan, section);
     return c.json(result, 200, {
       "Cache-Control": fresh ? "no-store" : "public, max-age=120",
@@ -295,6 +318,42 @@ app.get("/consulting/api/spatial/precheck", async (c) => {
     const message = err instanceof Error ? err.message : String(err);
     return c.json({ error: "Spatial pre-check failed", detail: message }, 502);
   }
+});
+
+// Lightweight point query for NSW SEED Morand Soil Landscape (e.g. checking a specific LAA pin on a large lot)
+app.get("/consulting/api/spatial/soil-at-point", async (c) => {
+  const lat = Number(c.req.query("lat"));
+  const lon = Number(c.req.query("lon") ?? c.req.query("lng"));
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    return c.json({ error: "Query parameters 'lat' and 'lon' are required." }, 400);
+  }
+  try {
+    const soil = await queryMorandSoilAtPoint(lat, lon);
+    return c.json({ ok: true, ...soil });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: "NSW SEED soil lookup failed", detail: message }, 502);
+  }
+});
+
+// Public browser Maps/Places config for the Consulting Studio (falls back to SITE_WORKER /api/ecosystem/config)
+app.get("/consulting/api/spatial/config", async (c) => {
+  const directKey = (c.env.GOOGLE_MAPS_API_KEY || "").trim();
+  if (directKey) {
+    return c.json({ googleMapsApiKey: directKey }, 200, { "Cache-Control": "public, max-age=300" });
+  }
+  if (c.env.SITE_WORKER) {
+    try {
+      const resp = await c.env.SITE_WORKER.fetch("https://fieldtoforestfarm.com.au/api/ecosystem/config");
+      if (resp.ok) {
+        const cfg = (await resp.json()) as { googleMapsApiKey?: string };
+        return c.json({ googleMapsApiKey: cfg.googleMapsApiKey || "" }, 200, { "Cache-Control": "public, max-age=300" });
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return c.json({ googleMapsApiKey: "" });
 });
 
 // ============================================================================

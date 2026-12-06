@@ -1706,6 +1706,12 @@ function initWbMap() {
   });
 
   wbMap.on("click", (ev) => {
+    if (locatePropertyMode) {
+      const { lat, lng } = ev.latlng;
+      setLocatePropertyMode(false);
+      placeDraggablePropertyPin(lat, lng, { reverseGeocode: true, panToPin: false });
+      return;
+    }
     if (measureModeActive) {
       measurePoints.push(ev.latlng);
       renderMeasureOverlay();
@@ -2089,6 +2095,11 @@ function renderSpatialOnMap() {
       <span class="badge ${spatial.acid_sulfate_soils?.length ? "badge-warn" : "badge-pass"}">ASS: ${spatial.acid_sulfate_soils?.length ? spatial.acid_sulfate_soils[0] : "None"}</span>
       <span class="badge ${spatial.bushfire_prone_land?.length ? "badge-warn" : "badge-pass"}">BFPL: ${spatial.bushfire_prone_land?.length ? "Yes" : "No"}</span>
       <span class="badge ${spatial.in_lismore_ckpom_area ? "badge-warn" : "badge-pass"}">SE Lismore CKPoM: ${spatial.in_lismore_ckpom_area ? "YES" : "No"}</span>
+      ${
+        spatial.morand_soil_primary
+          ? `<span class="badge ${spatial.morand_soil_primary.unsuitable ? "badge-fail" : spatial.morand_soil_primary.code === "cl" || spatial.morand_soil_primary.code === "ep" ? "badge-warn" : "badge-pass"}" title="NSW SEED Soil Landscapes (${escHtml(spatial.morand_soil_primary.salis_code)})${spatial.morand_soil_primary.limitations ? " — " + escHtml(spatial.morand_soil_primary.limitations) : ""}">Soil: ${escHtml(spatial.morand_soil_primary.name)} (${escHtml(spatial.morand_soil_primary.code)})${spatial.morand_soils_all?.length > 1 ? ` +${spatial.morand_soils_all.length - 1}` : ""}</span>`
+          : ""
+      }
       ${spatial.airport_noise_anef?.length || spatial.obstacle_limitation_surface ? `<span class="badge badge-warn">Airport Cl. 6.5/6.6</span>` : ""}
       ${spatial.dcp_part_b_precinct ? `<span class="badge badge-info">${spatial.dcp_part_b_precinct}</span>` : ""}
     </div>
@@ -2151,10 +2162,393 @@ async function upgradeLegacySpatialContoursIfNeeded() {
   } catch (_) {}
 }
 
+// ============================================================================
+// GOOGLE PLACES API (NEW) ADDRESS AUTOCOMPLETE, DRAGGABLE LOT PIN & SEED SOIL
+// ============================================================================
+let googleMapsLoaderPromise = null;
+let studioPlacesLib = null;
+let studioGeocoder = null;
+let studioSessionToken = null;
+let addrSuggestions = [];
+let addrActiveIdx = -1;
+let addrDebounceTimer = null;
+let locatePropertyMode = false;
+let wbPropertyLocatorMarker = null;
+
+async function ensureGooglePlacesReady() {
+  if (studioPlacesLib && studioGeocoder) return { placesLib: studioPlacesLib, geocoder: studioGeocoder };
+  if (googleMapsLoaderPromise) return googleMapsLoaderPromise;
+
+  googleMapsLoaderPromise = (async () => {
+    let apiKey = "";
+    for (const cfgUrl of ["/consulting/api/spatial/config", "/api/ecosystem/config"]) {
+      try {
+        const r = await fetch(cfgUrl);
+        if (r.ok) {
+          const j = await r.json();
+          if (j?.googleMapsApiKey) {
+            apiKey = String(j.googleMapsApiKey).trim();
+            break;
+          }
+        }
+      } catch (_) {}
+    }
+    if (!apiKey) return { placesLib: null, geocoder: null };
+
+    await new Promise((resolve, reject) => {
+      const waitForImport = () => {
+        if (window.google?.maps?.importLibrary) return resolve();
+        let tries = 0;
+        const t = setInterval(() => {
+          tries += 1;
+          if (window.google?.maps?.importLibrary) {
+            clearInterval(t);
+            resolve();
+          } else if (tries > 60) {
+            clearInterval(t);
+            resolve();
+          }
+        }, 50);
+      };
+      if (window.google?.maps?.importLibrary) return resolve();
+      const existing = document.querySelector('script[src*="maps.googleapis.com/maps/api/js"]');
+      if (existing) {
+        if (window.google?.maps) return waitForImport();
+        existing.addEventListener("load", waitForImport, { once: true });
+        existing.addEventListener("error", () => reject(new Error("Google Maps failed to load")), { once: true });
+        return;
+      }
+      const s = document.createElement("script");
+      s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=places&v=weekly&loading=async`;
+      s.async = true;
+      s.defer = true;
+      s.onload = waitForImport;
+      s.onerror = () => reject(new Error("Failed to load Google Maps API"));
+      document.head.appendChild(s);
+    });
+
+    if (window.google?.maps?.importLibrary) {
+      try {
+        studioPlacesLib = await window.google.maps.importLibrary("places");
+      } catch (_) {
+        studioPlacesLib = window.google?.maps?.places || null;
+      }
+      try {
+        const gLib = await window.google.maps.importLibrary("geocoding");
+        const Ctor = gLib?.Geocoder || window.google?.maps?.Geocoder;
+        if (Ctor) studioGeocoder = new Ctor();
+      } catch (_) {
+        if (window.google?.maps?.Geocoder) studioGeocoder = new window.google.maps.Geocoder();
+      }
+    }
+    return { placesLib: studioPlacesLib, geocoder: studioGeocoder };
+  })();
+
+  try {
+    return await googleMapsLoaderPromise;
+  } catch (_) {
+    googleMapsLoaderPromise = null;
+    return { placesLib: null, geocoder: null };
+  }
+}
+
+function setLocatePropertyMode(active) {
+  locatePropertyMode = Boolean(active);
+  const btn = document.getElementById("btnLocatePropertyPin");
+  if (btn) {
+    btn.classList.toggle("btn-accent", locatePropertyMode);
+    btn.classList.toggle("btn-outline", !locatePropertyMode);
+    btn.textContent = locatePropertyMode ? "🎯 Click Map to Set Lot..." : "🎯 Pick Lot Pin";
+  }
+  if (locatePropertyMode) {
+    // Pause feature pin drop while positioning property pin
+    const sel = document.getElementById("pinTypeSelect");
+    if (sel) sel.value = "";
+    renderPinPalette();
+  }
+}
+
+function applyMorandSoilFromSpatial(sp) {
+  const m = sp?.morand_soil_primary;
+  if (!m?.code) return;
+  const sel = document.getElementById("mMorand");
+  if (sel && Array.from(sel.options).some((o) => o.value === m.code)) {
+    sel.value = m.code;
+    assessment.morand_code = m.code;
+    if (assessment.secp_state) {
+      assessment.secp_state.morand_code = m.code;
+    }
+    showToast(
+      `NSW SEED Morand Soil auto-selected: ${m.name} (${m.code} · ${m.salis_code})${m.unsuitable ? " — UNSUITABLE WARNING!" : ""}`,
+      m.unsuitable ? "warn" : "pass",
+      3600,
+    );
+  }
+}
+
+async function reverseGeocodeWithGoogle(lat, lng) {
+  const { geocoder } = await ensureGooglePlacesReady();
+  if (!geocoder) return null;
+  return new Promise((resolve) => {
+    try {
+      geocoder.geocode({ location: { lat, lng } }, (results, status) => {
+        if (status === "OK" && results?.[0]?.formatted_address) {
+          resolve(results[0].formatted_address);
+        } else {
+          resolve(null);
+        }
+      });
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
+async function runSpatialPrecheckAtPoint(lat, lng, opts = {}) {
+  const st = document.getElementById("gisStatus");
+  if (st) st.textContent = `Resolving NSW Lot/DP, Overlays & SEED Morand Soil at ${lat.toFixed(5)}, ${lng.toFixed(5)}...`;
+
+  const [precheckResp, revAddr] = await Promise.all([
+    fetch(`/consulting/api/spatial/precheck?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&fresh=1&t=${Date.now()}`, {
+      cache: "no-store",
+    }),
+    opts.reverseGeocode ? reverseGeocodeWithGoogle(lat, lng) : Promise.resolve(opts.formattedAddress || null),
+  ]);
+
+  if (revAddr) {
+    document.getElementById("fAddress").value = revAddr;
+    assessment.site_address = revAddr;
+  }
+
+  const data = await precheckResp.json();
+  if (!precheckResp.ok) throw new Error(data.detail || data.error || `HTTP ${precheckResp.status}`);
+
+  spatial = data;
+  if (spatial.lot_number) {
+    assessment.lot_number = spatial.lot_number;
+    document.getElementById("fLot").value = spatial.lot_number;
+  }
+  if (spatial.plan_label) {
+    assessment.plan_label = spatial.plan_label;
+    document.getElementById("fPlan").value = spatial.plan_label;
+  }
+  if (spatial.parcel_area_m2 && !assessment.is_multiple_occupancy) {
+    assessment.block_size_m2 = Math.round(spatial.parcel_area_m2);
+    document.getElementById("fBlockM2").value = assessment.block_size_m2;
+  }
+
+  applyMorandSoilFromSpatial(spatial);
+
+  if (st) {
+    const soilTxt = spatial.morand_soil_primary ? ` · Soil: ${spatial.morand_soil_primary.name} (${spatial.morand_soil_primary.code})` : "";
+    st.textContent = spatial.fetched_live
+      ? `Resolved Lot ${spatial.lot_number} ${spatial.plan_label}${soilTxt} ✓ (Drag red pin on map to adjust)`
+      : spatial.warnings?.[0] || "No Lot/DP at pin — drag red pin onto parcel";
+  }
+
+  renderSpatialOnMap();
+  recalculateAndRender();
+  markDirty();
+}
+
+function placeDraggablePropertyPin(lat, lng, opts = {}) {
+  if (wbMap) {
+    if (!wbPropertyLocatorMarker) {
+      const icon = L.divIcon({
+        className: "ftf-lot-locator-pin",
+        html: `<div style="width:22px;height:22px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#dc2626;border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.45);"></div>`,
+        iconSize: [22, 22],
+        iconAnchor: [11, 22],
+      });
+      wbPropertyLocatorMarker = L.marker([lat, lng], {
+        draggable: true,
+        icon,
+        zIndexOffset: 900,
+        title: "Drag to adjust property location (reverse geocodes address & re-queries NSW Lot/DP + Morand soil)",
+      }).addTo(wbMap);
+
+      wbPropertyLocatorMarker.on("dragend", async () => {
+        const pos = wbPropertyLocatorMarker.getLatLng();
+        try {
+          await runSpatialPrecheckAtPoint(pos.lat, pos.lng, { reverseGeocode: true });
+        } catch (err) {
+          const st = document.getElementById("gisStatus");
+          if (st) st.textContent = `Pin lookup error: ${err.message}`;
+        }
+      });
+    } else {
+      wbPropertyLocatorMarker.setLatLng([lat, lng]);
+    }
+    if (opts.panToPin !== false) {
+      wbMap.setView([lat, lng], Math.max(wbMap.getZoom() || 15, 16));
+    }
+  }
+  runSpatialPrecheckAtPoint(lat, lng, opts).catch((err) => {
+    const st = document.getElementById("gisStatus");
+    if (st) st.textContent = `Lookup error: ${err.message}`;
+  });
+}
+
+function renderAddrSuggestions() {
+  const listEl = document.getElementById("addrSuggestionsList");
+  if (!listEl) return;
+  if (!addrSuggestions.length) {
+    listEl.innerHTML = "";
+    listEl.classList.remove("open");
+    return;
+  }
+  listEl.innerHTML = addrSuggestions
+    .map(
+      (item, idx) => `<button type="button" class="addr-ac-item ${idx === addrActiveIdx ? "active" : ""}" data-addr-idx="${idx}" role="option">
+        <span class="addr-ac-main">${escHtml(item.mainText)}</span>
+        ${item.secondaryText ? `<span class="addr-ac-sub">${escHtml(item.secondaryText)}</span>` : ""}
+      </button>`,
+    )
+    .join("");
+  listEl.classList.add("open");
+  listEl.querySelectorAll("[data-addr-idx]").forEach((btn) => {
+    btn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      const idx = Number(btn.dataset.addrIdx);
+      if (addrSuggestions[idx]) selectAddrSuggestion(addrSuggestions[idx]);
+    });
+  });
+}
+
+async function selectAddrSuggestion(item) {
+  addrSuggestions = [];
+  addrActiveIdx = -1;
+  renderAddrSuggestions();
+  const inp = document.getElementById("fAddress");
+  if (inp) inp.value = item.fullText;
+  const st = document.getElementById("gisStatus");
+  if (st) st.textContent = "Getting coordinates from Google Places...";
+
+  try {
+    const place = item.prediction.toPlace();
+    await place.fetchFields({ fields: ["formattedAddress", "location", "displayName"] });
+    studioSessionToken = null;
+    const loc = place.location;
+    if (!loc) throw new Error("No coordinates returned for that place.");
+    const lat = typeof loc.lat === "function" ? loc.lat() : Number(loc.lat);
+    const lng = typeof loc.lng === "function" ? loc.lng() : Number(loc.lng);
+    const fmt = place.formattedAddress || item.fullText;
+    if (inp) inp.value = fmt;
+    assessment.site_address = fmt;
+    placeDraggablePropertyPin(lat, lng, { reverseGeocode: false, formattedAddress: fmt, panToPin: true });
+  } catch (err) {
+    if (st) st.textContent = `Google Places error: ${err.message}`;
+  }
+}
+
+document.getElementById("fAddress")?.addEventListener("input", (e) => {
+  const val = e.target.value.trim();
+  if (addrDebounceTimer) clearTimeout(addrDebounceTimer);
+  if (val.length < 3) {
+    addrSuggestions = [];
+    renderAddrSuggestions();
+    return;
+  }
+  addrDebounceTimer = setTimeout(async () => {
+    const { placesLib } = await ensureGooglePlacesReady();
+    const AutocompleteSuggestion = placesLib?.AutocompleteSuggestion;
+    const AutocompleteSessionToken = placesLib?.AutocompleteSessionToken;
+    if (!AutocompleteSuggestion?.fetchAutocompleteSuggestions) return;
+    try {
+      if (!studioSessionToken && AutocompleteSessionToken) {
+        studioSessionToken = new AutocompleteSessionToken();
+      }
+      const req = { input: val, includedRegionCodes: ["au"] };
+      if (studioSessionToken) req.sessionToken = studioSessionToken;
+      const { suggestions } = await AutocompleteSuggestion.fetchAutocompleteSuggestions(req);
+      addrSuggestions = (suggestions || [])
+        .map((s, idx) => {
+          const pred = s?.placePrediction;
+          if (!pred) return null;
+          const fullText = pred.text?.text || pred.text?.toString?.() || "";
+          return {
+            id: pred.placeId || `${idx}-${fullText}`,
+            mainText: pred.mainText?.text || fullText,
+            secondaryText: pred.secondaryText?.text || "",
+            fullText,
+            prediction: pred,
+          };
+        })
+        .filter(Boolean);
+      addrActiveIdx = addrSuggestions.length ? 0 : -1;
+      renderAddrSuggestions();
+    } catch (_) {
+      addrSuggestions = [];
+      renderAddrSuggestions();
+    }
+  }, 220);
+});
+
+document.getElementById("fAddress")?.addEventListener("keydown", (e) => {
+  if (!addrSuggestions.length) return;
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    addrActiveIdx = (addrActiveIdx + 1) % addrSuggestions.length;
+    renderAddrSuggestions();
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    addrActiveIdx = addrActiveIdx <= 0 ? addrSuggestions.length - 1 : addrActiveIdx - 1;
+    renderAddrSuggestions();
+  } else if (e.key === "Enter" && addrActiveIdx >= 0 && addrSuggestions[addrActiveIdx]) {
+    e.preventDefault();
+    selectAddrSuggestion(addrSuggestions[addrActiveIdx]);
+  } else if (e.key === "Escape") {
+    addrSuggestions = [];
+    renderAddrSuggestions();
+  }
+});
+
+document.addEventListener("mousedown", (e) => {
+  const wrap = document.getElementById("addrSearchWrap");
+  if (wrap && !wrap.contains(e.target)) {
+    addrSuggestions = [];
+    renderAddrSuggestions();
+  }
+});
+
+document.getElementById("btnLocatePropertyPin")?.addEventListener("click", () => {
+  setLocatePropertyMode(!locatePropertyMode);
+  if (locatePropertyMode) {
+    showToast("Click anywhere on the satellite map to snap Lot/DP, reverse-geocode address & fetch Morand soil.", "info", 3200);
+  }
+});
+
+document.getElementById("btnLookupAddress")?.addEventListener("click", async () => {
+  const addr = (document.getElementById("fAddress")?.value || "").trim();
+  const st = document.getElementById("gisStatus");
+  if (addr.length < 4) {
+    if (st) st.textContent = "Enter a street address first (e.g. 273 Koonorigan Rd, Koonorigan NSW).";
+    return;
+  }
+  if (st) st.textContent = "Geocoding address with Google...";
+  const { geocoder } = await ensureGooglePlacesReady();
+  if (!geocoder) {
+    if (st) st.textContent = "Google Maps API key unavailable on this host — enter Lot/DP directly or open via fieldtoforestfarm.com.au.";
+    return;
+  }
+  const query = /\b(nsw|australia)\b/i.test(addr) ? addr : `${addr}, NSW, Australia`;
+  geocoder.geocode({ address: query, componentRestrictions: { country: "AU" } }, (results, status) => {
+    if (status !== "OK" || !results?.[0]?.geometry?.location) {
+      if (st) st.textContent = `Google could not locate "${addr}" (${status}). Try selecting a suggestion or picking the lot on the map.`;
+      return;
+    }
+    const loc = results[0].geometry.location;
+    const fmt = results[0].formatted_address || addr;
+    document.getElementById("fAddress").value = fmt;
+    assessment.site_address = fmt;
+    placeDraggablePropertyPin(loc.lat(), loc.lng(), { reverseGeocode: false, formattedAddress: fmt, panToPin: true });
+  });
+});
+
 document.getElementById("btnRunGis").addEventListener("click", async () => {
   syncStateFromForm();
   const st = document.getElementById("gisStatus");
-  st.textContent = "Querying live NSW Spatial Services...";
+  st.textContent = "Querying live NSW Spatial Services & SEED Soil Landscapes...";
   try {
     const qs = new URLSearchParams({ lot: assessment.lot_number, plan: assessment.plan_label, fresh: "1", t: String(Date.now()) });
     const r = await fetch(`/consulting/api/spatial/precheck?${qs.toString()}`, { cache: "no-store" });
@@ -2165,7 +2559,9 @@ document.getElementById("btnRunGis").addEventListener("click", async () => {
       assessment.block_size_m2 = Math.round(spatial.parcel_area_m2);
       document.getElementById("fBlockM2").value = assessment.block_size_m2;
     }
-    st.textContent = spatial.fetched_live ? "Live NSW GIS Loaded ✓" : "Lot not found";
+    applyMorandSoilFromSpatial(spatial);
+    const soilTxt = spatial.morand_soil_primary ? ` · Soil: ${spatial.morand_soil_primary.name} (${spatial.morand_soil_primary.code})` : "";
+    st.textContent = spatial.fetched_live ? `Live NSW GIS Loaded${soilTxt} ✓` : "Lot not found";
     renderSpatialOnMap();
     recalculateAndRender();
   } catch (err) {

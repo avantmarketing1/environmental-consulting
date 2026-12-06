@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="/consulting/styles/ftf.css?v=26" />
+  <link rel="stylesheet" href="/consulting/styles/ftf.css?v=27" />
   <script>
     // Apply saved theme immediately before paint to prevent light/dark flash
     (function () {
@@ -291,12 +291,17 @@
               <div class="field"><label>Assessment Date</label><input id="fDate" type="date" /></div>
               <div class="field"><label>Applicant / Owner Name</label><input id="fApplicant" /></div>
               <div class="field"><label>Allotment Area (m²)</label><input id="fBlockM2" type="number" min="100" step="100" /></div>
-              <div class="field" style="grid-column:1/-1;"><label>Site Street Address</label><input id="fAddress" /></div>
+              <div class="field addr-ac-wrap" style="grid-column:1/-1;" id="addrSearchWrap">
+                <label>Site Street Address <span style="font-weight:500; color:var(--muted);">(Google Places Autocomplete → Auto Lot/DP &amp; Morand Soil)</span></label>
+                <input id="fAddress" autocomplete="off" placeholder="Start typing a NSW street address (e.g. 273 Koonorigan Rd, Koonorigan NSW)..." />
+                <div id="addrSuggestionsList" class="addr-ac-list" role="listbox" aria-label="Address suggestions"></div>
+              </div>
               <div class="field"><label>Lot Number</label><input id="fLot" placeholder="12" /></div>
               <div class="field"><label>Plan Label (DP/SP)</label><input id="fPlan" placeholder="DP123456" /></div>
             </div>
-            <div style="display:flex; gap:10px; align-items:center; margin-top:6px; flex-wrap:wrap;">
-              <button id="btnRunGis" type="button" class="btn btn-primary">Fetch Live NSW Cadastre &amp; Overlays</button>
+            <div style="display:flex; gap:8px; align-items:center; margin-top:6px; flex-wrap:wrap;">
+              <button id="btnLookupAddress" type="button" class="btn btn-accent btn-sm" title="Geocode street address with Google, resolve Lot/DP from NSW Cadastre & fetch Morand soil">📍 Lookup Address → Lot/DP &amp; Soil</button>
+              <button id="btnRunGis" type="button" class="btn btn-primary btn-sm">Fetch Live NSW Cadastre &amp; Overlays</button>
               <span id="gisStatus" style="font-size:0.83rem; color:var(--muted);"></span>
             </div>
 
@@ -311,6 +316,7 @@
             <div class="map-toolbar-row">
               <h2 style="margin:0; font-size:1.18rem;">Interactive GIS &amp; Pin Map Studio</h2>
               <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
+                <button id="btnLocatePropertyPin" type="button" class="btn btn-outline btn-sm" title="Click on map (or drag red lot pin) to reverse-geocode address, snap Lot/DP & fetch Morand soil">🎯 Pick Lot Pin</button>
                 <button id="btnMapFitLot" type="button" class="btn btn-outline btn-sm" title="Zoom to subject parcel boundary">⌖ Fit Lot</button>
                 <button id="btnMapMeasure" type="button" class="btn btn-outline btn-sm" title="Measure distances in metres on the map">📏 Measure</button>
                 <button id="btnDropGpsPin" type="button" class="btn btn-outline btn-sm" title="Drop active pin at your device's live GPS location">📍 My GPS</button>
@@ -1520,6 +1526,6 @@
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/consulting/app/app.js?v=26"></script>
+  <script type="module" src="/consulting/app/app.js?v=27"></script>
 </body>
 </html>
