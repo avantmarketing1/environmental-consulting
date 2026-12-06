@@ -1433,6 +1433,150 @@ export function computePinMapViewport(inp, spatial, options = {}) {
   };
 }
 
+const WASTEWATER_FEATURE_TYPES = new Set([
+  "septic_tank",
+  "awts",
+  "composting_toilet",
+  "grease_arrestor",
+  "reed_bed",
+  "distribution_box",
+  "pump_well",
+  "eta_bed",
+  "reserve_laa",
+]);
+
+/**
+ * Computes a tight zoomed Web Mercator viewport (~45–90 m span, ~1:250–1:450 scale) centered on the
+ * primary wastewater treatment & disposal cluster for Drawing 3 (OSSM-GIS-03 Wastewater Detail Plan).
+ * When a rural property has multiple spatially separated systems, automatically frames the richest
+ * wastewater cluster so every reed bed cell, parallel ETA trench, and catch drain renders legibly to scale.
+ */
+export function computeWastewaterDetailViewport(inp, spatial, options = {}) {
+  const mapX = options.mapX ?? 24;
+  const mapY = options.mapY ?? 44;
+  const mapW = options.mapW ?? 582;
+  const mapH = options.mapH ?? 408;
+  const allPins = extractValidPins(inp);
+  const wwPins = allPins.filter((p) => WASTEWATER_FEATURE_TYPES.has(p.pin.feature_type));
+  if (!wwPins.length) return null;
+
+  const refLat = wwPins[0].lat;
+  const mPerDegLat = 111132;
+  const mPerDegLon = 111320 * Math.cos((refLat * Math.PI) / 180);
+  const distM = (a, b) => Math.hypot((a.lon - b.lon) * mPerDegLon, (a.lat - b.lat) * mPerDegLat);
+
+  // BFS cluster wastewater components within 68 m of each other
+  const visited = new Set();
+  const clusters = [];
+  for (let i = 0; i < wwPins.length; i++) {
+    if (visited.has(i)) continue;
+    const queue = [i];
+    visited.add(i);
+    const group = [];
+    while (queue.length) {
+      const idx = queue.shift();
+      group.push(wwPins[idx]);
+      for (let j = 0; j < wwPins.length; j++) {
+        if (!visited.has(j) && distM(wwPins[idx], wwPins[j]) <= 68) {
+          visited.add(j);
+          queue.push(j);
+        }
+      }
+    }
+    clusters.push(group);
+  }
+
+  // Pick richest wastewater cluster (prioritize reed bed + ETA + count)
+  const scoreCluster = (g) => {
+    const types = new Set(g.map((x) => x.pin.feature_type));
+    return (
+      g.length * 10 +
+      (types.has("reed_bed") ? 18 : 0) +
+      (types.has("eta_bed") ? 12 : 0) +
+      (types.has("septic_tank") || types.has("awts") ? 8 : 0)
+    );
+  };
+  clusters.sort((a, b) => scoreCluster(b) - scoreCluster(a));
+  const focusCluster = clusters[0];
+
+  let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
+  for (const p of focusCluster) {
+    if (p.lon < minLon) minLon = p.lon;
+    if (p.lon > maxLon) maxLon = p.lon;
+    if (p.lat < minLat) minLat = p.lat;
+    if (p.lat > maxLat) maxLat = p.lat;
+  }
+
+  const midLat = (minLat + maxLat) / 2;
+  const midLon = (minLon + maxLon) / 2;
+  const rawSpanLonM = (maxLon - minLon) * mPerDegLon;
+  const rawSpanLatM = (maxLat - minLat) * mPerDegLat;
+  const padM = Math.max(20, Math.max(rawSpanLonM, rawSpanLatM) * 0.36);
+  let targetWM = Math.max(54, rawSpanLonM + padM * 2);
+  let targetHM = Math.max(38, rawSpanLatM + padM * 2);
+
+  const aspect = mapW / mapH;
+  if (targetWM / targetHM < aspect) targetWM = targetHM * aspect;
+  else targetHM = targetWM / aspect;
+
+  const halfLon = targetWM / 2 / mPerDegLon;
+  const halfLat = targetHM / 2 / mPerDegLat;
+  const viewMinLon = midLon - halfLon;
+  const viewMaxLon = midLon + halfLon;
+  const viewMinLat = midLat - halfLat;
+  const viewMaxLat = midLat + halfLat;
+
+  const mercMinX = lonToMercX(viewMinLon);
+  const mercMaxX = lonToMercX(viewMaxLon);
+  const mercMinY = latToMercY(viewMaxLat);
+  const mercMaxY = latToMercY(viewMinLat);
+  const mercSpanX = Math.max(1e-12, mercMaxX - mercMinX);
+  const mercSpanY = Math.max(1e-12, mercMaxY - mercMinY);
+
+  const worldPxNeeded = (mapW * 1.4) / mercSpanX;
+  const idealZoom = Math.max(16, Math.min(19, Math.round(Math.log2(worldPxNeeded / 256))));
+  const scalePxPerM = mapW / targetWM;
+
+  const proj = (lon, lat) => [
+    mapX + ((lonToMercX(lon) - mercMinX) / mercSpanX) * mapW,
+    mapY + ((latToMercY(lat) - mercMinY) / mercSpanY) * mapH,
+  ];
+
+  // Include all pins falling within (or near) the zoomed wastewater window
+  const visiblePins = allPins.filter(
+    (p) =>
+      p.lon >= viewMinLon - halfLon * 0.15 &&
+      p.lon <= viewMaxLon + halfLon * 0.15 &&
+      p.lat >= viewMinLat - halfLat * 0.15 &&
+      p.lat <= viewMaxLat + halfLat * 0.15,
+  );
+
+  return {
+    pins: visiblePins,
+    focusCluster,
+    clusterCount: clusters.length,
+    midLat,
+    midLon,
+    viewMinLon: mercXToLon(mercMinX),
+    viewMaxLon: mercXToLon(mercMaxX),
+    viewMinLat: mercYToLat(mercMaxY),
+    viewMaxLat: mercYToLat(mercMinY),
+    mercMinX,
+    mercMaxX,
+    mercMinY,
+    mercMaxY,
+    targetWM,
+    targetHM,
+    scalePxPerM,
+    zoom: idealZoom,
+    mapX,
+    mapY,
+    mapW,
+    mapH,
+    proj,
+  };
+}
+
 /**
  * Computes exact Web Mercator viewport for Drawing 1 (Whole-Parcel Site Location Map) so SIX Maps aerial tiles align 0 px error.
  */
@@ -1786,28 +1930,148 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
   </svg>`;
 }
 
-/** 6b. Zoomed Exact-GPS Infrastructure & Site Features Map (Drawing 2 — Zero Pin Labels, Dedicated Side Legend, Vector or Aerial Backdrop) */
-export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
+/** Point-to-segment orthogonal distance in local meters (fixes polygon-vertex-only setback error). */
+function closestPointOnSegments(lon, lat, coordLists, mPerDegLon, mPerDegLat) {
+  let best = null;
+  for (const pts of coordLists) {
+    if (!pts || pts.length < 2) continue;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x1, y1] = pts[i];
+      const [x2, y2] = pts[i + 1];
+      const ax = (x1 - lon) * mPerDegLon;
+      const ay = (y1 - lat) * mPerDegLat;
+      const bx = (x2 - lon) * mPerDegLon;
+      const by = (y2 - lat) * mPerDegLat;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 > 1e-9 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+      const cx = ax + t * dx;
+      const cy = ay + t * dy;
+      const dM = Math.hypot(cx, cy);
+      if (!best || dM < best.dM) {
+        best = {
+          lon: x1 + t * (x2 - x1),
+          lat: y1 + t * (y2 - y1),
+          dM,
+        };
+      }
+    }
+  }
+  return best;
+}
+
+/** Local-cluster sanitary pipework builder (prevents cross-property pipe chains when multiple systems exist). */
+function buildLocalSanitaryPipes(pinNodes, mPerDegLon, mPerDegLat) {
+  const distM = (a, b) => Math.hypot((a.lon - b.lon) * mPerDegLon, (a.lat - b.lat) * mPerDegLat);
+  const nearestOf = (from, allowedTypes, maxDistM, excludeSet = null) => {
+    let best = null;
+    let bestD = Infinity;
+    for (const cand of pinNodes) {
+      if (cand === from) continue;
+      if (excludeSet && excludeSet.has(cand)) continue;
+      if (!allowedTypes.includes(cand.pin.feature_type)) continue;
+      const d = distM(from, cand);
+      if (d <= maxDistM && d < bestD) {
+        best = cand;
+        bestD = d;
+      }
+    }
+    return best;
+  };
+
+  const edges = [];
+  const edgeKeys = new Set();
+  const addEdge = (a, b, kind = "effluent") => {
+    if (!a || !b || a === b) return;
+    const k = `${Math.round(a.px)},${Math.round(a.py)}->${Math.round(b.px)},${Math.round(b.py)}`;
+    const kRev = `${Math.round(b.px)},${Math.round(b.py)}->${Math.round(a.px)},${Math.round(a.py)}`;
+    if (edgeKeys.has(k) || edgeKeys.has(kRev)) return;
+    edgeKeys.add(k);
+    edges.push({ a, b, kind });
+  };
+
+  const sources = pinNodes.filter((n) =>
+    ["dwelling", "secondary_dwelling", "tourist_cabin", "commercial_kitchen"].includes(n.pin.feature_type),
+  );
+  for (const src of sources) {
+    const ga = nearestOf(src, ["grease_arrestor"], 25);
+    if (ga) {
+      addEdge(src, ga, "sewer");
+      continue;
+    }
+    const tank = nearestOf(src, ["septic_tank", "awts"], 68);
+    if (tank) addEdge(src, tank, "sewer");
+  }
+
+  for (const ga of pinNodes.filter((n) => n.pin.feature_type === "grease_arrestor")) {
+    const tank = nearestOf(ga, ["septic_tank", "awts"], 40);
+    if (tank) addEdge(ga, tank, "sewer");
+  }
+
+  const reedBeds = pinNodes.filter((n) => n.pin.feature_type === "reed_bed");
+  const chainedReedBeds = new Set();
+  for (const tank of pinNodes.filter((n) => ["septic_tank", "awts"].includes(n.pin.feature_type))) {
+    const rb = nearestOf(tank, ["reed_bed"], 55);
+    if (rb) {
+      addEdge(tank, rb, "effluent");
+      const rb2 = nearestOf(rb, ["reed_bed"], 18, new Set([rb]));
+      if (rb2 && !chainedReedBeds.has(rb2)) {
+        addEdge(rb, rb2, "effluent");
+        chainedReedBeds.add(rb);
+        const downstream = nearestOf(rb2, ["distribution_box", "pump_well"], 45) || nearestOf(rb2, ["eta_bed"], 60);
+        if (downstream) addEdge(rb2, downstream, "effluent");
+      } else {
+        const downstream = nearestOf(rb, ["distribution_box", "pump_well"], 45) || nearestOf(rb, ["eta_bed"], 60);
+        if (downstream) addEdge(rb, downstream, "effluent");
+      }
+    } else {
+      const db = nearestOf(tank, ["distribution_box", "pump_well"], 50);
+      if (db) {
+        addEdge(tank, db, "effluent");
+      } else {
+        const laa = nearestOf(tank, ["eta_bed"], 65);
+        if (laa) addEdge(tank, laa, "effluent");
+      }
+    }
+  }
+
+  for (const rb of reedBeds) {
+    if (chainedReedBeds.has(rb)) continue;
+    const hasOut = edges.some((e) => e.a === rb);
+    if (!hasOut) {
+      const downstream = nearestOf(rb, ["distribution_box", "pump_well"], 45) || nearestOf(rb, ["eta_bed"], 60);
+      if (downstream) addEdge(rb, downstream, "effluent");
+    }
+  }
+
+  for (const junc of pinNodes.filter((n) => ["distribution_box", "pump_well"].includes(n.pin.feature_type))) {
+    const laa = nearestOf(junc, ["eta_bed"], 65);
+    if (laa) addEdge(junc, laa, "effluent");
+  }
+
+  return edges;
+}
+
+/** Shared core CAD engineering plan renderer for both OSSM-GIS-02 (Site Layout) and OSSM-GIS-03 (Zoomed Wastewater Detail). */
+function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
   const drawingCode = options.drawingCode || "OSSM-GIS-02";
   const submissionLabel = options.submissionLabel || "S68 SUBMISSION";
+  const isZoomedDetail = Boolean(options.isZoomedDetail);
   const W = 820, H = 560;
   const mapX = 24, mapY = 44, mapW = 582, mapH = 408;
   const legX = 616, legY = 44, legW = 180, legH = 408;
 
-  const vp = computePinMapViewport(inp, spatial, { mapX, mapY, mapW, mapH });
-  if (!vp) {
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="background:#f8fafc; border:1px solid #cbd5e1; font-family:Inter,sans-serif;">
-      <text x="${W / 2}" y="${H / 2 - 10}" text-anchor="middle" font-size="13.5" font-weight="800" fill="#143628">
-        INFRASTRUCTURE &amp; GPS FEATURE PLAN (${esc(drawingCode)})
-      </text>
-      <text x="${W / 2}" y="${H / 2 + 16}" text-anchor="middle" font-size="10.5" fill="#52635c">
-        Place one or more GPS pins on the Interactive Map Studio to generate this site features plan.
-      </text>
-    </svg>`;
-  }
-
   const isAerial = options.backdropMode === "aerial" && Boolean(options.aerialDataUrl);
-  const { proj, scalePxPerM: scale } = vp;
+  const { proj, scalePxPerM: scale, midLat } = vp;
+  const mPerDegLat = 111132;
+  const mPerDegLon = 111320 * Math.cos((midLat * Math.PI) / 180);
+  const model = options.model || null;
+  const clipId = isZoomedDetail ? "wwDetailClip" : "pinDetailClip";
+  const hatchEtaId = isZoomedDetail ? "cadEtaHatchD" : "cadEtaHatch";
+  const hatchResId = isZoomedDetail ? "cadResHatchD" : "cadResHatch";
+  const hatchRbId = isZoomedDetail ? "cadRbHatchD" : "cadRbHatch";
+  const hatchIrrigId = isZoomedDetail ? "cadIrrigHatchD" : "cadIrrigHatch";
 
   const coordsOf = (geom) => {
     if (!geom) return [];
@@ -1857,14 +2121,14 @@ export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
 
   // Adjoining parcels, contours, watercourses & subject parcel boundary
   let nbSvg = "", contSvg = "", wcBuf100Svg = "", wcBufSvg = "", wcLineSvg = "", subjSvg = "";
+  const pinPixels = vp.pins.map((item) => proj(item.lon, item.lat));
   if (spatial) {
     for (const nf of spatial.neighbour_parcels_geojson || []) {
       const rings = coordsOf(nf.geometry);
       if (rings.length) {
-        nbSvg += `<path d="${polyPath(rings)}" fill="${isAerial ? "none" : "#ffffff"}" stroke="${isAerial ? "rgba(255,255,255,0.55)" : "#cbd5e1"}" stroke-width="1" />`;
+        nbSvg += `<path d="${polyPath(rings)}" fill="${isAerial ? "none" : "#ffffff"}" stroke="${isAerial ? "rgba(255,255,255,0.52)" : "#cbd5e1"}" stroke-width="0.95" />`;
       }
     }
-    const pinPixels = vp.pins.map((item) => proj(item.lon, item.lat));
     const placedDetailElevs = [];
     for (const cf of spatial.contours_geojson || []) {
       const lines = coordsOf(cf.geometry);
@@ -1872,24 +2136,24 @@ export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
       const elev = Number(cf.properties?.elevation);
       const isIndex = Number.isFinite(elev) && elev % 50 === 0;
       const strokeCol = isAerial
-        ? (isIndex ? "rgba(253,230,138,0.82)" : "rgba(253,230,138,0.48)")
+        ? (isIndex ? "rgba(253,230,138,0.82)" : "rgba(253,230,138,0.44)")
         : (isIndex ? "#a68a64" : "#cbb89d");
-      contSvg += `<path d="${linePath(lines)}" fill="none" stroke="${strokeCol}" stroke-width="${isIndex ? "1.35" : "0.85"}" />`;
+      contSvg += `<path d="${linePath(lines)}" fill="none" stroke="${strokeCol}" stroke-width="${isIndex ? "1.3" : "0.8"}" />`;
       if (Number.isFinite(elev)) {
         for (const line of lines) {
           if (line.length < 2) continue;
           const midPt = line[Math.floor(line.length / 2)];
           const [ex, ey] = proj(midPt[0], midPt[1]);
           if (
-            ex > mapX + 24 &&
-            ex < mapX + mapW - 24 &&
+            ex > mapX + 26 &&
+            ex < mapX + mapW - 26 &&
             ey > mapY + 20 &&
             ey < mapY + mapH - 42 &&
-            placedDetailElevs.every(([px, py]) => Math.hypot(ex - px, ey - py) > 58) &&
-            pinPixels.every(([ppx, ppy]) => Math.hypot(ex - ppx, ey - ppy) > 26)
+            placedDetailElevs.every(([px, py]) => Math.hypot(ex - px, ey - py) > 64) &&
+            pinPixels.every(([ppx, ppy]) => Math.hypot(ex - ppx, ey - ppy) > 30)
           ) {
             placedDetailElevs.push([ex, ey]);
-            contSvg += `<text x="${ex.toFixed(1)}" y="${ey.toFixed(1)}" text-anchor="middle" font-size="7.2" font-weight="700" fill="${isAerial ? "#fef08a" : "#7c5d3b"}" stroke="${isAerial ? "rgba(15,23,42,0.82)" : "#ffffff"}" stroke-width="2.4" paint-order="stroke">${Math.round(elev)}m</text>`;
+            contSvg += `<text x="${ex.toFixed(1)}" y="${ey.toFixed(1)}" text-anchor="middle" font-size="7.1" font-weight="700" fill="${isAerial ? "#fef08a" : "#7c5d3b"}" stroke="${isAerial ? "rgba(15,23,42,0.82)" : "#ffffff"}" stroke-width="2.4" paint-order="stroke">${Math.round(elev)}m</text>`;
             break;
           }
         }
@@ -1898,7 +2162,7 @@ export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
     if (spatial.parcel_geojson?.geometry) {
       const subjRings = coordsOf(spatial.parcel_geojson.geometry);
       if (subjRings.length) {
-        subjSvg = `<path d="${polyPath(subjRings)}" fill="${isAerial ? "rgba(250,204,21,0.08)" : "rgba(254,202,202,0.22)"}" stroke="${isAerial ? "#facc15" : "#991b1b"}" stroke-width="2.4" stroke-dasharray="7,3" />`;
+        subjSvg = `<path d="${polyPath(subjRings)}" fill="${isAerial ? "rgba(250,204,21,0.06)" : "rgba(254,202,202,0.18)"}" stroke="${isAerial ? "#facc15" : "#991b1b"}" stroke-width="2.3" stroke-dasharray="7,3" />`;
       }
     }
     const buf40Px = Math.max(4, Math.min(260, 80 * scale));
@@ -1907,215 +2171,532 @@ export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
       const lines = coordsOf(wf.geometry);
       if (!lines.length) continue;
       const d = linePath(lines);
-      wcBuf100Svg += `<path d="${d}" fill="none" stroke="#93c5fd" stroke-width="${buf100Px.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" opacity="${isAerial ? "0.14" : "0.18"}" />`;
-      wcBufSvg += `<path d="${d}" fill="none" stroke="#38bdf8" stroke-width="${buf40Px.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" opacity="${isAerial ? "0.22" : "0.28"}" />`;
-      wcLineSvg += `<path d="${d}" fill="none" stroke="${isAerial ? "#38bdf8" : "#1d4ed8"}" stroke-width="2.2" stroke-linecap="round" />`;
+      wcBuf100Svg += `<path d="${d}" fill="none" stroke="#93c5fd" stroke-width="${buf100Px.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" opacity="${isAerial ? "0.13" : "0.18"}" />`;
+      wcBufSvg += `<path d="${d}" fill="none" stroke="#38bdf8" stroke-width="${buf40Px.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" opacity="${isAerial ? "0.20" : "0.26"}" />`;
+      wcLineSvg += `<path d="${d}" fill="none" stroke="${isAerial ? "#38bdf8" : "#1d4ed8"}" stroke-width="2.1" stroke-linecap="round" />`;
     }
   }
 
-  // Scaled true-size footprints (individual ETA beds + individual wetland cells + upslope catch drain + connecting pipes + setback callouts)
-  const model = options.model || null;
-  let footprintsSvg = "";
+  // Build projected feature nodes
+  const pinNodes = vp.pins.map((item) => {
+    const [px, py] = proj(item.lon, item.lat);
+    return { ...item, px, py };
+  });
+
+  // Smart cell division when user placed multiple reed_bed pins in one cluster
+  const reedBedNodes = pinNodes.filter((n) => n.pin.feature_type === "reed_bed");
+  const totalModelRb = Math.max(1, Number(model?.recommended_reed_bed_count || 1));
+  const isEtaLaa = (inp?.land_application_type || "eta_beds") === "eta_beds";
+
+  let cadLineworkSvg = "";
   let pipeRunsSvg = "";
   let setbackLinesSvg = "";
-  let pinsSvg = "";
-  let hasFootprints = false;
-  const typeCounts = new Map();
-  const pinPixelsByType = new Map();
+  let cadAnnotationsSvg = "";
+  const presentCategories = new Set();
 
-  for (const item of vp.pins) {
-    const { pin, spec, lon, lat } = item;
-    const [px, py] = proj(lon, lat);
-    typeCounts.set(pin.feature_type, (typeCounts.get(pin.feature_type) || 0) + 1);
-    if (!pinPixelsByType.has(pin.feature_type)) pinPixelsByType.set(pin.feature_type, { px, py, lon, lat, pin });
-
+  // 1. Render TO-SCALE CAD LINE DRAWINGS for every feature (ZERO circular cartoon pins!)
+  for (const node of pinNodes) {
+    const { pin, px, py } = node;
+    const ft = pin.feature_type;
     const rot = Number(pin.rotation_deg || 0);
-    const isEtaLaa = (inp?.land_application_type || "eta_beds") === "eta_beds";
+    presentCategories.add(ft);
 
-    if ((pin.feature_type === "eta_bed" || pin.feature_type === "reserve_laa") && model && isEtaLaa) {
-      // Draw INDIVIDUAL parallel scaled ETA beds (matching Greg Alderson Exhibit No. 2!)
-      const tr = model.trench_layout || {};
-      const nBeds = Math.max(1, Number(tr.number_of_trenches || 1));
-      const bLen = Number(pin.length_m || tr.trench_length_m || 12);
-      const bWid = Number(tr.trench_width_m || 2.0);
-      const bSep = Number(tr.trench_separation_m || 2.0);
-      const envW = nBeds * bWid + (nBeds - 1) * bSep;
-      const bedPxL = Math.max(8, bLen * scale);
-      const bedPxW = Math.max(4, bWid * scale);
-      const sepPx = Math.max(2, bSep * scale);
-      const envPxW = nBeds * bedPxW + (nBeds - 1) * sepPx;
-      const isRes = pin.feature_type === "reserve_laa";
-      const fillCol = isRes ? (isAerial ? "rgba(250,204,21,0.22)" : "rgba(15,118,110,0.18)") : (isAerial ? "rgba(220,38,38,0.45)" : "rgba(29,78,216,0.24)");
-      const strokeCol = isRes ? (isAerial ? "#fde047" : "#0f766e") : (isAerial ? "#ffedd5" : "#dc2626");
-      const dash = isRes ? ' stroke-dasharray="4,3"' : "";
-      hasFootprints = true;
+    if (ft === "eta_bed" || ft === "reserve_laa") {
+      const isRes = ft === "reserve_laa";
+      const tr = model?.trench_layout || {};
+      if (isEtaLaa) {
+        const nBeds = Math.max(1, Number(tr.number_of_trenches || 2));
+        const bLenM = Number(pin.length_m || tr.trench_length_m || 12);
+        const bWidM = Number(tr.trench_width_m || 2.0);
+        const bSepM = Number(tr.trench_separation_m || 2.0);
+        const bedPxL = Math.max(14, bLenM * scale);
+        const bedPxW = Math.max(4.5, bWidM * scale);
+        const sepPx = Math.max(2.5, bSepM * scale);
+        const envPxW = nBeds * bedPxW + (nBeds - 1) * sepPx;
+        const borderCol = isRes ? (isAerial ? "#fde047" : "#b45309") : (isAerial ? "#fecaca" : "#b91c1c");
+        const outerCol = isRes ? "#f59e0b" : "#ef4444";
+        const hatchUrl = isRes ? `url(#${hatchResId})` : `url(#${hatchEtaId})`;
+        const dashAttr = isRes ? ' stroke-dasharray="5,3"' : "";
 
-      let groupInner = "";
-      for (let b = 0; b < nBeds; b++) {
-        const by = py - envPxW / 2 + b * (bedPxW + sepPx);
-        groupInner += `<rect x="${(px - bedPxL / 2).toFixed(1)}" y="${by.toFixed(1)}" width="${bedPxL.toFixed(1)}" height="${bedPxW.toFixed(1)}" fill="${fillCol}" stroke="${strokeCol}" stroke-width="${isAerial ? "1.8" : "1.5"}"${dash} />`;
-        // Center slotted distribution pipe line inside primary beds
+        let inner = "";
+        inner += `<rect x="${(px - bedPxL / 2 - 2.5).toFixed(1)}" y="${(py - envPxW / 2 - 2.5).toFixed(1)}" width="${(bedPxL + 5).toFixed(1)}" height="${(envPxW + 5).toFixed(1)}" fill="none" stroke="${outerCol}" stroke-width="0.9" stroke-dasharray="3,2" opacity="0.75" />`;
+        for (let b = 0; b < nBeds; b++) {
+          const by = py - envPxW / 2 + b * (bedPxW + sepPx);
+          inner += `<rect x="${(px - bedPxL / 2).toFixed(1)}" y="${by.toFixed(1)}" width="${bedPxL.toFixed(1)}" height="${bedPxW.toFixed(1)}" fill="${hatchUrl}" stroke="${borderCol}" stroke-width="${isZoomedDetail ? "1.8" : "1.4"}"${dashAttr} />`;
+          if (!isRes) {
+            inner += `<line x1="${(px - bedPxL / 2 + 2).toFixed(1)}" y1="${(by + bedPxW / 2).toFixed(1)}" x2="${(px + bedPxL / 2 - 2).toFixed(1)}" y2="${(by + bedPxW / 2).toFixed(1)}" stroke="${isAerial ? "#fef08a" : "#991b1b"}" stroke-width="${isZoomedDetail ? "1.3" : "0.95"}" stroke-dasharray="3,2" />`;
+          }
+        }
         if (!isRes) {
-          groupInner += `<line x1="${(px - bedPxL / 2 + 2).toFixed(1)}" y1="${(by + bedPxW / 2).toFixed(1)}" x2="${(px + bedPxL / 2 - 2).toFixed(1)}" y2="${(by + bedPxW / 2).toFixed(1)}" stroke="${isAerial ? "#fef08a" : "#dc2626"}" stroke-width="1.1" stroke-dasharray="3,2" />`;
+          if (nBeds > 1) {
+            const firstMidY = py - envPxW / 2 + bedPxW / 2;
+            const lastMidY = py + envPxW / 2 - bedPxW / 2;
+            const hdrX = px - bedPxL / 2 - 3.5;
+            inner += `<line x1="${hdrX.toFixed(1)}" y1="${firstMidY.toFixed(1)}" x2="${hdrX.toFixed(1)}" y2="${lastMidY.toFixed(1)}" stroke="#fb923c" stroke-width="2.0" />`;
+            for (let b = 0; b < nBeds; b++) {
+              const byMid = py - envPxW / 2 + b * (bedPxW + sepPx) + bedPxW / 2;
+              inner += `<line x1="${hdrX.toFixed(1)}" y1="${byMid.toFixed(1)}" x2="${(px - bedPxL / 2).toFixed(1)}" y2="${byMid.toFixed(1)}" stroke="#fb923c" stroke-width="1.5" />`;
+            }
+          }
+          const swaleY = py - envPxW / 2 - Math.max(7, 2.2 * scale);
+          const swaleX1 = px - bedPxL / 2 - Math.max(8, 2.5 * scale);
+          const swaleX2 = px + bedPxL / 2 + Math.max(8, 2.5 * scale);
+          inner += `<line x1="${swaleX1.toFixed(1)}" y1="${swaleY.toFixed(1)}" x2="${swaleX2.toFixed(1)}" y2="${swaleY.toFixed(1)}" stroke="rgba(15,23,42,0.75)" stroke-width="3.6" />`;
+          inner += `<line x1="${swaleX1.toFixed(1)}" y1="${swaleY.toFixed(1)}" x2="${swaleX2.toFixed(1)}" y2="${swaleY.toFixed(1)}" stroke="#38bdf8" stroke-width="1.9" stroke-dasharray="6,3" />`;
+          if (isZoomedDetail) {
+            const dimY = py + envPxW / 2 + 12;
+            inner += `
+              <line x1="${(px - bedPxL / 2).toFixed(1)}" y1="${dimY.toFixed(1)}" x2="${(px + bedPxL / 2).toFixed(1)}" y2="${dimY.toFixed(1)}" stroke="${isAerial ? "#ffffff" : "#0f172a"}" stroke-width="1.2" />
+              <line x1="${(px - bedPxL / 2).toFixed(1)}" y1="${(dimY - 4).toFixed(1)}" x2="${(px - bedPxL / 2).toFixed(1)}" y2="${(dimY + 4).toFixed(1)}" stroke="${isAerial ? "#ffffff" : "#0f172a"}" stroke-width="1.2" />
+              <line x1="${(px + bedPxL / 2).toFixed(1)}" y1="${(dimY - 4).toFixed(1)}" x2="${(px + bedPxL / 2).toFixed(1)}" y2="${(dimY + 4).toFixed(1)}" stroke="${isAerial ? "#ffffff" : "#0f172a"}" stroke-width="1.2" />
+              <text x="${px.toFixed(1)}" y="${(dimY + 10).toFixed(1)}" text-anchor="middle" font-size="7.1" font-weight="800" fill="${isAerial ? "#ffffff" : "#0f172a"}" stroke="${isAerial ? "rgba(15,23,42,0.9)" : "#ffffff"}" stroke-width="2.6" paint-order="stroke">${nBeds} × ${bLenM.toFixed(1)} m × ${bWidM.toFixed(1)} m ETA BEDS (${bSepM.toFixed(1)} m SEP.)</text>
+              <text x="${px.toFixed(1)}" y="${(swaleY - 4).toFixed(1)}" text-anchor="middle" font-size="6.5" font-weight="800" fill="${isAerial ? "#7dd3fc" : "#0369a1"}" stroke="${isAerial ? "rgba(15,23,42,0.9)" : "#ffffff"}" stroke-width="2.4" paint-order="stroke">UPSLOPE CATCH DRAIN</text>
+            `;
+          }
+        } else if (isZoomedDetail) {
+          inner += `<text x="${px.toFixed(1)}" y="${(py + envPxW / 2 + 11).toFixed(1)}" text-anchor="middle" font-size="7.0" font-weight="800" fill="#fde047" stroke="rgba(15,23,42,0.9)" stroke-width="2.4" paint-order="stroke">100% RESERVE LAA (${nBeds} × ${bLenM.toFixed(1)} m × ${bWidM.toFixed(1)} m)</text>`;
         }
+        cadLineworkSvg += `<g transform="rotate(${rot.toFixed(1)} ${px.toFixed(1)} ${py.toFixed(1)})">${inner}</g>`;
+        node.footRadiusPx = Math.max(bedPxL, envPxW) / 2;
+      } else {
+        const areaM2 = Number(model?.recommended_laa_m2 || 200);
+        const lM = Number(pin.length_m || Math.sqrt(areaM2 * 1.8));
+        const wM = Number(pin.width_m || areaM2 / Math.max(4, lM));
+        const fw = Math.max(16, lM * scale);
+        const fh = Math.max(10, wM * scale);
+        const strokeCol = isRes ? "#fde047" : "#e879f9";
+        const fillUrl = isRes ? `url(#${hatchResId})` : `url(#${hatchIrrigId})`;
+        let inner = `<rect x="${(px - fw / 2).toFixed(1)}" y="${(py - fh / 2).toFixed(1)}" width="${fw.toFixed(1)}" height="${fh.toFixed(1)}" fill="${fillUrl}" stroke="${strokeCol}" stroke-width="1.8" stroke-dasharray="${isRes ? "5,3" : "none"}" />`;
+        if (!isRes) {
+          const swaleY = py - fh / 2 - Math.max(6, 2.0 * scale);
+          inner += `<line x1="${(px - fw / 2 - 6).toFixed(1)}" y1="${swaleY.toFixed(1)}" x2="${(px + fw / 2 + 6).toFixed(1)}" y2="${swaleY.toFixed(1)}" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="6,3" />`;
+          if (isZoomedDetail) {
+            inner += `<text x="${px.toFixed(1)}" y="${(py + fh / 2 + 11).toFixed(1)}" text-anchor="middle" font-size="7.4" font-weight="800" fill="#f5d0fe" stroke="rgba(15,23,42,0.9)" stroke-width="2.5" paint-order="stroke">IRRIGATION LAA: ${Math.round(areaM2)} m² (${lM.toFixed(1)} m × ${wM.toFixed(1)} m)</text>`;
+          }
+        }
+        cadLineworkSvg += `<g transform="rotate(${rot.toFixed(1)} ${px.toFixed(1)} ${py.toFixed(1)})">${inner}</g>`;
+        node.footRadiusPx = Math.max(fw, fh) / 2;
       }
-      // Upslope catch drain line above Primary ETA envelope
-      if (!isRes) {
-        const swaleY = py - envPxW / 2 - Math.max(6, 2.0 * scale);
-        groupInner += `<line x1="${(px - bedPxL / 2 - 8).toFixed(1)}" y1="${swaleY.toFixed(1)}" x2="${(px + bedPxL / 2 + 8).toFixed(1)}" y2="${swaleY.toFixed(1)}" stroke="#38bdf8" stroke-width="2.0" stroke-dasharray="6,3" />`;
-      }
-      footprintsSvg += `<g transform="rotate(${rot.toFixed(1)} ${px.toFixed(1)} ${py.toFixed(1)})">${groupInner}</g>`;
-    } else if (pin.feature_type === "reed_bed" && model && (model.recommended_reed_bed_count || 0) > 0) {
-      // Draw INDIVIDUAL scaled wetland cells in series (e.g. 4x Graham's 3.0x2.4m!)
+    } else if (ft === "reed_bed") {
       const d = resolveReedBedDims(model, inp);
-      const nRb = Math.max(1, Number(model.recommended_reed_bed_count || 1));
-      const cL = Math.max(5, Number(d.length_m || 3.0) * scale);
-      const cW = Math.max(4, Number(d.width_m || 2.0) * scale);
-      const cGap = Math.max(1.5, 0.45 * scale);
-      const totL = nRb * cL + (nRb - 1) * cGap;
-      hasFootprints = true;
+      const localNeighbors = reedBedNodes.filter(
+        (other) => other !== node && Math.hypot((other.lon - node.lon) * mPerDegLon, (other.lat - node.lat) * mPerDegLat) <= 25,
+      ).length;
+      const nCells = Math.max(1, Math.round(totalModelRb / (localNeighbors + 1)));
+      const cLenM = Number(d.length_m || 3.0);
+      const cWidM = Number(d.width_m || 2.4);
+      const cL = Math.max(isZoomedDetail ? 12 : 7, cLenM * scale);
+      const cW = Math.max(isZoomedDetail ? 9 : 5.5, cWidM * scale);
+      const cGap = Math.max(2, 0.45 * scale);
+      const totL = nCells * cL + (nCells - 1) * cGap;
       let cellsInner = "";
-      for (let c = 0; c < nRb; c++) {
+      for (let c = 0; c < nCells; c++) {
         const cxCell = px - totL / 2 + c * (cL + cGap);
-        cellsInner += `<rect x="${cxCell.toFixed(1)}" y="${(py - cW / 2).toFixed(1)}" width="${cL.toFixed(1)}" height="${cW.toFixed(1)}" fill="${isAerial ? "rgba(34,197,94,0.48)" : "rgba(21,128,61,0.28)"}" stroke="${isAerial ? "#ffffff" : "#14532d"}" stroke-width="1.6" />`;
-      }
-      footprintsSvg += `<g transform="rotate(${rot.toFixed(1)} ${px.toFixed(1)} ${py.toFixed(1)})">${cellsInner}</g>`;
-    } else {
-      // True-to-scale footprint rectangle beneath irrigation zone or tanks
-      let lM = pin.length_m ? Number(pin.length_m) : 0;
-      let wM = pin.width_m ? Number(pin.width_m) : 0;
-      if ((!lM || !wM) && model) {
-        const tr = model.trench_layout || {};
-        if (pin.feature_type === "eta_bed" || pin.feature_type === "reserve_laa") {
-          lM = Number(tr.trench_length_m || 0);
-          wM = Number(tr.trench_width_m || 0);
-        } else if (pin.feature_type === "septic_tank" || pin.feature_type === "awts") {
-          lM = 2.6;
-          wM = 1.8;
-        } else if (pin.feature_type === "grease_arrestor") {
-          lM = 1.8;
-          wM = 1.2;
+        cellsInner += `<rect x="${cxCell.toFixed(1)}" y="${(py - cW / 2).toFixed(1)}" width="${cL.toFixed(1)}" height="${cW.toFixed(1)}" fill="url(#${hatchRbId})" stroke="${isAerial ? "#86efac" : "#14532d"}" stroke-width="${isZoomedDetail ? "1.8" : "1.4"}" />`;
+        if (cL >= 10) {
+          cellsInner += `<line x1="${(cxCell + cL * 0.18).toFixed(1)}" y1="${(py - cW / 2 + 1).toFixed(1)}" x2="${(cxCell + cL * 0.18).toFixed(1)}" y2="${(py + cW / 2 - 1).toFixed(1)}" stroke="${isAerial ? "#dcfce7" : "#166534"}" stroke-width="0.8" stroke-dasharray="2,1" />`;
+          cellsInner += `<line x1="${(cxCell + cL * 0.82).toFixed(1)}" y1="${(py - cW / 2 + 1).toFixed(1)}" x2="${(cxCell + cL * 0.82).toFixed(1)}" y2="${(py + cW / 2 - 1).toFixed(1)}" stroke="${isAerial ? "#dcfce7" : "#166534"}" stroke-width="0.8" stroke-dasharray="2,1" />`;
         }
       }
-      const fw = lM * scale;
-      const fh = wM * scale;
-      if (fw >= 6 || fh >= 6) {
-        hasFootprints = true;
-        const dash = pin.feature_type === "reserve_laa" ? ' stroke-dasharray="5,3"' : "";
-        footprintsSvg += `<rect x="${(px - fw / 2).toFixed(1)}" y="${(py - fh / 2).toFixed(1)}" width="${Math.max(5, fw).toFixed(1)}" height="${Math.max(5, fh).toFixed(1)}" rx="2" fill="${spec.color}" fill-opacity="${isAerial ? "0.34" : "0.20"}" stroke="${isAerial ? "#ffffff" : spec.color}" stroke-width="${isAerial ? "2.0" : "1.5"}"${dash} transform="rotate(${rot.toFixed(1)} ${px.toFixed(1)} ${py.toFixed(1)})" />`;
+      const ctrlSz = isZoomedDetail ? 5.5 : 3.5;
+      cellsInner += `<rect x="${(px + totL / 2 + 1.5).toFixed(1)}" y="${(py - ctrlSz / 2).toFixed(1)}" width="${ctrlSz}" height="${ctrlSz}" fill="#fef08a" stroke="#0f172a" stroke-width="0.9" />`;
+      node.detailSpecSuffix = ` (${nCells} × ${cLenM.toFixed(1)}×${cWidM.toFixed(1)}m)`;
+      cadLineworkSvg += `<g transform="rotate(${rot.toFixed(1)} ${px.toFixed(1)} ${py.toFixed(1)})">${cellsInner}</g>`;
+      node.footRadiusPx = Math.max(totL, cW) / 2;
+    } else if (ft === "septic_tank" || ft === "awts" || ft === "composting_toilet") {
+      const rPx = Math.max(isZoomedDetail ? 8.5 : 6.2, 1.25 * scale);
+      const code = ft === "awts" ? "AWTS" : ft === "composting_toilet" ? "CT" : "ST";
+      const fillCol = ft === "awts" ? "rgba(14,165,233,0.72)" : ft === "composting_toilet" ? "rgba(101,163,13,0.75)" : "rgba(180,83,9,0.78)";
+      cadLineworkSvg += `
+        <g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
+          <circle cx="0" cy="0" r="${(rPx + 1.2).toFixed(1)}" fill="rgba(15,23,42,0.72)" />
+          <circle cx="0" cy="0" r="${rPx.toFixed(1)}" fill="${fillCol}" stroke="#ffffff" stroke-width="1.5" />
+          <line x1="${(-rPx * 0.72).toFixed(1)}" y1="0" x2="${(rPx * 0.72).toFixed(1)}" y2="0" stroke="rgba(255,255,255,0.65)" stroke-width="0.9" />
+          <text x="0" y="2.4" text-anchor="middle" font-size="${rPx >= 8 ? "6.2" : "5.2"}" font-weight="900" fill="#ffffff">${code}</text>
+        </g>
+      `;
+      node.footRadiusPx = rPx + 2;
+    } else if (ft === "grease_arrestor" || ft === "distribution_box" || ft === "pump_well") {
+      const sz = Math.max(isZoomedDetail ? 9 : 6.5, 1.3 * scale);
+      const code = ft === "grease_arrestor" ? "GA" : ft === "pump_well" ? "PW" : "DB";
+      const col = ft === "grease_arrestor" ? "#d97706" : "#0284c7";
+      cadLineworkSvg += `
+        <g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
+          <rect x="${(-sz / 2).toFixed(1)}" y="${(-sz / 2).toFixed(1)}" width="${sz.toFixed(1)}" height="${sz.toFixed(1)}" fill="${col}" fill-opacity="0.82" stroke="#ffffff" stroke-width="1.3" />
+          <text x="0" y="2.2" text-anchor="middle" font-size="5.2" font-weight="900" fill="#ffffff">${code}</text>
+        </g>
+      `;
+      node.footRadiusPx = sz / 2 + 2;
+    } else if (ft === "water_tank") {
+      const rPx = Math.max(isZoomedDetail ? 7.5 : 5.2, 1.7 * scale);
+      cadLineworkSvg += `
+        <g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
+          <circle cx="0" cy="0" r="${rPx.toFixed(1)}" fill="rgba(2,132,199,0.55)" stroke="#bae6fd" stroke-width="1.4" />
+          <circle cx="0" cy="0" r="${(rPx * 0.55).toFixed(1)}" fill="none" stroke="#e0f2fe" stroke-width="0.7" />
+        </g>
+      `;
+      node.footRadiusPx = rPx + 2;
+    } else if (ft === "borehole") {
+      const r = 5.2;
+      cadLineworkSvg += `
+        <g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
+          <circle cx="0" cy="0" r="${r}" fill="#ffffff" stroke="#0f172a" stroke-width="1.4" />
+          <path d="M0,0 L0,${-r} A${r},${r} 0 0,1 ${r},0 Z" fill="#0f172a" />
+          <path d="M0,0 L0,${r} A${r},${r} 0 0,1 ${-r},0 Z" fill="#0f172a" />
+        </g>
+      `;
+      node.footRadiusPx = r + 2;
+    } else if (ft === "bore" || ft === "dam") {
+      const r = ft === "dam" ? Math.max(7, 4 * scale) : 5.5;
+      cadLineworkSvg += `
+        <g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
+          <circle cx="0" cy="0" r="${r.toFixed(1)}" fill="rgba(14,165,233,0.35)" stroke="#7dd3fc" stroke-width="1.4" stroke-dasharray="${ft === "dam" ? "4,2" : "none"}" />
+          <circle cx="0" cy="0" r="2.1" fill="#ffffff" />
+        </g>
+      `;
+      node.footRadiusPx = r + 2;
+    } else if (["dwelling", "secondary_dwelling", "tourist_cabin", "farm_shed", "commercial_kitchen"].includes(ft)) {
+      const bHalf = isZoomedDetail ? 7 : 5;
+      cadLineworkSvg += `
+        <g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
+          <rect x="${-bHalf}" y="${-bHalf}" width="${bHalf * 2}" height="${bHalf * 2}" fill="rgba(255,255,255,0.16)" stroke="#ffffff" stroke-width="1.4" stroke-dasharray="3,2" />
+          <circle cx="0" cy="0" r="2.4" fill="#ffffff" stroke="#0f172a" stroke-width="1.0" />
+        </g>
+      `;
+      node.footRadiusPx = bHalf + 2;
+    } else {
+      const r = Math.max(5.5, 3.0 * scale);
+      cadLineworkSvg += `
+        <g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
+          <circle cx="0" cy="0" r="${r.toFixed(1)}" fill="rgba(168,85,247,0.16)" stroke="#e9d5ff" stroke-width="1.2" stroke-dasharray="3,2" />
+          <line x1="-3" y1="0" x2="3" y2="0" stroke="#ffffff" stroke-width="1.1" />
+          <line x1="0" y1="-3" x2="0" y2="3" stroke="#ffffff" stroke-width="1.1" />
+        </g>
+      `;
+      node.footRadiusPx = r + 2;
+    }
+  }
+
+  // 2. Smart Local Sanitary Pipe Runs with directional flow chevrons
+  const pipeEdges = buildLocalSanitaryPipes(pinNodes, mPerDegLon, mPerDegLat);
+  for (const edge of pipeEdges) {
+    const { a, b, kind } = edge;
+    const strokeCol = kind === "sewer" ? (isAerial ? "#fde047" : "#b45309") : (isAerial ? "#fb923c" : "#dc2626");
+    pipeRunsSvg += `<line x1="${a.px.toFixed(1)}" y1="${a.py.toFixed(1)}" x2="${b.px.toFixed(1)}" y2="${b.py.toFixed(1)}" stroke="rgba(15,23,42,0.72)" stroke-width="3.6" />`;
+    pipeRunsSvg += `<line x1="${a.px.toFixed(1)}" y1="${a.py.toFixed(1)}" x2="${b.px.toFixed(1)}" y2="${b.py.toFixed(1)}" stroke="${strokeCol}" stroke-width="1.9" stroke-dasharray="${kind === "sewer" ? "5,2.5" : "7,3"}" />`;
+    const segLen = Math.hypot(b.px - a.px, b.py - a.py);
+    if (segLen >= 18) {
+      const mx = (a.px + b.px) / 2;
+      const my = (a.py + b.py) / 2;
+      const ang = (Math.atan2(b.py - a.py, b.px - a.px) * 180) / Math.PI;
+      pipeRunsSvg += `<polygon points="4.5,0 -3.5,-3.3 -2,0 -3.5,3.3" fill="${strokeCol}" stroke="#0f172a" stroke-width="0.7" transform="translate(${mx.toFixed(1)}, ${my.toFixed(1)}) rotate(${ang.toFixed(1)})" />`;
+    }
+  }
+
+  // 3. True Point-to-Segment Perpendicular Setback Callouts (also reserve pill rects so feature callouts never collide!)
+  const placedBoxes = [
+    { x1: mapX + 4, y1: mapY + mapH - 46, x2: mapX + 185, y2: mapY + mapH },
+  ];
+  // Reserve footprint centers (and zoomed ETA dimension text band) so labels push cleanly outside hatched beds/cells
+  for (const n of pinNodes) {
+    if (WASTEWATER_FEATURE_TYPES.has(n.pin.feature_type) && (n.footRadiusPx || 0) >= 8) {
+      const rr = Math.min(34, (n.footRadiusPx || 10) * (isZoomedDetail ? 0.95 : 0.65));
+      placedBoxes.push({ x1: n.px - rr, y1: n.py - rr, x2: n.px + rr, y2: n.py + rr });
+      if (isZoomedDetail && (n.pin.feature_type === "eta_bed" || n.pin.feature_type === "reserve_laa")) {
+        placedBoxes.push({ x1: n.px - 95, y1: n.py + rr - 6, x2: n.px + 95, y2: n.py + rr + 30 });
+        placedBoxes.push({ x1: n.px - 65, y1: n.py - rr - 24, x2: n.px + 65, y2: n.py - rr + 4 });
       }
     }
-
-    // Exact GPS symbol (scaled cleanly for zoomed plan)
-    const symScale = vp.pins.length > 8 ? 0.82 : 0.92;
-    pinsSvg += `<g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)}) scale(${symScale.toFixed(2)})">${renderPinGlyphInner(pin.feature_type)}</g>`;
   }
 
-  // Connecting sanitary pipe runs along treatment train order
-  const flowChainOrder = ["dwelling", "commercial_kitchen", "grease_arrestor", "septic_tank", "awts", "reed_bed", "distribution_box", "pump_well", "eta_bed"];
-  const chainPts = flowChainOrder.map((k) => pinPixelsByType.get(k)).filter(Boolean);
-  for (let i = 0; i < chainPts.length - 1; i++) {
-    const a = chainPts[i];
-    const b = chainPts[i + 1];
-    pipeRunsSvg += `<line x1="${a.px.toFixed(1)}" y1="${a.py.toFixed(1)}" x2="${b.px.toFixed(1)}" y2="${b.py.toFixed(1)}" stroke="${isAerial ? "#fb923c" : "#dc2626"}" stroke-width="2.2" stroke-dasharray="6,3" />`;
-  }
-
-  // Dimensioned Setback Callout Lines from Primary LAA to closest Parcel Boundary & Watercourse (Greg Alderson Exhibit 2 style!)
-  const laaPinPt = pinPixelsByType.get("eta_bed");
-  if (laaPinPt && spatial) {
-    const mPerDegLat = 111132;
-    const mPerDegLon = 111320 * Math.cos((laaPinPt.lat * Math.PI) / 180);
-    const closestVertex = (coordLists) => {
-      let best = null;
-      for (const pts of coordLists) {
-        for (const [lo, la] of pts) {
-          const dM = Math.hypot((lo - laaPinPt.lon) * mPerDegLon, (la - laaPinPt.lat) * mPerDegLat);
-          if (!best || dM < best.dM) best = { lon: lo, lat: la, dM };
+  const laaNodes = pinNodes.filter((n) => n.pin.feature_type === "eta_bed");
+  if (laaNodes.length && spatial) {
+    const drawSetbackDim = (origin, target, labelPrefix, strokeCol) => {
+      if (!target || target.dM < 1.5 || target.dM > 600) return;
+      const [tx, ty] = proj(target.lon, target.lat);
+      if (tx < mapX - 20 || tx > mapX + mapW + 20 || ty < mapY - 20 || ty > mapY + mapH + 20) return;
+      const dx = tx - origin.px;
+      const dy = ty - origin.py;
+      const len = Math.hypot(dx, dy);
+      if (len < 12) return;
+      const nx = (-dy / len) * 4.5;
+      const ny = (dx / len) * 4.5;
+      // Pick cleanest position along setback segment (50%, 68%, 35%) avoiding wastewater footprints
+      const txt = `${Math.round(target.dM)} m ${labelPrefix}`;
+      const tw = txt.length * 4.6 + 10;
+      let mx = (origin.px + tx) / 2;
+      let my = (origin.py + ty) / 2;
+      for (const frac of [0.64, 0.5, 0.74, 0.36]) {
+        const cx = origin.px + dx * frac;
+        const cy = origin.py + dy * frac;
+        const cand = { x1: cx - tw / 2, y1: cy - 7.5, x2: cx + tw / 2, y2: cy + 7.5 };
+        const hits = placedBoxes.some((b) => !(cand.x2 + 2 < b.x1 || cand.x1 - 2 > b.x2 || cand.y2 + 2 < b.y1 || cand.y1 - 2 > b.y2));
+        if (!hits && cand.x1 > mapX + 6 && cand.x2 < mapX + mapW - 6 && cand.y1 > mapY + 6 && cand.y2 < mapY + mapH - 6) {
+          mx = cx;
+          my = cy;
+          break;
         }
       }
-      return best;
-    };
-    const drawCallout = (target, labelPrefix, strokeCol) => {
-      if (!target || target.dM < 2 || target.dM > 600) return;
-      const [tx, ty] = proj(target.lon, target.lat);
-      if (tx < mapX || tx > mapX + mapW || ty < mapY || ty > mapY + mapH) return;
-      const mx = (laaPinPt.px + tx) / 2;
-      const my = (laaPinPt.py + ty) / 2;
-      const txt = `${Math.round(target.dM)} m ${labelPrefix}`;
-      const tw = txt.length * 4.8 + 10;
+      placedBoxes.push({ x1: mx - tw / 2, y1: my - 7.5, x2: mx + tw / 2, y2: my + 7.5 });
       setbackLinesSvg += `
-        <line x1="${laaPinPt.px.toFixed(1)}" y1="${laaPinPt.py.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="${strokeCol}" stroke-width="1.6" stroke-dasharray="4,3" />
-        <rect x="${(mx - tw / 2).toFixed(1)}" y="${(my - 8).toFixed(1)}" width="${tw.toFixed(1)}" height="15" rx="3" fill="rgba(15,23,42,0.88)" stroke="${strokeCol}" stroke-width="0.9" />
-        <text x="${mx.toFixed(1)}" y="${(my + 2.5).toFixed(1)}" text-anchor="middle" font-size="7.4" font-weight="800" fill="#ffffff">${esc(txt)}</text>
+        <line x1="${origin.px.toFixed(1)}" y1="${origin.py.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="rgba(15,23,42,0.72)" stroke-width="3.0" />
+        <line x1="${origin.px.toFixed(1)}" y1="${origin.py.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="${strokeCol}" stroke-width="1.5" stroke-dasharray="4,2.5" />
+        <line x1="${(tx - nx).toFixed(1)}" y1="${(ty - ny).toFixed(1)}" x2="${(tx + nx).toFixed(1)}" y2="${(ty + ny).toFixed(1)}" stroke="${strokeCol}" stroke-width="1.6" />
+        <rect x="${(mx - tw / 2).toFixed(1)}" y="${(my - 7.5).toFixed(1)}" width="${tw.toFixed(1)}" height="14.5" rx="3" fill="rgba(15,23,42,0.9)" stroke="${strokeCol}" stroke-width="0.9" />
+        <text x="${mx.toFixed(1)}" y="${(my + 2.4).toFixed(1)}" text-anchor="middle" font-size="7.1" font-weight="800" fill="#ffffff">${esc(txt)}</text>
       `;
     };
+
     if (spatial.parcel_geojson?.geometry) {
-      drawCallout(closestVertex(coordsOf(spatial.parcel_geojson.geometry)), "to Boundary", "#facc15");
+      const rings = coordsOf(spatial.parcel_geojson.geometry);
+      let bestOrigin = null, bestTarget = null;
+      for (const laa of laaNodes) {
+        const hit = closestPointOnSegments(laa.lon, laa.lat, rings, mPerDegLon, mPerDegLat);
+        if (hit && (!bestTarget || hit.dM < bestTarget.dM)) {
+          bestOrigin = laa;
+          bestTarget = hit;
+        }
+      }
+      if (bestOrigin && bestTarget) drawSetbackDim(bestOrigin, bestTarget, "to Boundary", "#facc15");
     }
+
     const wcLines = (spatial.watercourses_geojson || []).flatMap((w) => coordsOf(w.geometry));
     if (wcLines.length) {
-      drawCallout(closestVertex(wcLines), "to Creek", "#38bdf8");
+      let bestOrigin = null, bestTarget = null;
+      for (const laa of laaNodes) {
+        const hit = closestPointOnSegments(laa.lon, laa.lat, wcLines, mPerDegLon, mPerDegLat);
+        if (hit && (!bestTarget || hit.dM < bestTarget.dM)) {
+          bestOrigin = laa;
+          bestTarget = hit;
+        }
+      }
+      if (bestOrigin && bestTarget) drawSetbackDim(bestOrigin, bestTarget, "to Creek", "#38bdf8");
     }
   }
 
-  // Metric Scale Bar tailored for zoomed extent (5 m, 10 m, 20 m, 25 m, 50 m, 100 m)
+  // 4. Clean Collision-Avoided Engineering Callout Leaders
+  const calloutTargets = [];
+  const usedIdx = new Set();
+  for (let i = 0; i < pinNodes.length; i++) {
+    if (usedIdx.has(i)) continue;
+    const n = pinNodes[i];
+    if (n.px < mapX + 6 || n.px > mapX + mapW - 6 || n.py < mapY + 6 || n.py > mapY + mapH - 6) continue;
+    const rawLbl = String(n.pin.label || n.spec.label || n.pin.feature_type).trim().toUpperCase();
+    let count = 1;
+    let sumX = n.px, sumY = n.py;
+    for (let j = i + 1; j < pinNodes.length; j++) {
+      if (usedIdx.has(j)) continue;
+      const m = pinNodes[j];
+      const mLbl = String(m.pin.label || m.spec.label || m.pin.feature_type).trim().toUpperCase();
+      if (m.pin.feature_type === n.pin.feature_type && mLbl === rawLbl && Math.hypot(m.px - n.px, m.py - n.py) <= 22) {
+        usedIdx.add(j);
+        count += 1;
+        sumX += m.px;
+        sumY += m.py;
+      }
+    }
+    const accent =
+      n.pin.feature_type === "eta_bed" ? "#fca5a5"
+      : n.pin.feature_type === "reserve_laa" ? "#fde047"
+      : n.pin.feature_type === "reed_bed" ? "#86efac"
+      : ["septic_tank", "awts", "grease_arrestor"].includes(n.pin.feature_type) ? "#fdba74"
+      : ["water_tank", "bore", "dam"].includes(n.pin.feature_type) ? "#7dd3fc"
+      : "#e2e8f0";
+    const baseLabel = count > 1 ? `${rawLbl} (×${count})` : rawLbl;
+    const richLabel = isZoomedDetail && n.detailSpecSuffix ? `${baseLabel}${n.detailSpecSuffix}` : baseLabel;
+    // Skip redundant pill on zoomed ETA bed if inline CAD dimension label is already drawn directly beneath it
+    if (isZoomedDetail && (n.pin.feature_type === "eta_bed" || n.pin.feature_type === "reserve_laa")) continue;
+    calloutTargets.push({
+      px: sumX / count,
+      py: sumY / count,
+      r: n.footRadiusPx || 8,
+      label: richLabel,
+      accent,
+      priority: WASTEWATER_FEATURE_TYPES.has(n.pin.feature_type) ? 0 : 1,
+    });
+  }
+  calloutTargets.sort((a, b) => a.priority - b.priority);
+
+  const overlapsAny = (box) =>
+    placedBoxes.some((b) => !(box.x2 + 3 < b.x1 || box.x1 - 3 > b.x2 || box.y2 + 2 < b.y1 || box.y1 - 2 > b.y2));
+
+  const candAngles = [-135, -45, 145, 35, -160, -20, 160, 20, -90, 90, 180, 0];
+  for (const t of calloutTargets) {
+    const maxLen = isZoomedDetail ? 28 : 22;
+    const labelText = t.label.length > maxLen ? `${t.label.slice(0, maxLen - 1)}…` : t.label;
+    const bw = labelText.length * 4.35 + 10;
+    const bh = 13.5;
+    let chosen = null;
+    for (const distMult of [1.0, 1.45, 2.0]) {
+      const dist = Math.max(18, t.r + 12) * distMult;
+      for (const deg of candAngles) {
+        const rad = (deg * Math.PI) / 180;
+        const cx = t.px + Math.cos(rad) * dist;
+        const cy = t.py + Math.sin(rad) * dist;
+        const bx1 = cx - bw / 2;
+        const by1 = cy - bh / 2;
+        const box = { x1: bx1, y1: by1, x2: bx1 + bw, y2: by1 + bh, cx, cy };
+        if (box.x1 < mapX + 5 || box.x2 > mapX + mapW - 5 || box.y1 < mapY + 5 || box.y2 > mapY + mapH - 5) continue;
+        if (!overlapsAny(box)) {
+          chosen = box;
+          break;
+        }
+      }
+      if (chosen) break;
+    }
+    if (!chosen) {
+      const cx = Math.max(mapX + bw / 2 + 5, Math.min(mapX + mapW - bw / 2 - 5, t.px));
+      const cy = Math.max(mapY + bh / 2 + 5, Math.min(mapY + mapH - bh / 2 - 5, t.py - t.r - 12));
+      chosen = { x1: cx - bw / 2, y1: cy - bh / 2, x2: cx + bw / 2, y2: cy + bh / 2, cx, cy };
+    }
+    placedBoxes.push(chosen);
+    cadAnnotationsSvg += `
+      <line x1="${t.px.toFixed(1)}" y1="${t.py.toFixed(1)}" x2="${chosen.cx.toFixed(1)}" y2="${chosen.cy.toFixed(1)}" stroke="rgba(15,23,42,0.85)" stroke-width="2.2" />
+      <line x1="${t.px.toFixed(1)}" y1="${t.py.toFixed(1)}" x2="${chosen.cx.toFixed(1)}" y2="${chosen.cy.toFixed(1)}" stroke="${t.accent}" stroke-width="1.0" />
+      <circle cx="${t.px.toFixed(1)}" cy="${t.py.toFixed(1)}" r="2.0" fill="${t.accent}" stroke="#0f172a" stroke-width="0.7" />
+      <rect x="${chosen.x1.toFixed(1)}" y="${chosen.y1.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2.5" fill="rgba(15,23,42,0.88)" stroke="${t.accent}" stroke-width="0.85" />
+      <text x="${chosen.cx.toFixed(1)}" y="${(chosen.cy + 2.5).toFixed(1)}" text-anchor="middle" font-size="6.8" font-weight="800" fill="#ffffff">${esc(labelText)}</text>
+    `;
+  }
+
+  // Metric Scale Bar & approximate representative scale
   const targetBarM = (mapW / scale) * 0.24;
   const barM = [5, 10, 20, 25, 50, 100, 200].reduce((a, b) => (Math.abs(b - targetBarM) < Math.abs(a - targetBarM) ? b : a));
   const barPx = barM * scale;
+  const approxScaleDenom = Math.max(100, Math.round((vp.targetWM / 0.165) / 50) * 50);
 
-  // Dedicated Right-Hand Legend Panel using actual custom pin labels (deduplicating identical type+label pairs)
-  const legendEntries = [];
-  const legendKeyMap = new Map();
-  for (const item of vp.pins) {
-    const ft = item.pin.feature_type;
-    const rawLbl = String(item.pin.label || item.spec.label || ft).trim();
-    const k = `${ft}::${rawLbl.toLowerCase()}`;
-    if (legendKeyMap.has(k)) {
-      legendKeyMap.get(k).count += 1;
-    } else {
-      const entry = { ft, label: rawLbl, count: 1 };
-      legendKeyMap.set(k, entry);
-      legendEntries.push(entry);
-    }
+  // Genuine CAD Symbol & Linework Legend
+  const cadLegendItems = [];
+  if (presentCategories.has("eta_bed")) {
+    cadLegendItems.push({
+      swatch: isEtaLaa
+        ? `<rect x="0" y="-4.5" width="18" height="9" fill="url(#${hatchEtaId})" stroke="#dc2626" stroke-width="1.3" />`
+        : `<rect x="0" y="-4.5" width="18" height="9" fill="url(#${hatchIrrigId})" stroke="#c026d3" stroke-width="1.3" />`,
+      label: isEtaLaa ? "Primary ETA Disposal Beds" : "Effluent Irrigation LAA",
+    });
   }
+  if (presentCategories.has("reserve_laa")) {
+    cadLegendItems.push({
+      swatch: `<rect x="0" y="-4.5" width="18" height="9" fill="url(#${hatchResId})" stroke="#d97706" stroke-width="1.2" stroke-dasharray="3,2" />`,
+      label: "100% Reserve LAA",
+    });
+  }
+  if (presentCategories.has("reed_bed")) {
+    cadLegendItems.push({
+      swatch: `<rect x="0" y="-4.5" width="8" height="9" fill="url(#${hatchRbId})" stroke="#15803d" stroke-width="1.2" /><rect x="10" y="-4.5" width="8" height="9" fill="url(#${hatchRbId})" stroke="#15803d" stroke-width="1.2" />`,
+      label: "Subsurface Reed Bed Cells",
+    });
+  }
+  if (presentCategories.has("septic_tank") || presentCategories.has("awts")) {
+    const code = presentCategories.has("awts") ? "AWTS" : "ST";
+    cadLegendItems.push({
+      swatch: `<circle cx="9" cy="0" r="5.2" fill="#b45309" stroke="#0f172a" stroke-width="1" /><text x="9" y="2" text-anchor="middle" font-size="4.6" font-weight="900" fill="#fff">${code}</text>`,
+      label: presentCategories.has("awts") ? "AWTS / Primary Tank" : "Septic Tank (Two-Chamber)",
+    });
+  }
+  if (pipeEdges.length > 0) {
+    cadLegendItems.push({
+      swatch: `<line x1="0" y1="0" x2="18" y2="0" stroke="#ea580c" stroke-width="2" stroke-dasharray="4,2" /><polygon points="12,0 7,-2.6 8,0 7,2.6" fill="#ea580c" />`,
+      label: "100 mm uPVC Effluent Line",
+    });
+  }
+  if (presentCategories.has("eta_bed")) {
+    cadLegendItems.push({
+      swatch: `<line x1="0" y1="0" x2="18" y2="0" stroke="#0284c7" stroke-width="2" stroke-dasharray="5,2" />`,
+      label: "Upslope Catch Drain Swale",
+    });
+  }
+  if (["dwelling", "secondary_dwelling", "tourist_cabin", "farm_shed", "commercial_kitchen"].some((t) => presentCategories.has(t))) {
+    cadLegendItems.push({
+      swatch: `<rect x="4" y="-4.5" width="10" height="9" fill="rgba(15,23,42,0.08)" stroke="#0f172a" stroke-width="1.2" stroke-dasharray="2.5,1.5" /><circle cx="9" cy="0" r="1.8" fill="#0f172a" />`,
+      label: "Existing / Proposed Building",
+    });
+  }
+  if (presentCategories.has("water_tank")) {
+    cadLegendItems.push({
+      swatch: `<circle cx="9" cy="0" r="4.8" fill="rgba(2,132,199,0.35)" stroke="#0284c7" stroke-width="1.3" /><circle cx="9" cy="0" r="2.3" fill="none" stroke="#0284c7" stroke-width="0.7" />`,
+      label: "Rainwater Tank",
+    });
+  }
+  if (presentCategories.has("borehole")) {
+    cadLegendItems.push({
+      swatch: `<circle cx="9" cy="0" r="4.5" fill="#fff" stroke="#0f172a" stroke-width="1.1" /><path d="M9,0 L9,-4.5 A4.5,4.5 0 0,1 13.5,0 Z" fill="#0f172a" /><path d="M9,0 L9,4.5 A4.5,4.5 0 0,1 4.5,0 Z" fill="#0f172a" />`,
+      label: "Soil Borehole (BH)",
+    });
+  }
+  cadLegendItems.push(
+    { swatch: `<line x1="0" y1="0" x2="18" y2="0" stroke="${isAerial ? "#eab308" : "#991b1b"}" stroke-width="2.2" stroke-dasharray="4,2" />`, label: "Subject Lot Boundary" },
+    { swatch: `<line x1="0" y1="0" x2="18" y2="0" stroke="#0284c7" stroke-width="2" />`, label: "Watercourse & 40m/100m" },
+    { swatch: `<line x1="0" y1="0" x2="18" y2="0" stroke="${isAerial ? "#eab308" : "#a68a64"}" stroke-width="1.3" />`, label: "NSW Elevation Contours" },
+  );
 
-  const maxVisibleRows = 15;
-  const visibleEntries = legendEntries.slice(0, maxVisibleRows);
-  const overflowCount = legendEntries.length - visibleEntries.length;
-  const totalSlots = visibleEntries.length + (overflowCount > 0 ? 1 : 0);
-  const legRowStep = totalSlots > 10 ? Math.max(14, Math.floor(228 / totalSlots)) : 22;
-  const legSymScale = legRowStep < 16 ? 0.42 : legRowStep < 20 ? 0.50 : 0.60;
-  const legFontSize = legRowStep < 16 ? 7.3 : legRowStep < 20 ? 7.9 : 8.4;
-  const maxChars = legFontSize <= 7.5 ? 25 : 22;
+  const rowStep = cadLegendItems.length > 10 ? 18 : 21;
   let legRowsSvg = "";
-  let curY = legY + 33;
-  for (const ent of visibleEntries) {
-    const countTxt = ent.count > 1 ? ` (×${ent.count})` : "";
-    const fullLbl = `${ent.label}${countTxt}`;
-    const shownLbl = fullLbl.length > maxChars ? `${fullLbl.slice(0, maxChars - 1)}…` : fullLbl;
+  let curY = legY + 34;
+  for (const item of cadLegendItems) {
     legRowsSvg += `
-      <g transform="translate(${legX + 19}, ${curY}) scale(${legSymScale.toFixed(2)})">${renderPinGlyphInner(ent.ft)}</g>
-      <text x="${legX + 34}" y="${(curY + 3.0).toFixed(1)}" font-size="${legFontSize}" font-weight="700" fill="#0f172a">${esc(shownLbl)}</text>
+      <g transform="translate(${legX + 10}, ${curY})">${item.swatch}</g>
+      <text x="${legX + 34}" y="${(curY + 2.8).toFixed(1)}" font-size="7.6" font-weight="600" fill="#1e293b">${esc(item.label)}</text>
     `;
-    curY += legRowStep;
-  }
-  if (overflowCount > 0) {
-    legRowsSvg += `<text x="${legX + 14}" y="${(curY + 2).toFixed(1)}" font-size="7.4" font-style="italic" fill="#475569">+ ${overflowCount} more (see schedule)</text>`;
-    curY += legRowStep;
+    curY += rowStep;
   }
 
-  const ctxStartY = Math.max(curY + 6, legY + legH - 134);
+  let specBoxSvg = "";
+  if (model && curY + 72 < legY + legH - 64) {
+    const tr = model.trench_layout || {};
+    const rbDims = resolveReedBedDims(model, inp);
+    const sy = curY + 6;
+    const specLines = [
+      `Design Flow: ${Math.round(model.daily_flow_l || 0)} L/day`,
+      isEtaLaa
+        ? `ETA: ${tr.number_of_trenches || 1} × ${Number(tr.trench_length_m || 0).toFixed(1)}m × ${Number(tr.trench_width_m || 2).toFixed(1)}m`
+        : `LAA: ${Math.round(model.recommended_laa_m2 || 0)} m² Irrigation`,
+      (model.recommended_reed_bed_count || 0) > 0
+        ? `Reed Bed: ${model.recommended_reed_bed_count} × ${Number(rbDims.length_m || 3).toFixed(1)}×${Number(rbDims.width_m || 2).toFixed(1)}m`
+        : `Septic: ${Math.round(model.septic_tank_min_l || 3000)} L min`,
+      `Reserve Area: 100% Provision`,
+    ];
+    specBoxSvg = `
+      <line x1="${legX + 10}" y1="${sy}" x2="${legX + legW - 10}" y2="${sy}" stroke="#cbd5e1" stroke-width="1" />
+      <text x="${legX + 10}" y="${sy + 13}" font-size="7.6" font-weight="800" fill="#143628">DESIGN SPECIFICATION</text>
+      ${specLines.map((ln, idx) => `<text x="${legX + 10}" y="${sy + 26 + idx * 12}" font-size="7.3" fill="#334155">${esc(ln)}</text>`).join("")}
+    `;
+  }
+
   const backdropLabel = isAerial
     ? `${options.aerialAttribution || "Powered by Esri (Esri, Maxar)"} | Cadastre: NSW Spatial`
     : "Vector GIS Backdrop (NSW Spatial Services, CC BY 4.0)";
   const zoningStr = (spatial?.land_zoning || []).join(", ") || "Verify LEP";
 
-  const detailTitleText = `INFRASTRUCTURE & GPS FEATURE PLAN — ${inp.site_address || ""} (Lot ${inp.lot_number || ""} ${inp.plan_label || ""})`;
-  const detailTitleFontSize = detailTitleText.length > 92 ? 10.0 : detailTitleText.length > 76 ? 11.2 : 12.8;
+  const titlePrefix = isZoomedDetail ? "WASTEWATER TREATMENT & DISPOSAL DETAIL PLAN" : "SITE INFRASTRUCTURE & WASTEWATER LAYOUT PLAN";
+  const detailTitleText = `${titlePrefix} — ${inp.site_address || ""} (Lot ${inp.lot_number || ""} ${inp.plan_label || ""})`;
+  const detailTitleFontSize = detailTitleText.length > 96 ? 9.6 : detailTitleText.length > 82 ? 10.6 : 12.2;
+  const clusterNote =
+    isZoomedDetail && vp.clusterCount > 1
+      ? `Primary system detail (1 of ${vp.clusterCount} site clusters — see OSSM-GIS-02)`
+      : isZoomedDetail
+        ? `To-scale CAD treatment & LAA plan (Approx. 1:${approxScaleDenom} @ A4)`
+        : `To-scale CAD footprints & local pipework (Approx. 1:${approxScaleDenom} @ A4)`;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="background:#ffffff; font-family:Inter,sans-serif;">
     <defs>
-      <clipPath id="pinDetailClip"><rect x="${mapX}" y="${mapY}" width="${mapW}" height="${mapH}" /></clipPath>
+      <clipPath id="${clipId}"><rect x="${mapX}" y="${mapY}" width="${mapW}" height="${mapH}" /></clipPath>
+      <pattern id="${hatchEtaId}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="6" height="6" fill="${isAerial ? "rgba(220,38,38,0.42)" : "rgba(220,38,38,0.16)"}" />
+        <line x1="0" y1="0" x2="0" y2="6" stroke="${isAerial ? "rgba(254,202,202,0.85)" : "rgba(185,28,28,0.75)"}" stroke-width="1.3" />
+      </pattern>
+      <pattern id="${hatchResId}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+        <rect width="6" height="6" fill="${isAerial ? "rgba(245,158,11,0.28)" : "rgba(245,158,11,0.14)"}" />
+        <line x1="0" y1="0" x2="0" y2="6" stroke="${isAerial ? "rgba(253,224,71,0.85)" : "rgba(180,83,9,0.75)"}" stroke-width="1.2" />
+      </pattern>
+      <pattern id="${hatchRbId}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="5" height="5" fill="${isAerial ? "rgba(22,163,74,0.52)" : "rgba(21,128,61,0.22)"}" />
+        <line x1="0" y1="0" x2="0" y2="5" stroke="${isAerial ? "rgba(187,247,208,0.8)" : "rgba(20,83,45,0.65)"}" stroke-width="1.1" />
+      </pattern>
+      <pattern id="${hatchIrrigId}" width="5" height="5" patternUnits="userSpaceOnUse">
+        <rect width="5" height="5" fill="${isAerial ? "rgba(192,38,211,0.34)" : "rgba(192,38,211,0.16)"}" />
+        <line x1="0" y1="2.5" x2="5" y2="2.5" stroke="${isAerial ? "rgba(245,208,254,0.85)" : "rgba(162,28,175,0.75)"}" stroke-width="1.0" />
+      </pattern>
     </defs>
 
     <text x="${W / 2}" y="26" text-anchor="middle" font-size="${detailTitleFontSize}" font-weight="800" fill="#0d241b">
@@ -2124,7 +2705,7 @@ export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
 
     <!-- Map Canvas -->
     <rect x="${mapX}" y="${mapY}" width="${mapW}" height="${mapH}" fill="${isAerial ? "#1a2420" : "#f8fafc"}" stroke="#1e293b" stroke-width="1.4" />
-    <g clip-path="url(#pinDetailClip)">
+    <g clip-path="url(#${clipId})">
       ${isAerial ? `<image href="${esc(options.aerialDataUrl)}" x="${mapX}" y="${mapY}" width="${mapW}" height="${mapH}" preserveAspectRatio="none" />` : ""}
       ${gridSvg}
       ${nbSvg}
@@ -2134,14 +2715,14 @@ export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
       ${wcBufSvg}
       ${wcLineSvg}
       ${pipeRunsSvg}
-      ${footprintsSvg}
+      ${cadLineworkSvg}
       ${setbackLinesSvg}
-      ${pinsSvg}
+      ${cadAnnotationsSvg}
     </g>
 
     <!-- Scale bar (bottom-left with pill backing for aerial contrast) -->
     <g transform="translate(${mapX + 12}, ${mapY + mapH - 34})">
-      <rect x="-6" y="-8" width="${(barPx + 24).toFixed(1)}" height="30" rx="5" fill="rgba(255,255,255,0.92)" stroke="#cbd5e1" stroke-width="0.8" />
+      <rect x="-6" y="-8" width="${(barPx + 24).toFixed(1)}" height="30" rx="5" fill="rgba(255,255,255,0.94)" stroke="#cbd5e1" stroke-width="0.8" />
       <rect x="0" y="8" width="${(barPx / 2).toFixed(1)}" height="7" fill="#0f172a" stroke="#0f172a" />
       <rect x="${(barPx / 2).toFixed(1)}" y="8" width="${(barPx / 2).toFixed(1)}" height="7" fill="#ffffff" stroke="#0f172a" />
       <text x="0" y="4" font-size="8.2" font-weight="700" fill="#0f172a">0</text>
@@ -2149,23 +2730,13 @@ export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
       <text x="${barPx.toFixed(1)}" y="4" text-anchor="middle" font-size="8.2" font-weight="700" fill="#0f172a">${barM} m</text>
     </g>
 
-    <!-- Dedicated Right-Hand Legend Panel (Zero Pin Overlap) -->
+    <!-- Dedicated Right-Hand CAD Symbol Legend Panel -->
     <rect x="${legX}" y="${legY}" width="${legW}" height="${legH}" rx="6" fill="#f8fafc" stroke="#1e293b" stroke-width="1.2" />
     <rect x="${legX}" y="${legY}" width="${legW}" height="22" rx="5" fill="#143628" />
-    <text x="${legX + legW / 2}" y="${legY + 14.5}" text-anchor="middle" font-size="8.8" font-weight="800" fill="#ffffff">FEATURE LEGEND (${vp.pins.length} PINS)</text>
+    <text x="${legX + legW / 2}" y="${legY + 14.5}" text-anchor="middle" font-size="8.6" font-weight="800" fill="#ffffff">${isZoomedDetail ? `DETAIL LEGEND (~1:${approxScaleDenom})` : "CAD SYMBOL LEGEND"}</text>
 
     ${legRowsSvg}
-
-    <line x1="${legX + 10}" y1="${ctxStartY - 8}" x2="${legX + legW - 10}" y2="${ctxStartY - 8}" stroke="#cbd5e1" stroke-width="1" />
-    <text x="${legX + 10}" y="${ctxStartY + 4}" font-size="7.8" font-weight="800" fill="#143628">MAP LAYERS &amp; ORIENTATION</text>
-    <line x1="${legX + 10}" y1="${ctxStartY + 18}" x2="${legX + 26}" y2="${ctxStartY + 18}" stroke="${isAerial ? "#eab308" : "#991b1b"}" stroke-width="2.2" stroke-dasharray="4,2" />
-    <text x="${legX + 32}" y="${ctxStartY + 21}" font-size="7.8" fill="#334155">Lot Boundary</text>
-    ${hasFootprints ? `<rect x="${legX + 10}" y="${ctxStartY + 29}" width="16" height="9" fill="${isAerial ? "rgba(220,38,38,0.45)" : "rgba(29,78,216,0.22)"}" stroke="${isAerial ? "#dc2626" : "#1d4ed8"}" stroke-width="1.2" />
-    <text x="${legX + 32}" y="${ctxStartY + 37}" font-size="7.8" fill="#334155">Scaled Design Footprint</text>` : ""}
-    <line x1="${legX + 10}" y1="${ctxStartY + 49}" x2="${legX + 26}" y2="${ctxStartY + 49}" stroke="${isAerial ? "#0284c7" : "#1d4ed8"}" stroke-width="2" />
-    <text x="${legX + 32}" y="${ctxStartY + 52}" font-size="7.8" fill="#334155">Watercourse / Buffers</text>
-    <line x1="${legX + 10}" y1="${ctxStartY + 63}" x2="${legX + 26}" y2="${ctxStartY + 63}" stroke="${isAerial ? "#eab308" : "#a68a64"}" stroke-width="1.4" />
-    <text x="${legX + 32}" y="${ctxStartY + 66}" font-size="7.8" fill="#334155">Elevation Contours</text>
+    ${specBoxSvg}
 
     <!-- North Arrow inside Legend -->
     <g transform="translate(${legX + legW / 2}, ${legY + legH - 42})">
@@ -2180,10 +2751,10 @@ export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
     <line x1="${mapX + 286}" y1="468" x2="${mapX + 286}" y2="542" stroke="#143628" stroke-width="0.9" />
     <line x1="${mapX + 544}" y1="468" x2="${mapX + 544}" y2="542" stroke="#143628" stroke-width="0.9" />
 
-    <text x="${mapX + 10}" y="485" font-size="8.5" font-weight="800" fill="#143628">DETAIL PLAN EXTENT</text>
+    <text x="${mapX + 10}" y="485" font-size="8.5" font-weight="800" fill="#143628">${isZoomedDetail ? "WASTEWATER DETAIL EXTENT" : "SITE PLAN EXTENT"}</text>
     <text x="${mapX + 10}" y="502" font-size="8.5" fill="#1e293b">Site: ${esc(inp.site_address)}</text>
     <text x="${mapX + 10}" y="517" font-size="8.5" fill="#1e293b">Lot/DP: Lot ${esc(inp.lot_number)} ${esc(inp.plan_label)}  |  Zone: ${esc(zoningStr)}</text>
-    <text x="${mapX + 10}" y="532" font-size="8.0" fill="#334155">Pins plotted at exact GDA2020 GPS coordinates (see schedule)</text>
+    <text x="${mapX + 10}" y="532" font-size="7.8" fill="#334155">${esc(clusterNote)}</text>
 
     <text x="${mapX + 296}" y="485" font-size="8.5" font-weight="800" fill="#143628">PROJECTION &amp; BACKDROP</text>
     <text x="${mapX + 296}" y="502" font-size="8.2" fill="#1e293b">Datum: GDA2020 / MGA Zone 56 (EPSG:7856)</text>
@@ -2195,6 +2766,42 @@ export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
     <text x="${mapX + 554}" y="517" font-size="8.3" fill="#1e293b">Ref: ${esc(inp.project_ref)}  |  Date: ${esc(inp.site_eval?.assessment_date || "")}</text>
     <text x="${mapX + 554}" y="532" font-size="8.3" font-weight="800" fill="#991b1b">Drawing: ${esc(drawingCode)}  |  ${esc(submissionLabel)}</text>
   </svg>`;
+}
+
+/** 6b. To-Scale CAD Site Infrastructure & Wastewater Layout Plan (Drawing OSSM-GIS-02 / SEE-GIS-02) */
+export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
+  const drawingCode = options.drawingCode || "OSSM-GIS-02";
+  const W = 820, H = 560;
+  const vp = computePinMapViewport(inp, spatial);
+  if (!vp) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="background:#f8fafc; border:1px solid #cbd5e1; font-family:Inter,sans-serif;">
+      <text x="${W / 2}" y="${H / 2 - 10}" text-anchor="middle" font-size="13.5" font-weight="800" fill="#143628">
+        SITE INFRASTRUCTURE &amp; WASTEWATER LAYOUT PLAN (${esc(drawingCode)})
+      </text>
+      <text x="${W / 2}" y="${H / 2 + 16}" text-anchor="middle" font-size="10.5" fill="#52635c">
+        Place one or more pins on the Interactive Map Studio to generate this to-scale CAD site plan.
+      </text>
+    </svg>`;
+  }
+  return renderCadAerialPlanCore(inp, spatial, vp, { ...options, isZoomedDetail: false });
+}
+
+/** 6c. Zoomed To-Scale Wastewater Treatment & Disposal Detail Plan (Drawing OSSM-GIS-03, ~1:250–1:450 over Aerial) */
+export function renderWastewaterDetailPlanSvg(inp, spatial, options = {}) {
+  const drawingCode = options.drawingCode || "OSSM-GIS-03";
+  const W = 820, H = 560;
+  const vp = computeWastewaterDetailViewport(inp, spatial);
+  if (!vp) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="background:#f8fafc; border:1px solid #cbd5e1; font-family:Inter,sans-serif;">
+      <text x="${W / 2}" y="${H / 2 - 10}" text-anchor="middle" font-size="13.5" font-weight="800" fill="#143628">
+        WASTEWATER TREATMENT &amp; DISPOSAL DETAIL PLAN (${esc(drawingCode)})
+      </text>
+      <text x="${W / 2}" y="${H / 2 + 16}" text-anchor="middle" font-size="10.5" fill="#52635c">
+        Place a Septic Tank, Reed Bed, or ETA Bed pin on the GIS map to generate this zoomed 1:250–1:450 CAD detail plan.
+      </text>
+    </svg>`;
+  }
+  return renderCadAerialPlanCore(inp, spatial, vp, { ...options, drawingCode, isZoomedDetail: true });
 }
 
 /** 8. LAA Sizing Drivers & Alstonville 1970-1991 Monthly Water Balance Chart (SVG) */

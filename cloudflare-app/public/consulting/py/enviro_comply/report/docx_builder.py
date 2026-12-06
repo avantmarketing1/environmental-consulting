@@ -470,28 +470,42 @@ def build_ossm_docx_report(
 
     pin_detail_path = diagrams.get("pin_detail_map")
     if (pin_detail_path and pin_detail_path.exists()) or inp.field_pins:
-        _add_heading(doc, "3.2 OSSM Infrastructure & GPS Feature Plan (Drawing OSSM-GIS-02)", level=2)
+        _add_heading(doc, "3.2 Site Infrastructure & Wastewater Layout Plan (Drawing OSSM-GIS-02)", level=2)
         if _add_figure(
             doc,
             pin_detail_path,
-            f"Figure {fig_num}: GDA2020 / MGA Zone 56 Infrastructure & Exact GPS Feature Plan (Drawing OSSM-GIS-02). "
-            f"Features are plotted at their exact recorded GDA2020 coordinates and identified via the companion legend and coordinate schedule below.",
+            f"Figure {fig_num}: GDA2020 / MGA Zone 56 To-Scale CAD Site Infrastructure & Wastewater Layout Plan (Drawing OSSM-GIS-02). "
+            f"Proposed tanks, subsurface wetland cells, parallel ETA beds, upslope catch drains, local sanitary pipe runs, and perpendicular boundary/creek setbacks are plotted to scale over high-resolution aerial imagery.",
             width_in=6.5,
         ):
             fig_num += 1
-        if inp.field_pins:
-            pin_rows = []
-            for fp in inp.field_pins:
-                ft_label = _PIN_TYPE_LABELS.get(fp.feature_type, fp.feature_type.replace("_", " ").title())
-                e_str = f"{fp.easting_mga56:,.1f}" if fp.easting_mga56 is not None else "—"
-                n_str = f"{fp.northing_mga56:,.1f}" if fp.northing_mga56 is not None else "—"
-                ll_str = f"{fp.latitude:.5f}, {fp.longitude:.5f}" if (fp.latitude is not None and fp.longitude is not None) else "—"
-                pin_rows.append([fp.label, ft_label, e_str, n_str, ll_str])
-            _add_grid_table(
-                doc,
-                ["Feature Label", "Type", "MGA56 Easting (E)", "MGA56 Northing (N)", "WGS84 Lat / Lon"],
-                pin_rows,
-            )
+
+    ww_detail_path = diagrams.get("wastewater_detail_map")
+    if ww_detail_path and ww_detail_path.exists():
+        _add_heading(doc, "3.3 Zoomed Wastewater Treatment & Disposal Detail Plan (Drawing OSSM-GIS-03)", level=2)
+        if _add_figure(
+            doc,
+            ww_detail_path,
+            f"Figure {fig_num}: Zoomed To-Scale Wastewater Treatment & Disposal Detail Plan (Drawing OSSM-GIS-03). "
+            f"Shows individual concrete/poly reed bed cells, parallel ETA disposal beds with separation spacing, slotted distribution lines, Reln control box, and upslope diversion swale to scale over aerial imagery.",
+            width_in=6.5,
+        ):
+            fig_num += 1
+
+    if inp.field_pins:
+        _add_heading(doc, "3.4 Recorded GDA2020 / MGA Zone 56 Coordinate Schedule", level=2)
+        pin_rows = []
+        for fp in inp.field_pins:
+            ft_label = _PIN_TYPE_LABELS.get(fp.feature_type, fp.feature_type.replace("_", " ").title())
+            e_str = f"{fp.easting_mga56:,.1f}" if fp.easting_mga56 is not None else "—"
+            n_str = f"{fp.northing_mga56:,.1f}" if fp.northing_mga56 is not None else "—"
+            ll_str = f"{fp.latitude:.5f}, {fp.longitude:.5f}" if (fp.latitude is not None and fp.longitude is not None) else "—"
+            pin_rows.append([fp.label, ft_label, e_str, n_str, ll_str])
+        _add_grid_table(
+            doc,
+            ["Feature Label", "Type", "MGA56 Easting (E)", "MGA56 Northing (N)", "WGS84 Lat / Lon"],
+            pin_rows,
+        )
 
     doc.add_page_break()
 

@@ -9,6 +9,7 @@ import {
 import {
   PIN_FEATURE_SPECS,
   computePinMapViewport,
+  computeWastewaterDetailViewport,
   computeWholeLotViewport,
   renderAwtsCrossSectionSvg,
   renderBoreholeProfileSvg,
@@ -24,7 +25,8 @@ import {
   renderSizingAndWaterBalanceSvg,
   renderSprayCrossSectionSvg,
   renderTreatmentTrainSvg,
-} from "./diagrams.js?v=29";
+  renderWastewaterDetailPlanSvg,
+} from "./diagrams.js?v=30";
 import {
   deleteOfflineDraft,
   deleteOfflinePhoto,
@@ -1223,12 +1225,33 @@ async function buildPinDetailSvgWithBackdrop(drawingCode, submissionLabel) {
   });
 }
 
+async function buildWastewaterDetailSvgWithBackdrop(drawingCode = "OSSM-GIS-03", submissionLabel = "S68 SUBMISSION") {
+  const mode = getPinMapBackdropMode();
+  const vp = computeWastewaterDetailViewport(assessment, spatial);
+  if (!vp) {
+    return renderWastewaterDetailPlanSvg(assessment, spatial, { drawingCode, submissionLabel, model: lastModel, backdropMode: "vector" });
+  }
+  let aerial = null;
+  if (mode === "aerial") {
+    aerial = await captureAerialBackdropDataUrl(vp);
+  }
+  return renderWastewaterDetailPlanSvg(assessment, spatial, {
+    drawingCode,
+    submissionLabel,
+    model: lastModel,
+    backdropMode: aerial ? "aerial" : "vector",
+    aerialDataUrl: aerial?.dataUrl || null,
+    aerialAttribution: aerial?.attribution || null,
+  });
+}
+
 function renderEmbeddedDrawingsPreview() {
   if (!assessment || !lastModel || !lastAudit) return;
   syncPinBackdropButtons();
   const elTT = document.getElementById("prevTreatmentTrain");
   const elGis = document.getElementById("prevGisMap");
   const elPinMap = document.getElementById("prevPinMap");
+  const elWwDetailMap = document.getElementById("prevWastewaterDetailMap");
   const elSeePinMap = document.getElementById("prevSeePinMap");
   const elBh = document.getElementById("prevBoreholeProfile");
   const elSizing = document.getElementById("prevSizingChart");
@@ -1250,25 +1273,30 @@ function renderEmbeddedDrawingsPreview() {
     elSeeGis.innerHTML = renderGisSiteMapSvg(assessment, spatial, { drawingCode: "SEE-GIS-01", submissionLabel: "DA SUBMISSION", model: lastModel });
   }
 
-  // Render Zoomed Exact-GPS Feature Plan (Map 2) immediately in Vector, then swap in stitched Aerial Backdrop when selected
+  // Render CAD Site Plan (Map 2) + Zoomed Wastewater Detail Plan (Map 3) immediately in Vector, then swap in stitched Aerial Backdrop when selected
   const seq = ++pinMapPreviewSeq;
   const vectorOssmPinSvg = renderGisPinDetailMapSvg(assessment, spatial, { drawingCode: "OSSM-GIS-02", submissionLabel: "S68 SUBMISSION", model: lastModel, backdropMode: "vector" });
+  const vectorWwDetailSvg = renderWastewaterDetailPlanSvg(assessment, spatial, { drawingCode: "OSSM-GIS-03", submissionLabel: "S68 SUBMISSION", model: lastModel, backdropMode: "vector" });
   const vectorSeePinSvg = renderGisPinDetailMapSvg(assessment, spatial, { drawingCode: "SEE-GIS-02", submissionLabel: "DA SUBMISSION", model: lastModel, backdropMode: "vector" });
   if (elPinMap) elPinMap.innerHTML = vectorOssmPinSvg;
+  if (elWwDetailMap) elWwDetailMap.innerHTML = vectorWwDetailSvg;
   if (elSeePinMap) elSeePinMap.innerHTML = vectorSeePinSvg;
 
   if (getPinMapBackdropMode() === "aerial") {
     const hasPinsVp = Boolean(computePinMapViewport(assessment, spatial));
+    const hasWwVp = Boolean(computeWastewaterDetailViewport(assessment, spatial));
     Promise.all([
       spatial?.parcel_geojson ? buildWholeLotGisSvgWithBackdrop("OSSM-GIS-01", "S68 SUBMISSION") : Promise.resolve(null),
       spatial?.parcel_geojson ? buildWholeLotGisSvgWithBackdrop("SEE-GIS-01", "DA SUBMISSION") : Promise.resolve(null),
       hasPinsVp ? buildPinDetailSvgWithBackdrop("OSSM-GIS-02", "S68 SUBMISSION") : Promise.resolve(null),
+      hasWwVp ? buildWastewaterDetailSvgWithBackdrop("OSSM-GIS-03", "S68 SUBMISSION") : Promise.resolve(null),
       hasPinsVp ? buildPinDetailSvgWithBackdrop("SEE-GIS-02", "DA SUBMISSION") : Promise.resolve(null),
-    ]).then(([ossmWholeSvg, seeWholeSvg, ossmAerialSvg, seeAerialSvg]) => {
+    ]).then(([ossmWholeSvg, seeWholeSvg, ossmAerialSvg, wwDetailAerialSvg, seeAerialSvg]) => {
       if (seq !== pinMapPreviewSeq) return;
       if (elGis && ossmWholeSvg) elGis.innerHTML = ossmWholeSvg;
       if (elSeeGis && seeWholeSvg) elSeeGis.innerHTML = seeWholeSvg;
       if (elPinMap && ossmAerialSvg) elPinMap.innerHTML = ossmAerialSvg;
+      if (elWwDetailMap && wwDetailAerialSvg) elWwDetailMap.innerHTML = wwDetailAerialSvg;
       if (elSeePinMap && seeAerialSvg) elSeePinMap.innerHTML = seeAerialSvg;
     }).catch(() => {});
   }
@@ -3380,6 +3408,7 @@ document.getElementById("btnCompilePackage").addEventListener("click", async () 
   try {
     logExport("Rasterizing GIS Site Map, CAD Layout Plan, Treatment Train & Engineering Cross-Sections...");
     const hasPins = Boolean(computePinMapViewport(assessment, spatial));
+    const hasWwDetail = Boolean(computeWastewaterDetailViewport(assessment, spatial));
     const isComposting = assessment.treatment_system === "composting_toilet_greywater";
     const isAwts = assessment.treatment_system === "secondary_awts";
     const hasRb = assessment.treatment_system === "secondary_reed_bed" || isComposting;
@@ -3391,11 +3420,15 @@ document.getElementById("btnCompilePackage").addEventListener("click", async () 
     const pinDetailSvg = hasPins
       ? await buildPinDetailSvgWithBackdrop("OSSM-GIS-02", "S68 SUBMISSION")
       : null;
+    const wwDetailSvg = hasWwDetail
+      ? await buildWastewaterDetailSvgWithBackdrop("OSSM-GIS-03", "S68 SUBMISSION")
+      : null;
 
     const [
       cadPngBytes,
       gisPngBytes,
       pinMapPngBytes,
+      wwDetailPngBytes,
       ttPngBytes,
       sizingPngBytes,
       bhPngBytes,
@@ -3408,7 +3441,8 @@ document.getElementById("btnCompilePackage").addEventListener("click", async () 
     ] = await Promise.all([
       rasterizeSvgToPngArrayBuffer(renderCadLayoutSvg(assessment, lastModel), "CAD Layout"),
       rasterizeSvgToPngArrayBuffer(gisWholeSvg, "GIS Site Map"),
-      pinDetailSvg ? rasterizeSvgToPngArrayBuffer(pinDetailSvg, "Infrastructure & GPS Feature Plan") : Promise.resolve(null),
+      pinDetailSvg ? rasterizeSvgToPngArrayBuffer(pinDetailSvg, "Site Infrastructure & Wastewater Layout Plan") : Promise.resolve(null),
+      wwDetailSvg ? rasterizeSvgToPngArrayBuffer(wwDetailSvg, "Zoomed Wastewater Detail Plan") : Promise.resolve(null),
       rasterizeSvgToPngArrayBuffer(renderTreatmentTrainSvg(assessment, lastModel), "Treatment Train"),
       rasterizeSvgToPngArrayBuffer(renderSizingAndWaterBalanceSvg(assessment, lastModel), "Sizing & Water Balance Chart"),
       (assessment.boreholes || []).length ? rasterizeSvgToPngArrayBuffer(renderBoreholeProfileSvg(assessment, lastModel, lastAudit), "Borehole Soil Profile") : Promise.resolve(null),
@@ -3427,12 +3461,13 @@ document.getElementById("btnCompilePackage").addEventListener("click", async () 
       ),
     ]);
 
-    const embeddedDrawingsCount = [cadPngBytes, gisPngBytes, pinMapPngBytes, ttPngBytes, sizingPngBytes, bhPngBytes, greasePngBytes, compostingPngBytes, septicPngBytes, awtsPngBytes, rbPngBytes, laaPngBytes].filter(Boolean).length;
+    const embeddedDrawingsCount = [cadPngBytes, gisPngBytes, pinMapPngBytes, wwDetailPngBytes, ttPngBytes, sizingPngBytes, bhPngBytes, greasePngBytes, compostingPngBytes, septicPngBytes, awtsPngBytes, rbPngBytes, laaPngBytes].filter(Boolean).length;
     logExport(`Rasterized ${embeddedDrawingsCount} engineering drawing(s). Compiling .DOCX + .DXF in Pyodide...`);
 
     const diagrams = {
       treatment_train: ttPngBytes,
       pin_detail_map: pinMapPngBytes,
+      wastewater_detail_map: wwDetailPngBytes,
       sizing_chart: sizingPngBytes,
       borehole_profile: bhPngBytes,
       grease_xsec: greasePngBytes,
