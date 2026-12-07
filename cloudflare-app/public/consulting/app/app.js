@@ -621,7 +621,7 @@ function createBlankAssessment() {
       licence_number: null,
       company: "Field To Forest",
       phone: "",
-      email: "consulting@fieldtoforestfarm.com",
+      email: "consulting@fieldtoforestfarm.com.au",
       postal_address: "Lismore NSW 2480",
     },
     field_pins: [],
@@ -4688,12 +4688,12 @@ document.getElementById("btnCompileSee")?.addEventListener("click", async () => 
   try {
     logEl.textContent = `[${new Date().toLocaleTimeString()}] Rasterizing GDA2020 GIS Site Location Map (SEE-GIS-01)${computePinMapViewport(assessment, spatial) ? " & Site Features Plan (SEE-GIS-02)" : ""}...`;
     const hasSeePins = Boolean(computePinMapViewport(assessment, spatial));
-    const seePinSvg = hasSeePins ? await buildPinDetailSvgWithBackdrop("SEE-GIS-02", "DA SUBMISSION") : null;
+    const [seeWholeSvg, seePinSvg] = await Promise.all([
+      buildWholeLotGisSvgWithBackdrop("SEE-GIS-01", "DA SUBMISSION"),
+      hasSeePins ? buildPinDetailSvgWithBackdrop("SEE-GIS-02", "DA SUBMISSION") : Promise.resolve(null),
+    ]);
     const [gisPngBytes, pinMapPngBytes] = await Promise.all([
-      rasterizeSvgToPngArrayBuffer(
-        renderGisSiteMapSvg(assessment, spatial, { drawingCode: "SEE-GIS-01", submissionLabel: "DA SUBMISSION", model: lastModel }),
-        "SEE GIS Site Map",
-      ),
+      rasterizeSvgToPngArrayBuffer(seeWholeSvg, "SEE GIS Site Map"),
       seePinSvg ? rasterizeSvgToPngArrayBuffer(seePinSvg, "SEE Site Features & GPS Plan") : Promise.resolve(null),
     ]);
     const photosPayload = localPhotos.map((p) => ({
@@ -4835,12 +4835,12 @@ async function boot() {
     rasterizeSvg: rasterizeSvgToPngArrayBuffer,
     renderMapPngs: async (prefix = "GIS") => {
       const hasPins = Boolean(computePinMapViewport(assessment, spatial));
-      const pinSvg = hasPins ? await buildPinDetailSvgWithBackdrop(`${prefix}-GIS-02`, "DA SUBMISSION") : null;
+      const [wholeSvg, pinSvg] = await Promise.all([
+        buildWholeLotGisSvgWithBackdrop(`${prefix}-GIS-01`, "DA SUBMISSION"),
+        hasPins ? buildPinDetailSvgWithBackdrop(`${prefix}-GIS-02`, "DA SUBMISSION") : Promise.resolve(null),
+      ]);
       const [gisPngBytes, pinMapPngBytes] = await Promise.all([
-        rasterizeSvgToPngArrayBuffer(
-          renderGisSiteMapSvg(assessment, spatial, { drawingCode: `${prefix}-GIS-01`, submissionLabel: "DA SUBMISSION", model: lastModel }),
-          `${prefix} GIS Site Map`,
-        ),
+        rasterizeSvgToPngArrayBuffer(wholeSvg, `${prefix} GIS Site Map`),
         pinSvg ? rasterizeSvgToPngArrayBuffer(pinSvg, `${prefix} Site Features Plan`) : Promise.resolve(null),
       ]);
       return { gisPngBytes, pinMapPngBytes };

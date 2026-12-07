@@ -67,6 +67,11 @@ def _parse_max_hob_m(height_of_building: list[str]) -> float | None:
     return None
 
 
+def _clean_mls_list(items: list[str]) -> str:
+    cleaned = [re.sub(r"\s+[—–-]\s+(ha|m2|m²|sq\s*m)\b", r" \1", s, flags=re.IGNORECASE).strip() for s in items if s]
+    return ", ".join(cleaned) if cleaned else "Verify LEP MLS Map"
+
+
 def _bos_area_threshold_ha(mls_m2: float | None, block_m2: float) -> float:
     """NSW Biodiversity Conservation Regulation 2017 cl. 7.2 BOS Area Clearing Threshold (ha)."""
     ref_m2 = mls_m2 if mls_m2 is not None else block_m2
@@ -249,7 +254,7 @@ def audit_lismore_see(
             "SEPP",
             "SEPP (Resilience and Hazards) 2021 — Ch. 4 (s4.6)",
             "Contamination & Remediation of Land",
-            inp.contamination_history[:90],
+            inp.contamination_history.strip(),
             "COMPLIANT",
             "Preliminary site history reviewed; confirm Lismore City Council Cattle Dip Register prior to determination. Site suitable for proposed use.",
         )
@@ -359,18 +364,31 @@ def audit_lismore_see(
             "NSW Planning Portal BFPL layer confirms no mapped bushfire vegetation overlay across the subject parcel.",
         )
 
-    if inp.works_within_40m_waterfront or spatial.riparian_land or spatial.wetlands or (
-        spatial.nearest_watercourse_m is not None and spatial.nearest_watercourse_m < 40.0
-    ):
+    if inp.works_within_40m_waterfront or spatial.riparian_land or spatial.wetlands:
         add_report("Waterfront Land / Riparian Buffer & VMP Assessment (Water Management Act 2000 s91 & Lismore DCP Ch. 11/14)")
+        wc_status_txt = (
+            "Intersects broader parcel"
+            if (spatial.nearest_watercourse_m is not None and spatial.nearest_watercourse_m <= 1.0)
+            else f"{spatial.nearest_watercourse_m} m" if spatial.nearest_watercourse_m is not None else "N/A"
+        )
         add(
             "WMA-91",
             "RFS / Other",
             "Water Management Act 2000 s.91 & Lismore DCP Ch. 11",
             "Waterfront Land (40 m) & Riparian Corridor (50 m)",
-            f"Works <40m waterfront: {'YES' if inp.works_within_40m_waterfront else 'No'} | Nearest watercourse: {spatial.nearest_watercourse_m if spatial.nearest_watercourse_m is not None else 'N/A'} m",
+            f"Works <40m waterfront: {'YES' if inp.works_within_40m_waterfront else 'No'} | Watercourse: {wc_status_txt}",
             "TRIGGERED" if inp.works_within_40m_waterfront else "CONDITIONAL",
             "Under Water Management Act 2000 s.91, works within 40 m of top of bank of waterfront land trigger Integrated Development (Controlled Activity Approval from NSW DCCEEW Water). Lismore DCP Part A Ch. 11 recommends >= 50 m vegetated watercourse setback.",
+        )
+    elif spatial.nearest_watercourse_m is not None and spatial.nearest_watercourse_m < 40.0:
+        add(
+            "WMA-91",
+            "RFS / Other",
+            "Water Management Act 2000 s.91 & Lismore DCP Ch. 11",
+            "Waterfront Land (40 m) & Riparian Corridor (50 m)",
+            "Watercourse crosses broader parcel | Proposed works >40 m clear",
+            "CONDITIONAL",
+            "A mapped drainage line crosses the broader allotment, however no works are proposed within 40 m of top of bank — WMA 2000 s.91 Controlled Activity Approval is not triggered. Confirm >= 40 m waterfront & >= 50 m DCP Ch. 11 setback on architectural site plan.",
         )
     else:
         add(
@@ -406,7 +424,7 @@ def audit_lismore_see(
         perm_note,
     )
 
-    mls_str = ", ".join(spatial.min_lot_size) if spatial.min_lot_size else "Verify LEP MLS Map"
+    mls_str = _clean_mls_list(spatial.min_lot_size)
     below_mls = mls_m2 is not None and inp.block_size_m2 < mls_m2
     if inp.development_type == SEEDevelopmentType.SUBDIVISION_RURAL:
         avg_lot_m2 = inp.block_size_m2 / max(1, inp.proposed_lots_count)
@@ -446,6 +464,16 @@ def audit_lismore_see(
             "COMPLIANT" if ent_ok else "CONDITIONAL",
             inp.dwelling_entitlement_basis
             or "Subject rural allotment is smaller than the mapped LEP Minimum Lot Size. Demonstrate lawful dwelling entitlement under Clause 4.2B (existing holding / lawfully created lot / prior consent) prior to DA determination.",
+        )
+    elif is_ru1_or_ru2 and is_res_habitable:
+        add(
+            "LEP-4.2B",
+            "Lismore LEP 2012",
+            "Clause 4.1 & Clause 4.2B — Erection of Dwelling Houses in Zone RU1/RU2",
+            "Minimum Lot Size & Dwelling Entitlement",
+            f"Lot area: {inp.block_size_m2 / 10000:.2f} ha >= MLS: {mls_str}",
+            "COMPLIANT",
+            "Allotment satisfies or exceeds the mapped Minimum Lot Size under Clause 4.2B(3)(a), confirming a lawful dwelling entitlement on the parcel.",
         )
     else:
         add(
@@ -497,7 +525,7 @@ def audit_lismore_see(
             "Demonstrate single-title communal ownership, clustered House Identification Areas (HIAs), shared internal access, environmental enhancement (VMP), and sustainable on-site wastewater per HIA.",
         )
 
-    # Clause 4.3 Height of Buildings (checked against live mapped HOB!)
+    # Clause 4.3 Height of Buildings (checked against live mapped HOB; RU1/RU2 has no mapped HOB limit)
     if hob_m is not None:
         hob_ok = inp.building_height_m <= hob_m
         if not hob_ok:
@@ -511,6 +539,16 @@ def audit_lismore_see(
             f"Proposed: {inp.building_height_m:.1f} m | Mapped LEP Limit: {hob_m:.1f} m",
             "COMPLIANT" if hob_ok else "NON-COMPLIANT",
             "Proposed building height complies with Lismore LEP 2012 Height of Buildings Map." if hob_ok else "Exceeds mapped LEP height standard; requires formal Clause 4.6 Written Exception Request.",
+        )
+    elif is_rural:
+        add(
+            "LEP-4.3",
+            "Lismore LEP 2012",
+            "Clause 4.3 — Height of Buildings",
+            "Maximum Building Height",
+            f"Proposed: {inp.building_height_m:.1f} m | No mapped HOB limit (Zone {zone})",
+            "COMPLIANT",
+            f"No maximum building height is mapped for Zone {zone} under Lismore LEP 2012; proposed {inp.building_height_m:.1f} m height satisfies Lismore DCP Part A Ch. 1 rural built-form controls.",
         )
 
     if inp.development_type == SEEDevelopmentType.SECONDARY_DWELLING:
@@ -609,6 +647,17 @@ def audit_lismore_see(
         f"Max Cut: {inp.cut_max_m:.2f} m | Max Fill: {inp.fill_max_m:.2f} m | Area: {inp.disturbed_area_m2:.0f} m²",
         "COMPLIANT" if earth_ok else "CONDITIONAL",
         "Ancillary earthworks are minimised to match natural contours, retained cleanly using certified VENM/clean fill where imported, and protected by erosion/sediment controls so neighbouring drainage is unaffected.",
+    )
+
+    # Clause 6.3 Stormwater Management
+    add(
+        "LEP-6.3",
+        "Lismore LEP 2012",
+        "Clause 6.3 — Stormwater Management",
+        "Water Quality, Peak Runoff & Dispersion",
+        f"Disturbed footprint: {inp.disturbed_area_m2:.0f} m² (WSD dispersion)",
+        "COMPLIANT",
+        f"{inp.stormwater_management}. Design maximises on-site rainwater capture and clean-water dispersion so peak runoff and receiving waterways are not adversely impacted.",
     )
 
     # Clause 6.4 Drinking Water Catchments

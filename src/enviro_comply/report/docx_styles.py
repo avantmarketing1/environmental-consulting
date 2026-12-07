@@ -196,10 +196,14 @@ def add_callout(doc: Document, title: str, body: str, fill_hex: str = "F0FDF4", 
     rb.font.color.rgb = SLATE
 
 
-def add_kv_table(doc: Document, rows: list[tuple[str, str]], col_widths=(2.35, 4.35)) -> None:
+def add_kv_table(doc: Document, rows: list[tuple[str, str]], col_widths=(2.35, 4.35), compact: bool = False) -> None:
     tbl = doc.add_table(rows=len(rows), cols=2)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
     set_table_borders(tbl)
+    if compact:
+        _set_table_cell_margins(tbl, top=36, bottom=36, left=95, right=95)
+    pad_pt = Pt(1.0) if compact else Pt(2)
+    f_pt = Pt(8.5) if compact else Pt(9.2)
     for idx, (k, v) in enumerate(rows):
         row = tbl.rows[idx]
         _mark_row_cant_split(row)
@@ -208,18 +212,18 @@ def add_kv_table(doc: Document, rows: list[tuple[str, str]], col_widths=(2.35, 4
         c1.width = Inches(col_widths[1])
         shade_cell(c0, "F1F5F9")
         p0 = c0.paragraphs[0]
-        p0.paragraph_format.space_before = Pt(2)
-        p0.paragraph_format.space_after = Pt(2)
+        p0.paragraph_format.space_before = pad_pt
+        p0.paragraph_format.space_after = pad_pt
         r0 = p0.add_run(k)
         r0.bold = True
-        r0.font.size = Pt(9.2)
+        r0.font.size = f_pt
         r0.font.color.rgb = NAVY
 
         p1 = c1.paragraphs[0]
-        p1.paragraph_format.space_before = Pt(2)
-        p1.paragraph_format.space_after = Pt(2)
+        p1.paragraph_format.space_before = pad_pt
+        p1.paragraph_format.space_after = pad_pt
         r1 = p1.add_run(v)
-        r1.font.size = Pt(9.2)
+        r1.font.size = f_pt
         r1.font.color.rgb = SLATE
 
 
@@ -228,10 +232,17 @@ def add_grid_table(
     headers: list[str],
     rows: list[list[str]],
     status_col: int | None = None,
+    compact: bool = False,
 ) -> None:
     tbl = doc.add_table(rows=len(rows) + 1, cols=len(headers))
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
     set_table_borders(tbl)
+    if compact:
+        _set_table_cell_margins(tbl, top=32, bottom=32, left=80, right=80)
+    hdr_pad = Pt(1.8) if compact else Pt(3)
+    cell_pad = Pt(1.0) if compact else Pt(2)
+    hdr_font = Pt(8.2) if compact else Pt(8.7)
+    cell_font = Pt(8.0) if compact else Pt(8.5)
 
     hdr_row = tbl.rows[0]
     _mark_row_header(hdr_row)
@@ -240,11 +251,11 @@ def add_grid_table(
         cell = hdr_row.cells[j]
         shade_cell(cell, "143628")
         p = cell.paragraphs[0]
-        p.paragraph_format.space_before = Pt(3)
-        p.paragraph_format.space_after = Pt(3)
+        p.paragraph_format.space_before = hdr_pad
+        p.paragraph_format.space_after = hdr_pad
         r = p.add_run(h)
         r.bold = True
-        r.font.size = Pt(8.7)
+        r.font.size = hdr_font
         r.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
 
     for i, rdata in enumerate(rows):
@@ -255,10 +266,10 @@ def add_grid_table(
             cell = row.cells[j]
             shade_cell(cell, bg)
             p = cell.paragraphs[0]
-            p.paragraph_format.space_before = Pt(2)
-            p.paragraph_format.space_after = Pt(2)
+            p.paragraph_format.space_before = cell_pad
+            p.paragraph_format.space_after = cell_pad
             r = p.add_run(str(val))
-            r.font.size = Pt(8.5)
+            r.font.size = cell_font
             if status_col is not None and j == status_col:
                 r.bold = True
                 u = str(val).upper()

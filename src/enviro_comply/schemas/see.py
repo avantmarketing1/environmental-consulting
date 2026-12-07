@@ -129,7 +129,7 @@ class SEEAssessmentInput(BaseModel):
             qualification="B.App.Sci. (Natural Resource Management)",
             licence_number=None,
             company="Field To Forest",
-            email="hello@fieldtoforestfarm.com.au",
+            email="consulting@fieldtoforestfarm.com.au",
             postal_address="Lismore NSW 2480",
         )
     )

@@ -114,7 +114,7 @@ def build_rfi_docx_report(
     p_cert.paragraph_format.space_before = Pt(14)
     rc = p_cert.add_run(
         f"Yours faithfully,\n{inp.consultant.name} ({inp.consultant.qualification})\n"
-        f"{inp.consultant.company or 'Field To Forest Environmental Consulting'}  |  {inp.consultant.email or 'hello@fieldtoforestfarm.com.au'}"
+        f"{inp.consultant.company or 'Field To Forest Environmental Consulting'}  |  {inp.consultant.email or 'consulting@fieldtoforestfarm.com.au'}"
     )
     rc.bold = True
     rc.font.color.rgb = NAVY

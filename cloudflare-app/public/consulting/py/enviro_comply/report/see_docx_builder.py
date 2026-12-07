@@ -7,6 +7,7 @@ Pure python-docx (no matplotlib dependency) so it runs identically in Python CLI
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 from docx import Document
 from docx.shared import Inches, Pt
@@ -29,6 +30,36 @@ from enviro_comply.report.docx_styles import (
 )
 from enviro_comply.schemas.ossm import SpatialPreCheckResult
 from enviro_comply.schemas.see import SEEAssessmentInput, SEEComplianceAuditResult
+
+
+def _clean_mls_str(items: list[str] | None) -> str:
+    if not items:
+        return "Verify LEP MLS"
+    cleaned = [re.sub(r"\s+[—–-]\s+(ha|m2|m²|sq\s*m)\b", r" \1", s, flags=re.IGNORECASE).strip() for s in items if s]
+    return ", ".join(cleaned) if cleaned else "Verify LEP MLS"
+
+
+def _infer_locality_suburb(spatial: SpatialPreCheckResult, site_address: str) -> str:
+    sub = (spatial.locality_suburb or "").strip()
+    if sub and sub.lower() not in ("lismore shire", "nsw"):
+        return sub
+    m = re.search(r",\s*([A-Za-z][A-Za-z\s'-]{1,35}?)(?:\s+NSW\b|\s+\d{4}\b|$)", site_address or "", flags=re.IGNORECASE)
+    if m:
+        return m.group(1).strip().title()
+    return sub or "Lismore Shire"
+
+
+def _clean_see_prose(text: str) -> str:
+    """Sanitise any raw enum tokens or formatting artefacts from AI-drafted SEE narratives."""
+    t = re.sub(r"\s*\(none_pasture\)", "", text)
+    t = t.replace("none_pasture", "rural grazing pasture")
+    t = t.replace("macadamia_horticulture", "macadamia horticulture")
+    t = t.replace("macadamia_dehusking", "macadamia de-husking")
+    t = t.replace("cattle_yards", "cattle yards")
+    t = t.replace("rural_industry", "rural industry")
+    t = re.sub(r"\b(\d+(?:\.\d+)?)\s+[—–-]\s+(ha|m2|m²)\b", r"\1 \2", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bthe proposed Proposed\b", "the proposed", t)
+    return t
 
 
 def build_see_docx_report(
@@ -79,8 +110,12 @@ def build_see_docx_report(
     )
 
     zone_str = ", ".join(spatial.land_zoning) if spatial.land_zoning else "Verify Lismore LEP 2012"
-    mls_str = ", ".join(spatial.min_lot_size) if spatial.min_lot_size else "Verify LEP MLS"
+    mls_str = _clean_mls_str(spatial.min_lot_size)
+    locality_str = _infer_locality_suburb(spatial, inp.site_address)
     dev_type_label = inp.development_type.value.replace("_", " ").title()
+    consultant_email = (inp.consultant.email or "consulting@fieldtoforestfarm.com.au").strip()
+    if consultant_email.lower() == "consulting@fieldtoforestfarm.com":
+        consultant_email = "consulting@fieldtoforestfarm.com.au"
 
     # =========================================================================
     # PAGE 1: COVER SHEET & DA SUMMARY
@@ -93,7 +128,7 @@ def build_see_docx_report(
     r_co.font.color.rgb = NAVY
     raw_lic = (inp.consultant.licence_number or "").strip()
     valid_lic = raw_lic if raw_lic and raw_lic.upper() != "FTF-NSW" else None
-    bits = [inp.consultant.qualification, f"Lic: {valid_lic}" if valid_lic else None, inp.consultant.email, inp.consultant.postal_address]
+    bits = [inp.consultant.qualification, f"Lic: {valid_lic}" if valid_lic else None, consultant_email, inp.consultant.postal_address]
     r_sub = p_hdr.add_run("  |  ".join([b for b in bits if b]))
     r_sub.font.size = Pt(8.5)
     r_sub.font.color.rgb = MUTED
@@ -166,7 +201,13 @@ def build_see_docx_report(
     # PAGE 2: DOCUMENT CONTROL & TABLE OF CONTENTS
     # =========================================================================
     _add_heading(doc, "Table of Contents", level=1)
-    add_dynamic_toc_field(doc)
+    p_toc_sub = doc.add_paragraph()
+    p_toc_sub.paragraph_format.space_before = Pt(0)
+    p_toc_sub.paragraph_format.space_after = Pt(6)
+    r_tsub = p_toc_sub.add_run("Report Structure & Statutory Assessment Mapping (EP&A Act 1979 s4.15, Lismore LEP 2012 & DCP 2012)")
+    r_tsub.italic = True
+    r_tsub.font.size = Pt(8.8)
+    r_tsub.font.color.rgb = MUTED
     _add_grid_table(
         doc,
         ["Section", "Statement of Environmental Effects Contents", "Statutory Reference"],
@@ -200,7 +241,7 @@ def build_see_docx_report(
     # =========================================================================
     _add_heading(doc, "1. Executive Summary", level=1)
     if cn and cn.executive_summary:
-        for para in [p.strip() for p in cn.executive_summary.split("\n\n") if p.strip()]:
+        for para in [p.strip() for p in _clean_see_prose(cn.executive_summary).split("\n\n") if p.strip()]:
             doc.add_paragraph(para)
     else:
         doc.add_paragraph(
@@ -223,7 +264,7 @@ def build_see_docx_report(
     # =========================================================================
     _add_heading(doc, "2. Site Context, Property Description & GIS Location Map", level=1)
     if cn and cn.site_and_locality_context:
-        for para in [p.strip() for p in cn.site_and_locality_context.split("\n\n") if p.strip()]:
+        for para in [p.strip() for p in _clean_see_prose(cn.site_and_locality_context).split("\n\n") if p.strip()]:
             doc.add_paragraph(para)
     else:
         doc.add_paragraph(
@@ -232,12 +273,17 @@ def build_see_docx_report(
             f"{inp.existing_use_and_structures}."
         )
 
+    wc_display = (
+        "Intersects broader parcel (confirm works > 40 m from top of bank)"
+        if (spatial.nearest_watercourse_m is not None and spatial.nearest_watercourse_m <= 1.0)
+        else (f"{spatial.nearest_watercourse_m:.1f} m from parcel boundary" if spatial.nearest_watercourse_m is not None else "None within 300 m")
+    )
     _add_kv_table(
         doc,
         [
             ("Cadastre Parcel ID", spatial.lot_id_string),
             ("Parcel Centroid (GDA2020 MGA56)", f"E {spatial.centroid_easting_mga56:.1f}, N {spatial.centroid_northing_mga56:.1f} (Lat {spatial.centroid_lat}, Lon {spatial.centroid_lon})" if spatial.centroid_easting_mga56 else "Verify on site"),
-            ("Locality / LGA", f"{spatial.locality_suburb or 'Lismore Shire'}  |  {spatial.lga_name or inp.lga}"),
+            ("Locality / LGA", f"{locality_str}  |  {spatial.lga_name or inp.lga}"),
             ("Land Zoning & Minimum Lot Size", f"{zone_str}  |  MLS: {mls_str}" + (f"  |  HOB: {', '.join(spatial.height_of_building)}" if spatial.height_of_building else "")),
             ("Heritage Conservation (Cl. 5.10)", ", ".join(spatial.heritage_items) if spatial.heritage_items else "No mapped EPI heritage item"),
             ("Flood Planning / Landslide", f"Flood Planning: {'YES' if spatial.flood_planning else 'No'}  |  Landslide Risk: {'YES' if spatial.landslide_risk else 'No'}"),
@@ -245,15 +291,16 @@ def build_see_docx_report(
             ("Acid Sulfate Soils (ASS)", ", ".join(spatial.acid_sulfate_soils) if spatial.acid_sulfate_soils else "None mapped"),
             ("Drinking Water Catchment (Cl. 6.4)", "YES — Rous Water Guidelines Apply" if spatial.drinking_water_catchment else "No"),
             ("Biodiversity / Koala CKPoM / Riparian", f"Biodiversity: {'Yes' if spatial.terrestrial_biodiversity else 'No'} | SE Lismore CKPoM: {'YES' if spatial.in_lismore_ckpom_area else 'No'} | Riparian/Wetlands: {'Yes' if (spatial.riparian_land or spatial.wetlands) else 'No'}"),
-            ("Nearest Mapped Watercourse", f"{spatial.nearest_watercourse_m:.1f} m from parcel edge" if spatial.nearest_watercourse_m is not None else "None within 300 m"),
+            ("Nearest Mapped Watercourse", wc_display),
         ],
+        compact=True,
     )
 
     _add_figure(
         doc,
         gis_map_png,
         "Figure 1: GDA2020 / MGA Zone 56 Whole-Parcel Site Location, Cadastre, Contours & Watercourse Buffer Map (Drawing SEE-GIS-01).",
-        width_in=6.5,
+        width_in=6.4,
     )
 
     if (pin_map_png and pin_map_png.exists()) or field_pins:
@@ -261,8 +308,8 @@ def build_see_docx_report(
         _add_figure(
             doc,
             pin_map_png,
-            "Figure 2: GDA2020 / MGA Zone 56 Exact GPS Feature Plan (Drawing SEE-GIS-02). Features are identified by the symbol legend and coordinate schedule below.",
-            width_in=6.5,
+            "Figure 2: GDA2020 / MGA Zone 56 To-Scale CAD Site Infrastructure & Works Plan (Drawing SEE-GIS-02). Features are identified by the symbol legend and coordinate schedule below.",
+            width_in=6.0,
         )
         if field_pins:
             _PIN_TYPE_LABELS = {
@@ -272,6 +319,9 @@ def build_see_docx_report(
                 "farm_shed": "Farm Shed / Barn",
                 "commercial_kitchen": "Commercial / Food Shed",
                 "septic_tank": "Septic Tank",
+                "awts": "AWTS Unit",
+                "composting_toilet": "Composting Toilet",
+                "distribution_box": "Distribution Box",
                 "grease_arrestor": "Grease Arrestor",
                 "reed_bed": "Reed Bed",
                 "pump_well": "Pump Well",
@@ -300,6 +350,7 @@ def build_see_docx_report(
                 doc,
                 ["Feature Label", "Type", "MGA56 Easting (E)", "MGA56 Northing (N)", "WGS84 Lat / Lon"],
                 pin_rows,
+                compact=True,
             )
 
     doc.add_page_break()
@@ -309,7 +360,7 @@ def build_see_docx_report(
     # =========================================================================
     _add_heading(doc, "3. Description of Proposed Development", level=1)
     if cn and cn.proposal_details_narrative:
-        for para in [p.strip() for p in cn.proposal_details_narrative.split("\n\n") if p.strip()]:
+        for para in [p.strip() for p in _clean_see_prose(cn.proposal_details_narrative).split("\n\n") if p.strip()]:
             doc.add_paragraph(para)
         if cn.source_documents_summary:
             _add_callout(doc, "Supporting Plans & Documents Reviewed", cn.source_documents_summary, fill_hex="F8FAFC", border_hex="475569")
@@ -380,7 +431,7 @@ def build_see_docx_report(
     # =========================================================================
     _add_heading(doc, "5. Lismore Local Environmental Plan (LEP) 2012 Assessment", level=1)
     if cn and cn.statutory_zone_justification:
-        for para in [p.strip() for p in cn.statutory_zone_justification.split("\n\n") if p.strip()]:
+        for para in [p.strip() for p in _clean_see_prose(cn.statutory_zone_justification).split("\n\n") if p.strip()]:
             doc.add_paragraph(para)
     else:
         doc.add_paragraph(
@@ -413,7 +464,7 @@ def build_see_docx_report(
     # =========================================================================
     _add_heading(doc, "7. Environmental, Amenity & Natural Hazard Impact Assessment (s4.15(1)(b))", level=1)
     if cn and cn.environmental_impacts_and_mitigation:
-        for para in [p.strip() for p in cn.environmental_impacts_and_mitigation.split("\n\n") if p.strip()]:
+        for para in [p.strip() for p in _clean_see_prose(cn.environmental_impacts_and_mitigation).split("\n\n") if p.strip()]:
             doc.add_paragraph(para)
     else:
         _add_bullet(doc, f"{'Site is mapped Bushfire Prone Land (' + ', '.join(spatial.bushfire_prone_land) + '); compliance with Planning for Bush Fire Protection 2019 (BAL rating, APZ, 20,000 L static water supply & compliant access) will be demonstrated.' if spatial.bushfire_prone_land else 'Site is not mapped as Bushfire Prone Land on NSW Planning Portal overlays.'}", "Bushfire Risk: ")
@@ -441,7 +492,7 @@ def build_see_docx_report(
     # =========================================================================
     _add_heading(doc, "8. Site Suitability (s4.15(1)(c)), Public Interest (s4.15(1)(e)) & Mitigation Schedule", level=1)
     if cn and cn.site_suitability_and_public_interest:
-        for para in [p.strip() for p in cn.site_suitability_and_public_interest.split("\n\n") if p.strip()]:
+        for para in [p.strip() for p in _clean_see_prose(cn.site_suitability_and_public_interest).split("\n\n") if p.strip()]:
             doc.add_paragraph(para)
     else:
         doc.add_paragraph(
@@ -490,9 +541,11 @@ def build_see_docx_report(
     # SECTION 10: CONCLUSION, DA LODGEMENT CHECKLIST & CERTIFICATION
     # =========================================================================
     _add_heading(doc, "10. Conclusion, NSW Planning Portal DA Checklist & Certification", level=1)
+    title_clean = inp.proposal_title.strip()
+    prop_phrase = title_clean if title_clean.lower().startswith("proposed ") else f"proposed {title_clean}"
     doc.add_paragraph(
         f"Having regard to Section 4.15 of the Environmental Planning and Assessment Act 1979, Lismore LEP 2012, "
-        f"and Lismore DCP 2012, the proposed {inp.proposal_title} at {inp.site_address} (Lot {inp.lot_number} {inp.plan_label}) "
+        f"and Lismore DCP 2012, the {prop_phrase} at {inp.site_address} (Lot {inp.lot_number} {inp.plan_label}) "
         f"is permissible, environmentally sustainable, and warrants favourable determination by {inp.lga} subject to standard conditions of consent."
     )
 

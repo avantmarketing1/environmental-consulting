@@ -68,7 +68,7 @@ class KPoMAssessmentInput(BaseModel):
             name="Field To Forest Environmental Consulting",
             qualification="B.App.Sci. (Natural Resource Management)",
             company="Field To Forest",
-            email="hello@fieldtoforestfarm.com.au",
+            email="consulting@fieldtoforestfarm.com.au",
             postal_address="Lismore NSW 2480",
         )
     )

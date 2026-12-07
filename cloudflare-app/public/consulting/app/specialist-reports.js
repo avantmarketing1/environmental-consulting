@@ -982,7 +982,7 @@ function buildBaseMeta(a, suffix) {
     consultant: {
       ...(a.consultant || {}),
       name: a.consultant?.name || "Field To Forest Environmental Consulting",
-      email: "hello@fieldtoforestfarm.com.au",
+      email: "consulting@fieldtoforestfarm.com.au",
     },
   };
 }
