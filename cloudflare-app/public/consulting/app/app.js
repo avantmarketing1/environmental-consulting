@@ -4524,15 +4524,31 @@ function buildSeeInputFromForm() {
   let linkedOssm = null;
   if (linkOssm && lastModel) {
     const tr = lastModel.trench_layout;
+    const isComposting = assessment.treatment_system === "composting_toilet_greywater";
+    const isAwts = assessment.treatment_system === "secondary_awts";
+    const laaType = assessment.land_application_type || "eta_beds";
+    const tankCapStr = Number(lastModel.septic_tank_min_l || 0).toLocaleString("en-AU");
     const parts = [
-      `Concurrent Section 68 OSSM System (${assessment.project_ref}): ${lastModel.total_flow_ld} L/day (${lastModel.design_persons} EP)`,
+      `Concurrent Section 68 OSSM System (${assessment.project_ref}): ${lastModel.total_flow_ld} L/day ${isComposting ? "greywater " : ""}(${lastModel.design_persons} EP)`,
     ];
-    if (lastModel.grease_arrestor_min_l > 0) parts.push(`${lastModel.grease_arrestor_min_l} L Grease Arrestor (AS/NZS 3500.2)`);
-    parts.push(`${lastModel.septic_tank_min_l} L Septic Tank`);
+    if (lastModel.grease_arrestor_min_l > 0) parts.push(`${Number(lastModel.grease_arrestor_min_l).toLocaleString("en-AU")} L Grease Arrestor (AS/NZS 3500.2)`);
+    if (isComposting) {
+      parts.push(`Waterless Composting Toilet (AS/NZS 1546.2 — zero blackwater) + ${tankCapStr} L Greywater ${lastModel.tank_construction_label || "Septic Tank"} (LCC Table 10 greywater-only sizing)`);
+    } else if (isAwts) {
+      parts.push(`${lastModel.awts_model_label || "NSW Health Accredited AWTS"} (AS/NZS 1546.3)`);
+    } else {
+      parts.push(`${tankCapStr} L ${lastModel.tank_construction_label || "All-Waste Septic Tank"} (AS/NZS 1546.1)`);
+    }
     if (lastModel.recommended_reed_bed_count > 0) {
       parts.push(`${lastModel.recommended_reed_bed_count}× ${lastModel.recommended_reed_bed_model} (${lastModel.recommended_reed_bed_provided_m2} m²)`);
     }
-    parts.push(`${lastModel.required_laa_m2} m² LAA (${tr.number_of_trenches}× ${tr.trench_length_m} m × ${tr.trench_width_m} m) + 100% Reserve LAA (${lastModel.reserve_laa_m2} m²)`);
+    if (laaType === "surface_spray_irrigation") {
+      parts.push(`${lastModel.required_laa_m2} m² Surface Spray Irrigation LAA + 100% Reserve LAA (${lastModel.reserve_laa_m2} m²)`);
+    } else if (laaType !== "eta_beds") {
+      parts.push(`${lastModel.required_laa_m2} m² Subsurface Drip Irrigation (SDI) LAA + 100% Reserve LAA (${lastModel.reserve_laa_m2} m²)`);
+    } else {
+      parts.push(`${lastModel.required_laa_m2} m² ETA Bed LAA (${tr.number_of_trenches}× ${tr.trench_length_m} m × ${tr.trench_width_m} m) + 100% Reserve LAA (${lastModel.reserve_laa_m2} m²)`);
+    }
     linkedOssm = parts.join(" → ");
   }
 
