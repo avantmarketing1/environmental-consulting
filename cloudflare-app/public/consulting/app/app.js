@@ -34,7 +34,7 @@ import {
   renderSprayCrossSectionSvg,
   renderTreatmentTrainSvg,
   renderWastewaterDetailPlanSvg,
-} from "./diagrams.js?v=34";
+} from "./diagrams.js?v=35";
 import {
   deleteOfflineDraft,
   deleteOfflinePhoto,
@@ -2632,7 +2632,7 @@ function renderMapPins() {
 
     const isTextLabel = p.feature_type === "custom_label";
     const iconHtml = isTextLabel
-      ? `<div class="ftf-map-pin-label" style="background:rgba(255,255,255,0.94);color:#0f172a;border:1.5px solid #0f172a;font-weight:800;white-space:nowrap;transform:translate(-50%,-50%);">${escHtml(p.label)}</div>`
+      ? `<div class="ftf-map-text-overlay" title="Drag anywhere on label to move · Click to edit or delete"><span style="opacity:0.75;font-size:10px;">⋮⋮</span><span>${escHtml(p.label)}</span></div>`
       : `
       <div class="ftf-map-pin-wrap${showLabels ? "" : " hide-lbl"}">
         ${renderPinMarkerSvg(p.feature_type, iconPx)}
@@ -2641,12 +2641,13 @@ function renderMapPins() {
     `;
     const marker = L.marker([lat, lng], {
       draggable: true,
+      zIndexOffset: isTextLabel ? 500 : 0,
       icon: L.divIcon({
         className: "leaflet-custom-pin",
         html: iconHtml,
-        iconSize: isTextLabel ? [0, 0] : [iconPx, iconPx],
+        iconSize: isTextLabel ? null : [iconPx, iconPx],
         iconAnchor: isTextLabel ? [0, 0] : [iconPx / 2, iconPx / 2],
-        popupAnchor: [0, -iconPx / 2 - 4],
+        popupAnchor: isTextLabel ? [0, -16] : [0, -iconPx / 2 - 4],
       }),
     }).addTo(wbPinsLayer);
 
@@ -3020,6 +3021,29 @@ function renderDrawingsOnMap() {
     if (pts.length < 2) return;
     const spec = MAP_DRAWING_SPECS[drw.subtype] || MAP_DRAWING_SPECS.custom_zone;
     let layer = null;
+    let labelMarker = null;
+
+    const attachDrawingLabelMarker = (defaultPos, html, borderCol) => {
+      const pos = Array.isArray(drw.label_pos) && drw.label_pos.length >= 2 ? drw.label_pos : defaultPos;
+      const lm = L.marker(pos, {
+        draggable: true,
+        zIndexOffset: 420,
+        icon: L.divIcon({
+          className: "leaflet-custom-pin",
+          html: `<div class="ftf-cad-label-overlay" style="border-color:${borderCol};" title="Drag label to reposition · Click to edit">${html}</div>`,
+          iconSize: null,
+          iconAnchor: [0, 0],
+          popupAnchor: [0, -14],
+        }),
+      }).addTo(wbDrawingsLayer);
+      lm.on("dragend", () => {
+        const p = lm.getLatLng();
+        drw.label_pos = [Number(p.lat.toFixed(6)), Number(p.lng.toFixed(6))];
+        syncStateFromForm();
+        showToast(`Repositioned "${drw.label}" label.`, "info", 1600);
+      });
+      return lm;
+    };
 
     if (drw.kind === "polygon" && pts.length >= 3) {
       layer = L.polygon(pts, {
@@ -3031,14 +3055,11 @@ function renderDrawingsOnMap() {
       }).addTo(wbDrawingsLayer);
       const center = layer.getBounds().getCenter();
       const areaTxt = drw.area_m2 >= 10000 ? `${(drw.area_m2 / 10000).toFixed(2)} ha` : `${Number(drw.area_m2 || 0).toLocaleString("en-AU")} m²`;
-      L.marker(center, {
-        interactive: false,
-        icon: L.divIcon({
-          className: "leaflet-custom-pin",
-          html: `<div class="ftf-map-pin-label" style="background:rgba(15,23,42,0.88);color:#fff;border-color:${spec.color};white-space:nowrap;transform:translate(-50%,-50%);">${escHtml(drw.label)} (${areaTxt})</div>`,
-          iconSize: [0, 0],
-        }),
-      }).addTo(wbDrawingsLayer);
+      labelMarker = attachDrawingLabelMarker(
+        [center.lat, center.lng],
+        `<span style="opacity:0.7;font-size:9px;">⋮⋮</span><span>${escHtml(drw.label)} (${areaTxt})</span>`,
+        spec.color || "#22c55e",
+      );
     } else if (drw.kind === "dimension") {
       layer = L.polyline(pts, {
         color: "#facc15",
@@ -3046,14 +3067,11 @@ function renderDrawingsOnMap() {
         dashArray: "5,3",
       }).addTo(wbDrawingsLayer);
       const mid = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
-      L.marker(mid, {
-        interactive: false,
-        icon: L.divIcon({
-          className: "leaflet-custom-pin",
-          html: `<div class="ftf-map-pin-label" style="background:#0f172a;color:#fef08a;border-color:#facc15;font-weight:800;white-space:nowrap;transform:translate(-50%,-50%);">↔ ${escHtml(drw.label || `${Number(drw.length_m || 0).toFixed(1)} m`)}</div>`,
-          iconSize: [0, 0],
-        }),
-      }).addTo(wbDrawingsLayer);
+      labelMarker = attachDrawingLabelMarker(
+        mid,
+        `<span style="color:#fef08a;">↔ ${escHtml(drw.label || `${Number(drw.length_m || 0).toFixed(1)} m`)}</span>`,
+        "#facc15",
+      );
     } else {
       layer = L.polyline(pts, {
         color: drw.subtype === "driveway" ? "#e2e8f0" : (spec.color || "#f97316"),
@@ -3066,19 +3084,17 @@ function renderDrawingsOnMap() {
       }
       const midIdx = Math.floor(pts.length / 2);
       const mid = pts.length === 2 ? [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2] : pts[midIdx];
-      L.marker(mid, {
-        interactive: false,
-        icon: L.divIcon({
-          className: "leaflet-custom-pin",
-          html: `<div class="ftf-map-pin-label" style="background:rgba(15,23,42,0.86);color:#fff;border-color:${spec.color};white-space:nowrap;transform:translate(-50%,-50%);">${escHtml(drw.label)}${drw.length_m ? ` (${Math.round(drw.length_m)} m)` : ""}</div>`,
-          iconSize: [0, 0],
-        }),
-      }).addTo(wbDrawingsLayer);
+      labelMarker = attachDrawingLabelMarker(
+        mid,
+        `<span style="opacity:0.7;font-size:9px;">⋮⋮</span><span>${escHtml(drw.label)}${drw.length_m ? ` (${Math.round(drw.length_m)} m)` : ""}</span>`,
+        spec.color || "#e2e8f0",
+      );
     }
 
-    if (layer) {
-      layer.bindPopup(() => buildDrawingEditorPopupHtml(assessment.map_drawings[idx], idx), { maxWidth: 270 });
-      layer.on("popupopen", (ev) => {
+    const bindDrawingPopup = (target) => {
+      if (!target) return;
+      target.bindPopup(() => buildDrawingEditorPopupHtml(assessment.map_drawings[idx], idx), { maxWidth: 270 });
+      target.on("popupopen", (ev) => {
         const root = ev.popup.getElement();
         if (!root) return;
         root.querySelector(".dp-save")?.addEventListener("click", () => {
@@ -3090,7 +3106,7 @@ function renderDrawingsOnMap() {
           if (nextLbl) cur.label = nextLbl;
           if (nextW) cur.width_m = Number(nextW);
           cur.layers = checked.length ? checked : ["common"];
-          layer.closePopup();
+          target.closePopup();
           renderDrawingsOnMap();
           renderMapDrawingsList();
           syncStateFromForm();
@@ -3098,14 +3114,16 @@ function renderDrawingsOnMap() {
         });
         root.querySelector(".dp-del")?.addEventListener("click", () => {
           const removed = assessment.map_drawings.splice(idx, 1)[0];
-          layer.closePopup();
+          target.closePopup();
           renderDrawingsOnMap();
           renderMapDrawingsList();
           syncStateFromForm();
           showToast(`Removed CAD drawing "${removed?.label || "Shape"}".`, "warn", 2000);
         });
       });
-    }
+    };
+    bindDrawingPopup(layer);
+    bindDrawingPopup(labelMarker);
   });
 
   // Render live in-progress drawing sketch

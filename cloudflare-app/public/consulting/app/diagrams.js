@@ -2412,8 +2412,9 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
       const strokeCol = drw.color || dSpec.color || "#22c55e";
       customZonesSvg += `<path d="${pathD}" fill="${fillCol}" stroke="rgba(15,23,42,0.72)" stroke-width="3.2" />`;
       customZonesSvg += `<path d="${pathD}" fill="none" stroke="${strokeCol}" stroke-width="1.8" stroke-dasharray="${dSpec.dash || "6,3"}" />`;
-      const cx = pxPts.reduce((s, p) => s + p[0], 0) / pxPts.length;
-      const cy = pxPts.reduce((s, p) => s + p[1], 0) / pxPts.length;
+      const [cx, cy] = Array.isArray(drw.label_pos) && drw.label_pos.length >= 2
+        ? proj(Number(drw.label_pos[1]), Number(drw.label_pos[0]))
+        : [pxPts.reduce((s, p) => s + p[0], 0) / pxPts.length, pxPts.reduce((s, p) => s + p[1], 0) / pxPts.length];
       if (cx > mapX + 12 && cx < mapX + mapW - 12 && cy > mapY + 12 && cy < mapY + mapH - 12) {
         const areaM2 = Number(drw.area_m2 || 0);
         const areaTxt = areaM2 >= 10000 ? `${(areaM2 / 10000).toFixed(2)} ha` : areaM2 > 0 ? `${Math.round(areaM2).toLocaleString("en-AU")} m²` : "";
@@ -2437,11 +2438,13 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
         customLinesSvg += `<path d="${pathD}" fill="none" stroke="rgba(15,23,42,0.75)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />`;
         customLinesSvg += `<path d="${pathD}" fill="none" stroke="${strokeCol}" stroke-width="2.0" stroke-dasharray="${dSpec.dash || "5,3"}" stroke-linecap="round" stroke-linejoin="round" />`;
       }
-      // Midpoint label with length in metres
+      // Midpoint label with length in metres (or user-dragged custom label position)
       const midIdx = Math.floor(pxPts.length / 2);
-      const [lx, ly] = pxPts.length === 2
-        ? [(pxPts[0][0] + pxPts[1][0]) / 2, (pxPts[0][1] + pxPts[1][1]) / 2]
-        : pxPts[midIdx];
+      const [lx, ly] = Array.isArray(drw.label_pos) && drw.label_pos.length >= 2
+        ? proj(Number(drw.label_pos[1]), Number(drw.label_pos[0]))
+        : pxPts.length === 2
+          ? [(pxPts[0][0] + pxPts[1][0]) / 2, (pxPts[0][1] + pxPts[1][1]) / 2]
+          : pxPts[midIdx];
       if (lx > mapX + 14 && lx < mapX + mapW - 14 && ly > mapY + 14 && ly < mapY + mapH - 14) {
         const lenTxt = drw.length_m ? ` (${Math.round(Number(drw.length_m))} m)` : "";
         const lbl = `${String(drw.label || dSpec.label).toUpperCase()}${lenTxt}`;
@@ -2459,8 +2462,9 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
       if (len >= 6) {
         const nx = (-dy / len) * 5;
         const ny = (dx / len) * 5;
-        const mx = (x1 + x2) / 2;
-        const my = (y1 + y2) / 2;
+        const [mx, my] = Array.isArray(drw.label_pos) && drw.label_pos.length >= 2
+          ? proj(Number(drw.label_pos[1]), Number(drw.label_pos[0]))
+          : [(x1 + x2) / 2, (y1 + y2) / 2];
         const col = drw.color || "#facc15";
         const distStr = drw.length_m ? `${Number(drw.length_m) < 20 ? Number(drw.length_m).toFixed(1) : Math.round(Number(drw.length_m))} m` : "";
         const rawLbl = String(drw.label || "").trim();
@@ -2822,15 +2826,18 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
         sumY += m.py;
       }
     }
-    // Custom free-text map labels render directly centered at their placed point with no leader arrow
+    // Custom free-text map labels render directly centered at their placed point with high-contrast pill
     if (n.pin.feature_type === "custom_label") {
       const txt = String(n.pin.label || "LABEL").trim();
-      const tw = txt.length * 4.5 + 12;
+      const tw = txt.length * 4.8 + 14;
+      const pillBg = isAerial ? "rgba(15,23,42,0.94)" : "rgba(255,255,255,0.96)";
+      const pillStroke = isAerial ? "#facc15" : "#0f172a";
+      const pillTxt = isAerial ? "#ffffff" : "#0f172a";
       cadAnnotationsSvg += `
-        <rect x="${(n.px - tw / 2).toFixed(1)}" y="${(n.py - 7.5).toFixed(1)}" width="${tw.toFixed(1)}" height="14.5" rx="3" fill="rgba(255,255,255,0.92)" stroke="#0f172a" stroke-width="1.0" />
-        <text x="${n.px.toFixed(1)}" y="${(n.py + 2.4).toFixed(1)}" text-anchor="middle" font-size="7.1" font-weight="800" fill="#0f172a">${esc(txt)}</text>
+        <rect x="${(n.px - tw / 2).toFixed(1)}" y="${(n.py - 8.2).toFixed(1)}" width="${tw.toFixed(1)}" height="16" rx="3.5" fill="${pillBg}" stroke="${pillStroke}" stroke-width="1.25" />
+        <text x="${n.px.toFixed(1)}" y="${(n.py + 2.6).toFixed(1)}" text-anchor="middle" font-size="7.6" font-weight="800" fill="${pillTxt}">${esc(txt)}</text>
       `;
-      placedBoxes.push({ x1: n.px - tw / 2, y1: n.py - 7.5, x2: n.px + tw / 2, y2: n.py + 7.5 });
+      placedBoxes.push({ x1: n.px - tw / 2, y1: n.py - 8.2, x2: n.px + tw / 2, y2: n.py + 8.2 });
       continue;
     }
     const accent =
