@@ -37,6 +37,7 @@ def build_kpom_docx_report(
     detail_png: Path | None = None,
     chart_png: Path | None = None,
     photo_items: list[tuple[Path, str]] | None = None,
+    custom_sheets: list[tuple[str, str, Path]] | None = None,
 ) -> Path:
     out_docx.parent.mkdir(parents=True, exist_ok=True)
     doc = Document()
@@ -148,6 +149,11 @@ def build_kpom_docx_report(
         _add_figure(doc, gis_map_png, "Figure 3: GDA2020 Site Habitat Context & Corridor Map (KPOM-GIS-01).", width_in=6.4)
     if pin_map_png and pin_map_png.exists():
         _add_figure(doc, pin_map_png, "Figure 4: Surveyed Preferred Koala Food Trees & Offset Zone Plan (KPOM-GIS-02).", width_in=6.4)
+    for cs_idx, (cs_code, cs_title, cs_path) in enumerate(
+        [(c, t, p) for (c, t, p) in (custom_sheets or []) if p and p.exists()],
+        start=5,
+    ):
+        _add_figure(doc, cs_path, f"Figure {cs_idx}: {cs_title} (Drawing {cs_code}).", width_in=6.4)
 
     _add_heading(doc, "2. Preferred Koala Food Tree (PKFT) Field Survey Schedule", level=1)
     _add_grid_table(

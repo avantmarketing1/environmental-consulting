@@ -67,6 +67,38 @@ def _parse_max_hob_m(height_of_building: list[str]) -> float | None:
     return None
 
 
+def compute_pbp_sws_requirement(block_size_m2: float, dev_type: SEEDevelopmentType | str) -> tuple[int, str, str]:
+    """Return exact NSW RFS Planning for Bush Fire Protection 2019 static water supply requirement.
+
+    Authoritative source: PBP 2019 Table 7.4a (p. 67) invoking Table 5.3d (p. 48) for non-reticulated
+    residential/rural lots, and Table 6.8c (p. 59) for Special Fire Protection Purpose (SFPP) tourism.
+      - Residential lots (< 1,000 m²): 5,000 L / lot
+      - Rural-residential lots (1,000 – 10,000 m²): 10,000 L / lot
+      - Large rural / lifestyle lots (> 10,000 m²): 20,000 L / lot
+      - Multi-dwelling / dual occupancy: min 5,000 L / dwelling (subject to lot-size table above)
+      - SFPP (tourist cabins / farm stay): min 10,000 L per occupied building (Table 6.8c)
+    """
+    dev_val = dev_type.value if hasattr(dev_type, "value") else str(dev_type)
+    is_sfpp = dev_val in ("agritourism_farm_stay", "eco_tourist_facility")
+    if is_sfpp:
+        if block_size_m2 > 10_000.0:
+            return (
+                20_000,
+                "10,000 L min per occupied SFPP building (20,000 L on > 1 ha rural lot)",
+                "PBP 2019 Table 6.8c & Table 5.3d",
+            )
+        return (
+            10_000,
+            "10,000 L min per occupied SFPP building",
+            "PBP 2019 Table 6.8c",
+        )
+    if block_size_m2 < 1_000.0:
+        return (5_000, "5,000 L dedicated static water supply (< 1,000 m² lot)", "PBP 2019 Table 7.4a / Table 5.3d")
+    if block_size_m2 <= 10_000.0:
+        return (10_000, "10,000 L dedicated static water supply (1,000–10,000 m² rural-residential lot)", "PBP 2019 Table 7.4a / Table 5.3d")
+    return (20_000, "20,000 L dedicated static water supply (> 10,000 m² large rural lot)", "PBP 2019 Table 7.4a / Table 5.3d")
+
+
 def _clean_mls_list(items: list[str]) -> str:
     cleaned = [re.sub(r"\s+[—–-]\s+(ha|m2|m²|sq\s*m)\b", r" \1", s, flags=re.IGNORECASE).strip() for s in items if s]
     return ", ".join(cleaned) if cleaned else "Verify LEP MLS Map"
@@ -340,18 +372,20 @@ def audit_lismore_see(
         )
 
     # --- 3. BUSHFIRE (RURAL FIRES ACT 1997 & PBP 2019) & WATER / ROADS ---
+    sws_l, sws_label, sws_clause = compute_pbp_sws_requirement(inp.block_size_m2, inp.development_type)
     if spatial.bushfire_prone_land:
         bf_str = ", ".join(spatial.bushfire_prone_land)
         add_report(f"Bushfire Attack Level (BAL) / Planning for Bush Fire Protection 2019 Assessment ({bf_str})")
-        triggers.append(f"Bushfire Prone Land ({bf_str}) — PBP 2019 compliance required.")
+        triggers.append(f"Bushfire Prone Land ({bf_str}) — PBP 2019 compliance required ({sws_l:,} L SWS).")
         add(
             "RFS-PBP",
             "RFS / Other",
-            "EP&A Act s4.14 / Rural Fires Act 1997 & PBP 2019",
-            "Bushfire Prone Land Assessment",
-            bf_str,
+            f"EP&A Act s4.14 / Rural Fires Act 1997 & {sws_clause}",
+            "Bushfire Prone Land & Static Water Supply (SWS)",
+            f"{bf_str} | SWS: {sws_l:,} L",
             "TRIGGERED",
-            "Site is mapped Bushfire Prone Land. Provide BAL assessment / APZ dimensions, static firefighting water supply (20,000 L rural), and compliant PBP 2019 access.",
+            f"Site is mapped Bushfire Prone Land. Provide BAL assessment / APZ dimensions, {sws_label} "
+            f"(concrete/metal tank, 65 mm Storz outlet with metal ball valve, metal external piping & hardened truck access within 4 m per {sws_clause}), and compliant PBP 2019 access/turning.",
         )
     else:
         add(

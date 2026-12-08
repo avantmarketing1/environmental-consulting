@@ -54,6 +54,7 @@ def build_ossm_docx_report(
     cad_plan_png: Path | None = None,
     diagrams: dict[str, Path] | None = None,
     photo_items: list[tuple[Path, str]] | None = None,
+    custom_sheets: list[tuple[str, str, Path]] | None = None,
 ) -> Path:
     """Assemble the complete, council-ready Lismore City Council Section 68 OSSM .docx report."""
     out_docx.parent.mkdir(parents=True, exist_ok=True)
@@ -492,10 +493,23 @@ def build_ossm_docx_report(
         ):
             fig_num += 1
 
+    valid_custom_sheets = [(code, title, p) for (code, title, p) in (custom_sheets or []) if p and p.exists()]
+    for cs_idx, (cs_code, cs_title, cs_path) in enumerate(valid_custom_sheets, start=1):
+        _add_heading(doc, f"3.{3 + cs_idx} {cs_title} (Drawing {cs_code})", level=2)
+        if _add_figure(
+            doc,
+            cs_path,
+            f"Figure {fig_num}: {cs_title} (Drawing {cs_code} — Custom Focused CAD Site Plan over High-Resolution Aerial Imagery).",
+            width_in=6.5,
+        ):
+            fig_num += 1
+
     if inp.field_pins:
-        _add_heading(doc, "3.4 Recorded GDA2020 / MGA Zone 56 Coordinate Schedule", level=2)
+        _add_heading(doc, f"3.{4 + len(valid_custom_sheets)} Recorded GDA2020 / MGA Zone 56 Coordinate Schedule", level=2)
         pin_rows = []
         for fp in inp.field_pins:
+            if fp.feature_type == "custom_label":
+                continue
             ft_label = _PIN_TYPE_LABELS.get(fp.feature_type, fp.feature_type.replace("_", " ").title())
             e_str = f"{fp.easting_mga56:,.1f}" if fp.easting_mga56 is not None else "—"
             n_str = f"{fp.northing_mga56:,.1f}" if fp.northing_mga56 is not None else "—"

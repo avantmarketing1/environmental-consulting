@@ -594,7 +594,8 @@ STRICT PLANNING & COMPLIANCE RULES:
 3. Write in authoritative, crisp Australian town planning prose (Australian spelling: metres, litres, neighbourhood, colour, minimise, equalisation, programme).
 4. NEVER output internal enum tokens such as "none_pasture", "macadamia_horticulture", or raw GIS strings like "40 — ha" in prose — write natural English ("rural grazing pasture", "40 ha").
 5. On rural zones (RU1/RU2) where SPATIAL_OVERLAYS.height_of_building is empty, NEVER state that the building "complies with Clause 4.3 Height of Buildings" as a numeric LEP standard — instead state that no maximum building height is mapped for Zone RU1/RU2 under Lismore LEP 2012 and the proposed height satisfies Lismore DCP Part A Ch. 1 rural built-form controls. Also explicitly reference LEP Clause 6.3 (Stormwater Management).
-6. Keep paragraphs concise (2–4 sentences each, separated by \\n\\n). Do not use markdown headings or bullet symbols inside prose paragraphs.
+6. For Bushfire Static Water Supply (SWS) on non-reticulated Bushfire Prone Land, apply PBP 2019 Table 7.4a / Table 5.3d strictly by lot area: <1,000 m² = 5,000 L; 1,000–10,000 m² (0.1–1.0 ha) = 10,000 L; >10,000 m² (>1.0 ha) = 20,000 L; and SFPP tourist accommodation (Table 6.8c) = 10,000 L min per occupied building, with 65 mm Storz outlet, metal fittings/pipes, and 4 m hardened truck access.
+7. Keep paragraphs concise (2–4 sentences each, separated by \\n\\n). Do not use markdown headings or bullet symbols inside prose paragraphs.
 
 Return ONLY valid JSON matching this exact schema:
 {

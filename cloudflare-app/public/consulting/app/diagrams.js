@@ -32,7 +32,9 @@ export const PIN_FEATURE_SPECS = {
   eta_bed: { label: "ETA Bed / LAA", shortLabel: "ETA BED / LAA", color: "#1d4ed8", bg: "#dbeafe" },
   reserve_laa: { label: "Reserve LAA", shortLabel: "RESERVE LAA", color: "#0f766e", bg: "#ccfbf1" },
   borehole: { label: "Soil Borehole", shortLabel: "BH", color: "#a16207", bg: "#fef9c3" },
-  water_tank: { label: "Water Tank / Bore", shortLabel: "WATER TANK", color: "#0284c7", bg: "#e0f2fe" },
+  water_tank: { label: "Rainwater Tank / Bore", shortLabel: "WATER TANK", color: "#0284c7", bg: "#e0f2fe" },
+  rfs_water_tank: { label: "RFS Static Water Tank (SWS)", shortLabel: "RFS SWS TANK", color: "#dc2626", bg: "#fee2e2" },
+  rfs_turning_circle: { label: "RFS 12m Turning Area", shortLabel: "RFS 12m TURN", color: "#b91c1c", bg: "#fee2e2" },
   swale: { label: "Diversion Swale", shortLabel: "SWALE", color: "#0e7490", bg: "#cffafe" },
   tree: { label: "Significant Tree", shortLabel: "TREE", color: "#166534", bg: "#dcfce7" },
   koala_food_tree: { label: "Koala Food Tree (PKFT)", shortLabel: "PKFT", color: "#ca8a04", bg: "#fef9c3" },
@@ -45,8 +47,100 @@ export const PIN_FEATURE_SPECS = {
   stockpile: { label: "Bunded Stockpile (SD 4-1)", shortLabel: "STOCKPILE", color: "#d97706", bg: "#fef3c7" },
   sediment_basin: { label: "Sediment Basin (SD 6-4)", shortLabel: "SED BASIN", color: "#1e40af", bg: "#dbeafe" },
   concrete_washout: { label: "Concrete Washout Bay", shortLabel: "WASHOUT", color: "#475569", bg: "#f1f5f9" },
+  custom_label: { label: "Map Text Label", shortLabel: "LABEL", color: "#0f172a", bg: "#f8fafc" },
   custom: { label: "Site Feature", shortLabel: "FEATURE", color: "#7c3aed", bg: "#ede9fe" },
 };
+
+/** Default physical footprints (m) for scaled CAD buildings & RFS infrastructure */
+export const BUILDING_DEFAULT_DIMS = {
+  dwelling: { lM: 16.0, wM: 10.0 },
+  secondary_dwelling: { lM: 10.0, wM: 7.0 },
+  tourist_cabin: { lM: 8.0, wM: 5.0 },
+  farm_shed: { lM: 12.0, wM: 8.0 },
+  commercial_kitchen: { lM: 10.0, wM: 7.0 },
+  rfs_turning_circle: { lM: 12.0, wM: 12.0 },
+  rfs_water_tank: { lM: 3.8, wM: 3.8 },
+};
+
+/** CAD Polyline, Polygon & Dimension Drawing Subtype Specifications */
+export const MAP_DRAWING_SPECS = {
+  // Polylines
+  driveway: { kind: "polyline", label: "Access Road / Driveway (4m)", color: "#e2e8f0", casing: "#334155", widthM: 4.0, dash: "8,4", layers: ["common"] },
+  silt_fence: { kind: "polyline", label: "Silt Fence (SD 6-8)", color: "#f97316", casing: "#0f172a", widthM: 0, dash: "4,2", layers: ["secp"] },
+  diversion_swale: { kind: "polyline", label: "Clean-Water Diversion Swale", color: "#38bdf8", casing: "#0f172a", widthM: 0, dash: "7,3", layers: ["ossm", "secp", "see"] },
+  stormwater_pipe: { kind: "polyline", label: "Stormwater Dispersion Line", color: "#60a5fa", casing: "#0f172a", widthM: 0, dash: "6,3", layers: ["see", "secp"] },
+  effluent_pipe: { kind: "polyline", label: "Effluent Pipe Alignment", color: "#fb923c", casing: "#0f172a", widthM: 0, dash: "6,3", layers: ["ossm"] },
+  koala_fence: { kind: "polyline", label: "Koala-Safe / Exclusion Fence", color: "#c084fc", casing: "#0f172a", widthM: 0, dash: "5,3", layers: ["kpom", "vmp"] },
+  // Polygons
+  earthworks_zone: { kind: "polygon", label: "Disturbed Earthworks Area", color: "#f97316", fill: "rgba(249,115,22,0.28)", dash: "5,3", layers: ["secp", "see"] },
+  vmp_zone: { kind: "polygon", label: "VMP Restoration Zone", color: "#22c55e", fill: "rgba(34,197,94,0.26)", dash: "6,3", layers: ["vmp"] },
+  koala_offset_zone: { kind: "polygon", label: "Koala Offset Planting Zone", color: "#14b8a6", fill: "rgba(20,184,166,0.28)", dash: "6,3", layers: ["kpom", "vmp"] },
+  bio_buffer_zone: { kind: "polygon", label: "Ch. 11 Bio-Buffer (30 m)", color: "#84cc16", fill: "rgba(132,204,22,0.25)", dash: "6,3", layers: ["see", "vmp"] },
+  apz_zone: { kind: "polygon", label: "Bushfire APZ Envelope", color: "#ef4444", fill: "rgba(239,68,68,0.16)", dash: "7,4", layers: ["see"] },
+  custom_zone: { kind: "polygon", label: "Custom Site Zone", color: "#a855f7", fill: "rgba(168,85,247,0.22)", dash: "5,3", layers: ["common"] },
+  // Permanent Dimension Line
+  dimension: { kind: "dimension", label: "Measured Distance", color: "#facc15", casing: "#0f172a", dash: "4,2", layers: ["common"] },
+};
+
+/** Default report layers assigned automatically by pin feature type (user can override per item) */
+export const DEFAULT_PIN_LAYERS = {
+  dwelling: ["common"],
+  secondary_dwelling: ["common"],
+  tourist_cabin: ["common"],
+  farm_shed: ["common"],
+  commercial_kitchen: ["common"],
+  water_tank: ["common"],
+  custom_label: ["common"],
+  custom: ["common"],
+  tree: ["common"],
+  rfs_water_tank: ["see"],
+  rfs_turning_circle: ["see"],
+  septic_tank: ["ossm", "see"],
+  awts: ["ossm", "see"],
+  composting_toilet: ["ossm", "see"],
+  distribution_box: ["ossm"],
+  grease_arrestor: ["ossm"],
+  reed_bed: ["ossm", "see"],
+  pump_well: ["ossm"],
+  eta_bed: ["ossm", "see"],
+  reserve_laa: ["ossm"],
+  borehole: ["ossm"],
+  swale: ["ossm", "secp", "see"],
+  koala_food_tree: ["kpom", "vmp", "see"],
+  vmp_zone: ["vmp"],
+  bio_buffer: ["vmp", "see"],
+  photopoint: ["vmp", "kpom"],
+  sediment_fence: ["secp"],
+  diversion_bank: ["secp"],
+  stabilised_entry: ["secp", "see"],
+  stockpile: ["secp"],
+  sediment_basin: ["secp"],
+  concrete_washout: ["secp"],
+};
+
+export function getEffectiveLayersForItem(item) {
+  if (Array.isArray(item?.layers) && item.layers.length > 0) return item.layers;
+  if (item?.feature_type) return DEFAULT_PIN_LAYERS[item.feature_type] || ["common"];
+  if (item?.subtype && MAP_DRAWING_SPECS[item.subtype]) return MAP_DRAWING_SPECS[item.subtype].layers;
+  return ["common"];
+}
+
+export function itemMatchesReportFilter(item, reportFilter) {
+  if (!reportFilter || reportFilter === "all") return true;
+  const eff = getEffectiveLayersForItem(item);
+  if (Array.isArray(reportFilter)) {
+    return eff.some((l) => reportFilter.includes(l));
+  }
+  return eff.includes("common") || eff.includes(reportFilter);
+}
+
+/** Exact NSW RFS PBP 2019 Table 5.3d / Table 7.4a / Table 6.8c SWS tank volume (L) */
+export function computePbpSwsVolumeL(blockSizeM2) {
+  const m2 = Number(blockSizeM2 || 10000);
+  if (m2 < 1000) return 5000;
+  if (m2 <= 10000) return 10000;
+  return 20000;
+}
 
 /**
  * Renders the interior SVG markup for a custom architectural/engineering pin symbol centered at (0,0) in a 28x28 coordinate space.
@@ -207,6 +301,24 @@ export function renderPinGlyphInner(featureType) {
         <circle cx="0" cy="0" r="12.5" fill="${col}" stroke="#ffffff" stroke-width="2" />
         <circle cx="0" cy="-2.2" r="5.2" fill="#bbf7d0" stroke="#ffffff" stroke-width="1.2" />
         <rect x="-1.4" y="2.2" width="2.8" height="5.2" fill="#fde68a" />
+      `;
+    case "rfs_water_tank":
+      return `
+        <circle cx="0" cy="0" r="12.5" fill="#dc2626" stroke="#ffffff" stroke-width="2" />
+        <circle cx="0" cy="0" r="8.2" fill="#ffffff" />
+        <text x="0" y="2.8" text-anchor="middle" font-size="6.8" font-weight="900" fill="#b91c1c">SWS</text>
+      `;
+    case "rfs_turning_circle":
+      return `
+        <circle cx="0" cy="0" r="12.5" fill="#991b1b" stroke="#ffffff" stroke-width="2" />
+        <circle cx="0" cy="0" r="7.2" fill="none" stroke="#fef08a" stroke-width="1.8" stroke-dasharray="3,2" />
+        <polygon points="6.2,-3.5 9.2,0.5 4.2,1.2" fill="#fef08a" />
+        <text x="0" y="2.4" text-anchor="middle" font-size="5.6" font-weight="900" fill="#ffffff">12m</text>
+      `;
+    case "custom_label":
+      return `
+        <circle cx="0" cy="0" r="12.5" fill="#0f172a" stroke="#ffffff" stroke-width="2" />
+        <text x="0" y="3.5" text-anchor="middle" font-size="10.5" font-weight="900" fill="#facc15">T</text>
       `;
     case "koala_food_tree":
       return `
@@ -1578,6 +1690,75 @@ export function computeWastewaterDetailViewport(inp, spatial, options = {}) {
 }
 
 /**
+ * Computes exact Web Mercator viewport from saved custom map bounds ({ south, west, north, east })
+ * for Phase 2 Custom Plan Sheets so 2025 Esri aerial tiles align 0 px error.
+ */
+export function computeCustomBoundsViewport(inp, bounds, options = {}) {
+  const mapX = options.mapX ?? 24;
+  const mapY = options.mapY ?? 44;
+  const mapW = options.mapW ?? 582;
+  const mapH = options.mapH ?? 408;
+  if (!bounds || !Number.isFinite(bounds.south) || !Number.isFinite(bounds.north)) return null;
+
+  const midLat = (bounds.south + bounds.north) / 2;
+  const midLon = (bounds.west + bounds.east) / 2;
+  const mPerDegLat = 111132;
+  const mPerDegLon = 111320 * Math.cos((midLat * Math.PI) / 180);
+  let targetWM = Math.max(24, (bounds.east - bounds.west) * mPerDegLon);
+  let targetHM = Math.max(18, (bounds.north - bounds.south) * mPerDegLat);
+  const aspect = mapW / mapH;
+  if (targetWM / targetHM < aspect) targetWM = targetHM * aspect;
+  else targetHM = targetWM / aspect;
+
+  const halfLon = targetWM / 2 / mPerDegLon;
+  const halfLat = targetHM / 2 / mPerDegLat;
+  const mercMinX = lonToMercX(midLon - halfLon);
+  const mercMaxX = lonToMercX(midLon + halfLon);
+  const mercMinY = latToMercY(midLat + halfLat);
+  const mercMaxY = latToMercY(midLat - halfLat);
+  const mercSpanX = Math.max(1e-12, mercMaxX - mercMinX);
+  const mercSpanY = Math.max(1e-12, mercMaxY - mercMinY);
+  const worldPxNeeded = (mapW * 1.35) / mercSpanX;
+  const idealZoom = Math.max(14, Math.min(18, Math.round(Math.log2(worldPxNeeded / 256))));
+  const scalePxPerM = mapW / targetWM;
+  const proj = (lon, lat) => [
+    mapX + ((lonToMercX(lon) - mercMinX) / mercSpanX) * mapW,
+    mapY + ((latToMercY(lat) - mercMinY) / mercSpanY) * mapH,
+  ];
+
+  const allPins = extractValidPins(inp);
+  const visiblePins = allPins.filter(
+    (p) =>
+      p.lon >= midLon - halfLon * 1.1 &&
+      p.lon <= midLon + halfLon * 1.1 &&
+      p.lat >= midLat - halfLat * 1.1 &&
+      p.lat <= midLat + halfLat * 1.1,
+  );
+  return {
+    pins: visiblePins,
+    midLat,
+    midLon,
+    viewMinLon: mercXToLon(mercMinX),
+    viewMaxLon: mercXToLon(mercMaxX),
+    viewMinLat: mercYToLat(mercMaxY),
+    viewMaxLat: mercYToLat(mercMinY),
+    mercMinX,
+    mercMaxX,
+    mercMinY,
+    mercMaxY,
+    targetWM,
+    targetHM,
+    scalePxPerM,
+    zoom: idealZoom,
+    mapX,
+    mapY,
+    mapW,
+    mapH,
+    proj,
+  };
+}
+
+/**
  * Computes exact Web Mercator viewport for Drawing 1 (Whole-Parcel Site Location Map) so SIX Maps aerial tiles align 0 px error.
  */
 export function computeWholeLotViewport(spatial, options = {}) {
@@ -2177,8 +2358,26 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
     }
   }
 
-  // Build projected feature nodes
-  const pinNodes = vp.pins.map((item) => {
+  // Determine active report layer filter (e.g. "ossm", "see", "secp", "vmp", "kpom" or custom includeLayers array)
+  const inferredReport = drawingCode.startsWith("OSSM")
+    ? "ossm"
+    : drawingCode.startsWith("SEE")
+      ? "see"
+      : drawingCode.startsWith("SECP")
+        ? "secp"
+        : drawingCode.startsWith("VMP")
+          ? "vmp"
+          : drawingCode.startsWith("KPOM")
+            ? "kpom"
+            : "all";
+  const activeFilter = options.includeLayers || options.reportFilter || inferredReport;
+  const showContours = options.showContours !== false;
+  const showWatercourses = options.showWatercourses !== false;
+  const showCadastre = options.showCadastre !== false;
+
+  // Filter pins by report layer & build projected feature nodes
+  const filteredPins = vp.pins.filter((item) => itemMatchesReportFilter(item.pin, activeFilter));
+  const pinNodes = filteredPins.map((item) => {
     const [px, py] = proj(item.lon, item.lat);
     return { ...item, px, py };
   });
@@ -2188,11 +2387,97 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
   const totalModelRb = Math.max(1, Number(model?.recommended_reed_bed_count || 1));
   const isEtaLaa = (inp?.land_application_type || "eta_beds") === "eta_beds";
 
+  let customZonesSvg = "";
+  let customLinesSvg = "";
+  let customDimsSvg = "";
   let cadLineworkSvg = "";
   let pipeRunsSvg = "";
   let setbackLinesSvg = "";
   let cadAnnotationsSvg = "";
   const presentCategories = new Set();
+  const presentDrawingSubtypes = new Set();
+
+  // 0. Render Custom Drawn CAD Polygons, Polylines & Permanent Dimension Lines (filtered by report layer!)
+  const filteredDrawings = (inp?.map_drawings || []).filter((d) => itemMatchesReportFilter(d, activeFilter));
+  for (const drw of filteredDrawings) {
+    const pts = (drw.coords || []).filter((c) => Array.isArray(c) && c.length >= 2);
+    if (pts.length < 2) continue;
+    const dSpec = MAP_DRAWING_SPECS[drw.subtype] || MAP_DRAWING_SPECS.custom_zone;
+    presentDrawingSubtypes.add(drw.subtype || drw.kind);
+    const pxPts = pts.map(([la, lo]) => proj(Number(lo), Number(la)));
+
+    if (drw.kind === "polygon" && pxPts.length >= 3) {
+      const pathD = pxPts.map(([x, y], idx) => `${idx === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ") + " Z";
+      const fillCol = drw.fill || dSpec.fill || "rgba(34,197,94,0.25)";
+      const strokeCol = drw.color || dSpec.color || "#22c55e";
+      customZonesSvg += `<path d="${pathD}" fill="${fillCol}" stroke="rgba(15,23,42,0.72)" stroke-width="3.2" />`;
+      customZonesSvg += `<path d="${pathD}" fill="none" stroke="${strokeCol}" stroke-width="1.8" stroke-dasharray="${dSpec.dash || "6,3"}" />`;
+      const cx = pxPts.reduce((s, p) => s + p[0], 0) / pxPts.length;
+      const cy = pxPts.reduce((s, p) => s + p[1], 0) / pxPts.length;
+      if (cx > mapX + 12 && cx < mapX + mapW - 12 && cy > mapY + 12 && cy < mapY + mapH - 12) {
+        const areaM2 = Number(drw.area_m2 || 0);
+        const areaTxt = areaM2 >= 10000 ? `${(areaM2 / 10000).toFixed(2)} ha` : areaM2 > 0 ? `${Math.round(areaM2).toLocaleString("en-AU")} m²` : "";
+        const lbl = `${String(drw.label || dSpec.label).toUpperCase()}${areaTxt ? ` (${areaTxt})` : ""}`;
+        const tw = lbl.length * 4.3 + 10;
+        customZonesSvg += `
+          <rect x="${(cx - tw / 2).toFixed(1)}" y="${(cy - 7.5).toFixed(1)}" width="${tw.toFixed(1)}" height="14.5" rx="3" fill="rgba(15,23,42,0.88)" stroke="${strokeCol}" stroke-width="0.9" />
+          <text x="${cx.toFixed(1)}" y="${(cy + 2.4).toFixed(1)}" text-anchor="middle" font-size="6.8" font-weight="800" fill="#ffffff">${esc(lbl)}</text>
+        `;
+      }
+    } else if (drw.kind === "polyline") {
+      const pathD = pxPts.map(([x, y], idx) => `${idx === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+      const strokeCol = drw.color || dSpec.color || "#e2e8f0";
+      if (drw.subtype === "driveway") {
+        // Render to-scale 4.0 m PBP 2019 carriageway width ribbon + dashed centerline
+        const roadPxW = Math.max(5.5, (Number(drw.width_m || dSpec.widthM || 4.0)) * scale);
+        customLinesSvg += `<path d="${pathD}" fill="none" stroke="rgba(15,23,42,0.8)" stroke-width="${(roadPxW + 2).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" />`;
+        customLinesSvg += `<path d="${pathD}" fill="none" stroke="rgba(226,232,240,0.72)" stroke-width="${roadPxW.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" />`;
+        customLinesSvg += `<path d="${pathD}" fill="none" stroke="#475569" stroke-width="1.1" stroke-dasharray="6,4" />`;
+      } else {
+        customLinesSvg += `<path d="${pathD}" fill="none" stroke="rgba(15,23,42,0.75)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />`;
+        customLinesSvg += `<path d="${pathD}" fill="none" stroke="${strokeCol}" stroke-width="2.0" stroke-dasharray="${dSpec.dash || "5,3"}" stroke-linecap="round" stroke-linejoin="round" />`;
+      }
+      // Midpoint label with length in metres
+      const midIdx = Math.floor(pxPts.length / 2);
+      const [lx, ly] = pxPts.length === 2
+        ? [(pxPts[0][0] + pxPts[1][0]) / 2, (pxPts[0][1] + pxPts[1][1]) / 2]
+        : pxPts[midIdx];
+      if (lx > mapX + 14 && lx < mapX + mapW - 14 && ly > mapY + 14 && ly < mapY + mapH - 14) {
+        const lenTxt = drw.length_m ? ` (${Math.round(Number(drw.length_m))} m)` : "";
+        const lbl = `${String(drw.label || dSpec.label).toUpperCase()}${lenTxt}`;
+        const tw = lbl.length * 4.2 + 10;
+        customLinesSvg += `
+          <rect x="${(lx - tw / 2).toFixed(1)}" y="${(ly - 13).toFixed(1)}" width="${tw.toFixed(1)}" height="13.5" rx="2.5" fill="rgba(15,23,42,0.88)" stroke="${strokeCol}" stroke-width="0.85" />
+          <text x="${lx.toFixed(1)}" y="${(ly - 3.6).toFixed(1)}" text-anchor="middle" font-size="6.5" font-weight="800" fill="#ffffff">${esc(lbl)}</text>
+        `;
+      }
+    } else if (drw.kind === "dimension") {
+      const [x1, y1] = pxPts[0];
+      const [x2, y2] = pxPts[pxPts.length - 1];
+      const dx = x2 - x1, dy = y2 - y1;
+      const len = Math.hypot(dx, dy);
+      if (len >= 6) {
+        const nx = (-dy / len) * 5;
+        const ny = (dx / len) * 5;
+        const mx = (x1 + x2) / 2;
+        const my = (y1 + y2) / 2;
+        const col = drw.color || "#facc15";
+        const distStr = drw.length_m ? `${Number(drw.length_m) < 20 ? Number(drw.length_m).toFixed(1) : Math.round(Number(drw.length_m))} m` : "";
+        const rawLbl = String(drw.label || "").trim();
+        const hasMetresAlready = /\d+(?:\.\d+)?\s*m\b/i.test(rawLbl);
+        const lbl = !rawLbl || rawLbl === "Measured Distance" ? distStr : (hasMetresAlready ? rawLbl : `${distStr} ${rawLbl}`.trim());
+        const tw = lbl.length * 4.5 + 10;
+        customDimsSvg += `
+          <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="rgba(15,23,42,0.8)" stroke-width="3.2" />
+          <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${col}" stroke-width="1.6" stroke-dasharray="4,2" />
+          <line x1="${(x1 - nx).toFixed(1)}" y1="${(y1 - ny).toFixed(1)}" x2="${(x1 + nx).toFixed(1)}" y2="${(y1 + ny).toFixed(1)}" stroke="${col}" stroke-width="1.8" />
+          <line x1="${(x2 - nx).toFixed(1)}" y1="${(y2 - ny).toFixed(1)}" x2="${(x2 + nx).toFixed(1)}" y2="${(y2 + ny).toFixed(1)}" stroke="${col}" stroke-width="1.8" />
+          <rect x="${(mx - tw / 2).toFixed(1)}" y="${(my - 7.5).toFixed(1)}" width="${tw.toFixed(1)}" height="14.5" rx="3" fill="rgba(15,23,42,0.92)" stroke="${col}" stroke-width="0.95" />
+          <text x="${mx.toFixed(1)}" y="${(my + 2.4).toFixed(1)}" text-anchor="middle" font-size="7.0" font-weight="800" fill="#ffffff">${esc(lbl)}</text>
+        `;
+      }
+    }
+  }
 
   // 1. Render TO-SCALE CAD LINE DRAWINGS for every feature (ZERO circular cartoon pins!)
   for (const node of pinNodes) {
@@ -2355,15 +2640,57 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
         </g>
       `;
       node.footRadiusPx = r + 2;
-    } else if (["dwelling", "secondary_dwelling", "tourist_cabin", "farm_shed", "commercial_kitchen"].includes(ft)) {
-      const bHalf = isZoomedDetail ? 7 : 5;
+    } else if (ft === "rfs_water_tank") {
+      // Dedicated PBP 2019 Static Water Supply (SWS) Tank — red/white fire symbol + exact lot-size volume
+      const rPx = Math.max(isZoomedDetail ? 8.5 : 6.5, 1.9 * scale);
+      const swsL = computePbpSwsVolumeL(inp?.block_size_m2 || spatial?.parcel_area_m2 || 10000);
+      const swsK = `${Math.round(swsL / 1000)}kL`;
       cadLineworkSvg += `
         <g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
-          <rect x="${-bHalf}" y="${-bHalf}" width="${bHalf * 2}" height="${bHalf * 2}" fill="rgba(255,255,255,0.16)" stroke="#ffffff" stroke-width="1.4" stroke-dasharray="3,2" />
-          <circle cx="0" cy="0" r="2.4" fill="#ffffff" stroke="#0f172a" stroke-width="1.0" />
+          <circle cx="0" cy="0" r="${(rPx + 1.4).toFixed(1)}" fill="rgba(15,23,42,0.8)" />
+          <circle cx="0" cy="0" r="${rPx.toFixed(1)}" fill="#dc2626" stroke="#ffffff" stroke-width="1.6" />
+          <circle cx="0" cy="0" r="${(rPx * 0.65).toFixed(1)}" fill="#ffffff" />
+          <text x="0" y="2.0" text-anchor="middle" font-size="${rPx >= 8 ? "5.2" : "4.4"}" font-weight="900" fill="#b91c1c">${swsK}</text>
         </g>
       `;
-      node.footRadiusPx = bHalf + 2;
+      node.footRadiusPx = rPx + 2;
+      if (!/\b\d+\s*k?l\b/i.test(String(pin.label || ""))) {
+        node.detailSpecSuffix = ` (${swsK} SWS)`;
+      }
+    } else if (ft === "rfs_turning_circle") {
+      // Exact to-scale PBP 2019 Appendix 3 12m diameter RFS Category 1 tanker turning area
+      const diamM = Number(pin.length_m || 12.0);
+      const rPx = Math.max(9, (diamM / 2) * scale);
+      cadLineworkSvg += `
+        <g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
+          <circle cx="0" cy="0" r="${rPx.toFixed(1)}" fill="rgba(220,38,38,0.18)" stroke="rgba(15,23,42,0.8)" stroke-width="3.2" />
+          <circle cx="0" cy="0" r="${rPx.toFixed(1)}" fill="none" stroke="#fef08a" stroke-width="1.8" stroke-dasharray="5,3" />
+          <circle cx="0" cy="0" r="${(rPx * 0.42).toFixed(1)}" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="1.0" stroke-dasharray="3,2" />
+          <text x="0" y="2.6" text-anchor="middle" font-size="${rPx >= 18 ? "7.2" : "5.8"}" font-weight="900" fill="#fef08a" stroke="rgba(15,23,42,0.9)" stroke-width="2.2" paint-order="stroke">${Math.round(diamM)}m Ø RFS</text>
+        </g>
+      `;
+      node.footRadiusPx = rPx + 2;
+    } else if (ft === "custom_label") {
+      // Free-text map annotation pill (rendered cleanly in annotations pass without leader dot)
+      node.footRadiusPx = 4;
+    } else if (["dwelling", "secondary_dwelling", "tourist_cabin", "farm_shed", "commercial_kitchen"].includes(ft)) {
+      // Actual to-scale rotated architectural building footprint rectangle with roof ridge line!
+      const defDims = BUILDING_DEFAULT_DIMS[ft] || { lM: 12, wM: 8 };
+      const bLenM = Number(pin.length_m || defDims.lM);
+      const bWidM = Number(pin.width_m || defDims.wM);
+      const bwPx = Math.max(isZoomedDetail ? 12 : 7, bLenM * scale);
+      const bhPx = Math.max(isZoomedDetail ? 8 : 5, bWidM * scale);
+      cadLineworkSvg += `
+        <g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)}) rotate(${rot.toFixed(1)})">
+          <rect x="${(-bwPx / 2).toFixed(1)}" y="${(-bhPx / 2).toFixed(1)}" width="${bwPx.toFixed(1)}" height="${bhPx.toFixed(1)}" fill="${isAerial ? "rgba(255,255,255,0.22)" : "rgba(15,23,42,0.12)"}" stroke="rgba(15,23,42,0.85)" stroke-width="2.8" />
+          <rect x="${(-bwPx / 2).toFixed(1)}" y="${(-bhPx / 2).toFixed(1)}" width="${bwPx.toFixed(1)}" height="${bhPx.toFixed(1)}" fill="none" stroke="${isAerial ? "#ffffff" : "#0f172a"}" stroke-width="1.5" />
+          <line x1="${(-bwPx / 2 + 1.5).toFixed(1)}" y1="0" x2="${(bwPx / 2 - 1.5).toFixed(1)}" y2="0" stroke="${isAerial ? "rgba(255,255,255,0.75)" : "rgba(15,23,42,0.55)"}" stroke-width="0.9" stroke-dasharray="3,2" />
+        </g>
+      `;
+      node.footRadiusPx = Math.max(bwPx, bhPx) / 2 + 2;
+      if (isZoomedDetail || pin.length_m || pin.width_m) {
+        node.detailSpecSuffix = ` (${bLenM.toFixed(0)}×${bWidM.toFixed(0)}m)`;
+      }
     } else {
       const r = Math.max(5.5, 3.0 * scale);
       cadLineworkSvg += `
@@ -2495,15 +2822,27 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
         sumY += m.py;
       }
     }
+    // Custom free-text map labels render directly centered at their placed point with no leader arrow
+    if (n.pin.feature_type === "custom_label") {
+      const txt = String(n.pin.label || "LABEL").trim();
+      const tw = txt.length * 4.5 + 12;
+      cadAnnotationsSvg += `
+        <rect x="${(n.px - tw / 2).toFixed(1)}" y="${(n.py - 7.5).toFixed(1)}" width="${tw.toFixed(1)}" height="14.5" rx="3" fill="rgba(255,255,255,0.92)" stroke="#0f172a" stroke-width="1.0" />
+        <text x="${n.px.toFixed(1)}" y="${(n.py + 2.4).toFixed(1)}" text-anchor="middle" font-size="7.1" font-weight="800" fill="#0f172a">${esc(txt)}</text>
+      `;
+      placedBoxes.push({ x1: n.px - tw / 2, y1: n.py - 7.5, x2: n.px + tw / 2, y2: n.py + 7.5 });
+      continue;
+    }
     const accent =
       n.pin.feature_type === "eta_bed" ? "#fca5a5"
       : n.pin.feature_type === "reserve_laa" ? "#fde047"
       : n.pin.feature_type === "reed_bed" ? "#86efac"
+      : ["rfs_water_tank", "rfs_turning_circle"].includes(n.pin.feature_type) ? "#fca5a5"
       : ["septic_tank", "awts", "grease_arrestor"].includes(n.pin.feature_type) ? "#fdba74"
       : ["water_tank", "bore", "dam"].includes(n.pin.feature_type) ? "#7dd3fc"
       : "#e2e8f0";
     const baseLabel = count > 1 ? `${rawLbl} (×${count})` : rawLbl;
-    const richLabel = isZoomedDetail && n.detailSpecSuffix ? `${baseLabel}${n.detailSpecSuffix}` : baseLabel;
+    const richLabel = (isZoomedDetail || n.pin.feature_type === "rfs_water_tank") && n.detailSpecSuffix ? `${baseLabel}${n.detailSpecSuffix}` : baseLabel;
     // Skip redundant pill on zoomed ETA bed if inline CAD dimension label is already drawn directly beneath it
     if (isZoomedDetail && (n.pin.feature_type === "eta_bed" || n.pin.feature_type === "reserve_laa")) continue;
     calloutTargets.push({
@@ -2612,6 +2951,37 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
       label: "Existing / Proposed Building",
     });
   }
+  if (presentCategories.has("rfs_water_tank")) {
+    const swsK = Math.round(computePbpSwsVolumeL(inp?.block_size_m2 || spatial?.parcel_area_m2 || 10000) / 1000);
+    cadLegendItems.push({
+      swatch: `<circle cx="9" cy="0" r="5" fill="#dc2626" stroke="#0f172a" stroke-width="1" /><circle cx="9" cy="0" r="2.6" fill="#fff" />`,
+      label: `RFS ${swsK}kL Static Water (SWS)`,
+    });
+  }
+  if (presentCategories.has("rfs_turning_circle")) {
+    cadLegendItems.push({
+      swatch: `<circle cx="9" cy="0" r="5.2" fill="rgba(220,38,38,0.2)" stroke="#b91c1c" stroke-width="1.3" stroke-dasharray="2.5,1.5" />`,
+      label: "RFS 12 m Ø Turning Area",
+    });
+  }
+  if (presentDrawingSubtypes.has("driveway")) {
+    cadLegendItems.push({
+      swatch: `<line x1="0" y1="0" x2="18" y2="0" stroke="#475569" stroke-width="4.5" /><line x1="0" y1="0" x2="18" y2="0" stroke="#e2e8f0" stroke-width="2.5" stroke-dasharray="4,2" />`,
+      label: "Access Road / Driveway",
+    });
+  }
+  if (presentDrawingSubtypes.has("silt_fence")) {
+    cadLegendItems.push({
+      swatch: `<line x1="0" y1="0" x2="18" y2="0" stroke="#f97316" stroke-width="2.2" stroke-dasharray="3,2" />`,
+      label: "Silt Fence (SD 6-8)",
+    });
+  }
+  if (["earthworks_zone", "vmp_zone", "koala_offset_zone", "bio_buffer_zone", "apz_zone", "custom_zone"].some((k) => presentDrawingSubtypes.has(k))) {
+    cadLegendItems.push({
+      swatch: `<rect x="0" y="-4.5" width="18" height="9" fill="rgba(34,197,94,0.28)" stroke="#15803d" stroke-width="1.2" stroke-dasharray="3,2" />`,
+      label: "Drawn Site / Buffer Zone",
+    });
+  }
   if (presentCategories.has("water_tank")) {
     cadLegendItems.push({
       swatch: `<circle cx="9" cy="0" r="4.8" fill="rgba(2,132,199,0.35)" stroke="#0284c7" stroke-width="1.3" /><circle cx="9" cy="0" r="2.3" fill="none" stroke="#0284c7" stroke-width="0.7" />`,
@@ -2642,7 +3012,11 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
   }
 
   let specBoxSvg = "";
-  if (model && curY + 72 < legY + legH - 64) {
+  const showOssmSpecBox =
+    drawingCode.startsWith("OSSM") ||
+    activeFilter === "ossm" ||
+    (Array.isArray(activeFilter) && activeFilter.includes("ossm"));
+  if (model && showOssmSpecBox && curY + 72 < legY + legH - 64) {
     const tr = model.trench_layout || {};
     const rbDims = resolveReedBedDims(model, inp);
     const sy = curY + 6;
@@ -2669,7 +3043,19 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
     : "Vector GIS Backdrop (NSW Spatial Services, CC BY 4.0)";
   const zoningStr = (spatial?.land_zoning || []).join(", ") || "Verify LEP";
 
-  const titlePrefix = isZoomedDetail ? "WASTEWATER TREATMENT & DISPOSAL DETAIL PLAN" : "SITE INFRASTRUCTURE & WASTEWATER LAYOUT PLAN";
+  const titlePrefix = options.customTitle
+    ? options.customTitle.toUpperCase()
+    : isZoomedDetail
+      ? "WASTEWATER TREATMENT & DISPOSAL DETAIL PLAN"
+      : drawingCode.startsWith("SECP")
+        ? "EROSION & SEDIMENT CONTROL SITE PLAN"
+        : drawingCode.startsWith("VMP")
+          ? "VEGETATION MANAGEMENT & RESTORATION PLAN"
+          : drawingCode.startsWith("KPOM")
+            ? "KOALA HABITAT & OFFSET SITE PLAN"
+            : drawingCode.startsWith("SEE")
+              ? "PROPOSED DEVELOPMENT SITE PLAN"
+              : "SITE INFRASTRUCTURE & WASTEWATER LAYOUT PLAN";
   const detailTitleText = `${titlePrefix} — ${inp.site_address || ""} (Lot ${inp.lot_number || ""} ${inp.plan_label || ""})`;
   const detailTitleFontSize = detailTitleText.length > 96 ? 9.6 : detailTitleText.length > 82 ? 10.6 : 12.2;
   const clusterNote =
@@ -2709,15 +3095,18 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
     <g clip-path="url(#${clipId})">
       ${isAerial ? `<image href="${esc(options.aerialDataUrl)}" x="${mapX}" y="${mapY}" width="${mapW}" height="${mapH}" preserveAspectRatio="none" />` : ""}
       ${gridSvg}
-      ${nbSvg}
-      ${contSvg}
-      ${subjSvg}
-      ${wcBuf100Svg}
-      ${wcBufSvg}
-      ${wcLineSvg}
+      ${showCadastre ? nbSvg : ""}
+      ${showContours ? contSvg : ""}
+      ${showCadastre ? subjSvg : ""}
+      ${showWatercourses ? wcBuf100Svg : ""}
+      ${showWatercourses ? wcBufSvg : ""}
+      ${showWatercourses ? wcLineSvg : ""}
+      ${customZonesSvg}
+      ${customLinesSvg}
       ${pipeRunsSvg}
       ${cadLineworkSvg}
       ${setbackLinesSvg}
+      ${customDimsSvg}
       ${cadAnnotationsSvg}
     </g>
 
@@ -2803,6 +3192,33 @@ export function renderWastewaterDetailPlanSvg(inp, spatial, options = {}) {
     </svg>`;
   }
   return renderCadAerialPlanCore(inp, spatial, vp, { ...options, drawingCode, isZoomedDetail: true });
+}
+
+/** 6d. Phase 2 Saved Custom Plan Sheet Renderer (renders any user-captured map viewport, layer selection & title) */
+export function renderCustomPlanViewSvg(inp, spatial, planView, options = {}) {
+  const drawingCode = planView?.drawing_code || options.drawingCode || "CUSTOM-GIS-01";
+  const W = 820, H = 560;
+  const vp = computeCustomBoundsViewport(inp, planView?.bounds);
+  if (!vp) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="background:#f8fafc; border:1px solid #cbd5e1; font-family:Inter,sans-serif;">
+      <text x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="13" font-weight="700" fill="#475569">
+        Custom plan sheet bounds not set (${esc(drawingCode)}).
+      </text>
+    </svg>`;
+  }
+  const isTightZoom = vp.targetWM <= 130;
+  return renderCadAerialPlanCore(inp, spatial, vp, {
+    ...options,
+    drawingCode,
+    submissionLabel: planView?.report_type === "ossm" ? "S68 SUBMISSION" : "DA SUBMISSION",
+    customTitle: planView?.title || "CUSTOM SITE PLAN",
+    includeLayers: planView?.include_layers?.length ? planView.include_layers : undefined,
+    reportFilter: planView?.report_type || "all",
+    showContours: planView?.show_contours !== false,
+    showWatercourses: planView?.show_watercourses !== false,
+    showCadastre: planView?.show_cadastre !== false,
+    isZoomedDetail: isTightZoom,
+  });
 }
 
 /** 8. LAA Sizing Drivers & Alstonville 1970-1991 Monthly Water Balance Chart (SVG) */

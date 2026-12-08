@@ -344,6 +344,83 @@
               </div>
             </div>
 
+            <!-- Report Layer Filter & CAD Drawing Tools -->
+            <div class="map-toolbar-row" style="margin-bottom:6px; gap:8px; flex-wrap:wrap; align-items:center;">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span style="font-size:0.72rem; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em;">Report Layer:</span>
+                <div class="map-basemap-bar" id="mapReportFilterBar" role="group" aria-label="Filter map features by report type">
+                  <button type="button" class="basemap-btn active" data-report-filter="all" title="Show all pins, drawings and labels">All</button>
+                  <button type="button" class="basemap-btn" data-report-filter="ossm" title="Show OSSM (Section 68) features only">OSSM</button>
+                  <button type="button" class="basemap-btn" data-report-filter="see" title="Show SEE (DA Planning &amp; RFS) features only">SEE</button>
+                  <button type="button" class="basemap-btn" data-report-filter="secp" title="Show SECP (Blue Book Erosion &amp; Sediment) features only">SECP</button>
+                  <button type="button" class="basemap-btn" data-report-filter="vmp" title="Show VMP (Vegetation Restoration) features only">VMP</button>
+                  <button type="button" class="basemap-btn" data-report-filter="kpom" title="Show KPoM (Koala Habitat &amp; Exclusion) features only">KPoM</button>
+                </div>
+              </div>
+              <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
+                <select id="drawLineTypeSelect" aria-label="CAD line type" style="padding:3px 6px; font-size:0.74rem; border-radius:6px; border:1px solid var(--border); background:var(--surface-input); color:var(--ink);">
+                  <option value="driveway">Driveway / RFS Access (4m)</option>
+                  <option value="silt_fence">Silt Fence (SD 6-8)</option>
+                  <option value="diversion_swale">Clean-Water Swale</option>
+                  <option value="stormwater_pipe">Stormwater / Overland Flow</option>
+                  <option value="effluent_pipe">Effluent Pipe (100mm)</option>
+                  <option value="koala_fence">Koala-Safe / Exclusion Fence</option>
+                </select>
+                <button id="btnDrawLine" type="button" class="btn btn-outline btn-sm" title="Click multiple points on the map to draw a polyline (driveway, silt fence, swale, pipe, fence)">✏️ Draw Line</button>
+                <select id="drawZoneTypeSelect" aria-label="CAD polygon zone type" style="padding:3px 6px; font-size:0.74rem; border-radius:6px; border:1px solid var(--border); background:var(--surface-input); color:var(--ink);">
+                  <option value="earthworks_zone">Disturbed Earthworks (SECP)</option>
+                  <option value="apz_zone">Bushfire APZ Envelope (PBP)</option>
+                  <option value="vmp_zone">VMP Restoration Zone</option>
+                  <option value="koala_offset_zone">Koala Offset Zone</option>
+                  <option value="bio_buffer_zone">Ch. 11 Bio-Buffer (30m)</option>
+                  <option value="custom_zone">Custom Site Zone</option>
+                </select>
+                <button id="btnDrawZone" type="button" class="btn btn-outline btn-sm" title="Click 3+ corners to draw a scaled polygon zone with auto-calculated area (m² / ha)">⬠ Draw Zone</button>
+                <button id="btnDrawDim" type="button" class="btn btn-outline btn-sm" title="Click 2 points to place a permanent metric dimension callout on exported plans">📐 Pin Distance</button>
+                <button id="btnCapturePlanView" type="button" class="btn btn-primary btn-sm" title="Capture the current zoomed map framing as a custom plan sheet to embed in any DOCX report">📸 Capture Plan View</button>
+              </div>
+            </div>
+
+            <!-- Plan Sheet View Composer (hidden until Capture Plan View clicked) -->
+            <div id="planViewCapturePanel" style="display:none; margin-bottom:8px; padding:10px 12px; border-radius:9px; background:var(--surface-alt); border:1px solid var(--forest-700); font-size:0.8rem;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <strong style="color:var(--heading);">📸 Save Current Map Framing as Custom Plan Sheet</strong>
+                <button type="button" id="btnCancelPlanView" class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:0.72rem;">✕ Cancel</button>
+              </div>
+              <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; margin-bottom:8px;">
+                <label style="display:flex; flex-direction:column; gap:3px; font-size:0.74rem; font-weight:700;">
+                  Target Report
+                  <select id="pvReportType" style="padding:4px 7px; font-size:0.78rem; border-radius:6px; border:1px solid var(--border); background:var(--surface-input); color:var(--ink);">
+                    <option value="ossm">OSSM (Section 68)</option>
+                    <option value="see">SEE (DA Planning)</option>
+                    <option value="secp">SECP / SWMP</option>
+                    <option value="vmp">VMP (Vegetation)</option>
+                    <option value="kpom">KPoM (Koala)</option>
+                  </select>
+                </label>
+                <label style="display:flex; flex-direction:column; gap:3px; font-size:0.74rem; font-weight:700;">
+                  Drawing Code
+                  <input id="pvDrawingCode" type="text" placeholder="e.g. OSSM-GIS-04" style="padding:4px 7px; font-size:0.78rem; border-radius:6px; border:1px solid var(--border); background:var(--surface-input); color:var(--ink);" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:3px; font-size:0.74rem; font-weight:700; grid-column:span 2;">
+                  Sheet Title (Printed on Plan Header &amp; DOCX Caption)
+                  <input id="pvTitle" type="text" placeholder="e.g. System 2 Wastewater Detail Plan — Cabins &amp; Reed Beds" style="padding:4px 7px; font-size:0.78rem; border-radius:6px; border:1px solid var(--border); background:var(--surface-input); color:var(--ink);" />
+                </label>
+              </div>
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:0.75rem;">
+                  <strong style="color:var(--muted);">Include Layers:</strong>
+                  <label style="display:inline-flex; align-items:center; gap:3px; margin:0;"><input type="checkbox" class="pv-layer-chk" value="common" checked /> Common</label>
+                  <label style="display:inline-flex; align-items:center; gap:3px; margin:0;"><input type="checkbox" class="pv-layer-chk" value="ossm" checked /> OSSM</label>
+                  <label style="display:inline-flex; align-items:center; gap:3px; margin:0;"><input type="checkbox" class="pv-layer-chk" value="see" /> SEE</label>
+                  <label style="display:inline-flex; align-items:center; gap:3px; margin:0;"><input type="checkbox" class="pv-layer-chk" value="secp" /> SECP</label>
+                  <label style="display:inline-flex; align-items:center; gap:3px; margin:0;"><input type="checkbox" class="pv-layer-chk" value="vmp" /> VMP</label>
+                  <label style="display:inline-flex; align-items:center; gap:3px; margin:0;"><input type="checkbox" class="pv-layer-chk" value="kpom" /> KPoM</label>
+                </div>
+                <button type="button" id="btnSavePlanView" class="btn btn-accent btn-sm">💾 Save Custom Plan Sheet</button>
+              </div>
+            </div>
+
             <!-- Custom SVG Pin Palette -->
             <div class="pin-palette" id="pinPaletteBar" role="group" aria-label="Pin drop tool palette"></div>
             <select id="pinTypeSelect" style="display:none;" aria-hidden="true">
@@ -353,6 +430,8 @@
               <option value="tourist_cabin">Tourist / Eco Cabin</option>
               <option value="farm_shed">Farm Shed / Barn</option>
               <option value="commercial_kitchen">Commercial / Food Shed</option>
+              <option value="rfs_water_tank">RFS SWS Water Tank</option>
+              <option value="rfs_turning_circle">RFS 12m Turning Circle</option>
               <option value="septic_tank">Septic Tank</option>
               <option value="awts">AWTS Unit</option>
               <option value="composting_toilet">Composting Toilet</option>
@@ -376,12 +455,17 @@
               <option value="stockpile">Bunded Stockpile (SD 4-1)</option>
               <option value="sediment_basin">Sediment Basin (SD 6-4)</option>
               <option value="concrete_washout">Concrete Washout Bay</option>
+              <option value="custom_label">Custom Map Label</option>
               <option value="custom">Site Feature</option>
             </select>
 
             <div id="pinModeBanner" class="pin-mode-banner">
               <span id="pinModeText">Pin-Drop Mode Active — tap map to drop pin.</span>
               <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                <span id="drawShapeTools" style="display:none; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <button type="button" id="btnUndoDrawPoint" class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:0.72rem;">↶ Undo Point</button>
+                  <button type="button" id="btnFinishDrawShape" class="btn btn-primary btn-sm" style="padding:2px 9px; font-size:0.72rem;">✓ Finish Shape</button>
+                </span>
                 <span id="boundaryAreaTools" style="display:none; align-items:center; gap:6px; flex-wrap:wrap;">
                   <label style="font-size:0.72rem; font-weight:700; display:inline-flex; align-items:center; gap:4px; margin:0;">
                     DP Area (ha):
@@ -398,12 +482,14 @@
             <div id="wbMap" class="map-box"></div>
             <div id="mapStatusBar" class="map-status-bar">
               <span id="mapCursorCoords">Move cursor over map for GDA2020 MGA56 coordinates</span>
-              <span id="mapMeasureReadout" style="color:var(--forest-700); font-weight:700;">Drag any pin to move · Click a pin to rename, rotate or delete</span>
+              <span id="mapMeasureReadout" style="color:var(--forest-700); font-weight:700;">Drag any pin to move · Click a pin or CAD shape to edit, filter layers, rotate or delete</span>
             </div>
 
             <div id="pinsList" style="margin-top:10px; font-size:0.8rem; color:var(--muted);">
               Pick a feature icon above and click the map (or tap <strong>My GPS</strong>) to place scaled GDA2020 pins.
             </div>
+            <div id="mapDrawingsList" style="margin-top:8px; font-size:0.8rem; color:var(--muted);"></div>
+            <div id="customPlanSheetsList" style="margin-top:10px; font-size:0.8rem; color:var(--muted);"></div>
           </div>
         </div>
 
@@ -972,7 +1058,7 @@
                 Essential Services (Cl. 6.9) &amp; DCP Ch. 15 Waste Plan (SWMMP)
               </summary>
               <div style="margin-top:10px;">
-                <div class="field"><label style="font-size:0.74rem;">Water Supply &amp; 20,000 L Firefighting Reserve</label><input id="seeWaterSupply" value="On-site rainwater harvesting tanks (minimum 45,000 L domestic + dedicated 20,000 L static bushfire reserve where applicable)" /></div>
+                <div class="field"><label style="font-size:0.74rem;">Water Supply &amp; PBP 2019 Firefighting SWS Reserve</label><input id="seeWaterSupply" value="On-site rainwater harvesting tanks (minimum 45,000 L domestic + dedicated PBP 2019 static firefighting reserve per Table 5.3d: 10,000 L on 0.1–1.0 ha lots / 20,000 L on > 1.0 ha lots, 65 mm Storz outlet)" /></div>
                 <div class="field"><label style="font-size:0.74rem;">Electricity &amp; Telecommunications</label><input id="seeElecComms" value="Connection to existing rural electricity supply / off-grid solar battery system and wireless telecommunications" /></div>
                 <div class="field"><label style="font-size:0.74rem;">Heritage &amp; Aboriginal Cultural Check (Cl. 5.10)</label><input id="seeHeritageCheck" value="No mapped heritage items on site; standard unexpected finds protocol adopted for all earthworks" /></div>
                 <div class="field"><label style="font-size:0.74rem;">SWMMP — Demolition / Clearing Waste</label><input id="seeSwmmpDemo" value="No significant demolition proposed; any minor green waste chipped/mulched on site." /></div>
@@ -1584,6 +1670,6 @@
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/consulting/app/app.js?v=33"></script>
+  <script type="module" src="/consulting/app/app.js?v=34"></script>
 </body>
 </html>

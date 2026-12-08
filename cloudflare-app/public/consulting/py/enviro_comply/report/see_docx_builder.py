@@ -28,6 +28,7 @@ from enviro_comply.report.docx_styles import (
     configure_document_styles,
     configure_header_footer,
 )
+from enviro_comply.engine.see_rules import compute_pbp_sws_requirement
 from enviro_comply.schemas.ossm import SpatialPreCheckResult
 from enviro_comply.schemas.see import SEEAssessmentInput, SEEComplianceAuditResult
 
@@ -71,6 +72,7 @@ def build_see_docx_report(
     pin_map_png: Path | None = None,
     field_pins: list[dict] | None = None,
     photo_items: list[tuple[Path, str]] | None = None,
+    custom_sheets: list[tuple[str, str, Path]] | None = None,
 ) -> Path:
     """Assemble a complete Lismore City Council Statement of Environmental Effects (.docx)."""
     out_docx.parent.mkdir(parents=True, exist_ok=True)
@@ -329,14 +331,19 @@ def build_see_docx_report(
                 "reserve_laa": "Reserve LAA",
                 "borehole": "Soil Borehole",
                 "water_tank": "Rainwater Tank",
+                "rfs_water_tank": "RFS Static Water Tank (SWS)",
+                "rfs_turning_circle": "RFS 12 m Turning Area",
                 "swale": "Diversion Swale",
                 "gully": "Gully / Drainage",
                 "boundary": "Property Boundary",
+                "custom_label": "Map Annotation",
                 "custom": "Custom Feature",
             }
             pin_rows = []
             for fp in field_pins:
                 raw_ft = str(fp.get("feature_type") or "feature")
+                if raw_ft == "custom_label":
+                    continue
                 ft_label = _PIN_TYPE_LABELS.get(raw_ft, raw_ft.replace("_", " ").title())
                 e_val = fp.get("easting_mga56")
                 n_val = fp.get("northing_mga56")
@@ -352,6 +359,16 @@ def build_see_docx_report(
                 pin_rows,
                 compact=True,
             )
+
+    valid_custom_sheets = [(code, title, p) for (code, title, p) in (custom_sheets or []) if p and p.exists()]
+    for cs_idx, (cs_code, cs_title, cs_path) in enumerate(valid_custom_sheets, start=1):
+        _add_heading(doc, f"2.{1 + cs_idx} {cs_title} (Drawing {cs_code})", level=2)
+        _add_figure(
+            doc,
+            cs_path,
+            f"Figure {2 + cs_idx}: {cs_title} (Drawing {cs_code} — Custom Focused CAD Site Plan).",
+            width_in=6.2,
+        )
 
     doc.add_page_break()
 
@@ -463,11 +480,12 @@ def build_see_docx_report(
     # SECTION 7: ENVIRONMENTAL, AMENITY & NATURAL HAZARD IMPACTS (s4.15(1)(b))
     # =========================================================================
     _add_heading(doc, "7. Environmental, Amenity & Natural Hazard Impact Assessment (s4.15(1)(b))", level=1)
+    sws_l, sws_label, sws_clause = compute_pbp_sws_requirement(inp.block_size_m2, inp.development_type)
     if cn and cn.environmental_impacts_and_mitigation:
         for para in [p.strip() for p in _clean_see_prose(cn.environmental_impacts_and_mitigation).split("\n\n") if p.strip()]:
             doc.add_paragraph(para)
     else:
-        _add_bullet(doc, f"{'Site is mapped Bushfire Prone Land (' + ', '.join(spatial.bushfire_prone_land) + '); compliance with Planning for Bush Fire Protection 2019 (BAL rating, APZ, 20,000 L static water supply & compliant access) will be demonstrated.' if spatial.bushfire_prone_land else 'Site is not mapped as Bushfire Prone Land on NSW Planning Portal overlays.'}", "Bushfire Risk: ")
+        _add_bullet(doc, f"{'Site is mapped Bushfire Prone Land (' + ', '.join(spatial.bushfire_prone_land) + '); compliance with Planning for Bush Fire Protection 2019 (BAL rating, APZ, ' + sws_label + ' with 65 mm Storz outlet & 4 m hardened truck access per ' + sws_clause + ', plus compliant PBP access/turning) will be demonstrated.' if spatial.bushfire_prone_land else 'Site is not mapped as Bushfire Prone Land on NSW Planning Portal overlays.'}", "Bushfire Risk: ")
         _add_bullet(doc, f"{'Site intersects mapped Flood Planning Area; design incorporates habitable floor freeboard, flood-compatible construction materials, and safe evacuation in accordance with Lismore LEP Cl. 5.21 and DCP Part A Ch. 8.' if spatial.flood_planning else 'Site sits outside mapped Flood Planning Areas; overland stormwater is diverted cleanly around structures.'}", "Flooding & Overland Flow: ")
         _add_bullet(doc, f"{inp.vegetation_notes} (Native trees removed: {inp.native_trees_removed}).", "Ecology, Vegetation & Koala Habitat: ")
         _add_bullet(doc, f"{inp.stormwater_management}", "Stormwater & Water Sensitive Design: ")
@@ -514,7 +532,7 @@ def build_see_docx_report(
         ["Aboriginal & Cultural Heritage", "All Earthworks", "Implement unexpected finds protocol; cease works immediately and notify Heritage NSW & Local Aboriginal Land Council if relics encountered."],
     ]
     if spatial.bushfire_prone_land:
-        mit_rows.append(["Bushfire Protection (PBP 2019)", "Design & Ongoing", "Maintain Asset Protection Zones (APZs), ember-resistant BAL construction, and dedicated 20,000 L static firefighting water supply."])
+        mit_rows.append(["Bushfire Protection (PBP 2019)", "Design & Ongoing", f"Maintain Asset Protection Zones (APZs), ember-resistant BAL construction, and {sws_label} with 65 mm Storz outlet, metal external pipework & 4 m truck access ({sws_clause})."])
     if spatial.flood_planning:
         mit_rows.append(["Flood Resilience (Cl. 5.21)", "Design & Construction", "Construct habitable floors above Flood Planning Level using flood-compatible materials below FPL; maintain flood emergency plan."])
     _add_grid_table(doc, ["Environmental Aspect", "Timing / Stage", "Committed Safeguard / Mitigation Control"], mit_rows)

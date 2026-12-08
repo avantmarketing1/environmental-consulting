@@ -202,7 +202,10 @@ class FieldPin(BaseModel):
         "sediment_basin",
         "concrete_washout",
         "water_tank",
+        "rfs_water_tank",
+        "rfs_turning_circle",
         "swale",
+        "custom_label",
         "custom",
     ]
     # Local metres relative to dwelling centre (0,0) OR real GDA2020 MGA56 coordinates
@@ -211,6 +214,7 @@ class FieldPin(BaseModel):
     width_m: Optional[float] = None
     length_m: Optional[float] = None
     rotation_deg: float = 0.0
+    layers: Optional[list[str]] = None
     easting_mga56: Optional[float] = None
     northing_mga56: Optional[float] = None
     latitude: Optional[float] = None
@@ -287,6 +291,8 @@ class SiteAssessmentInput(BaseModel):
     boreholes: list[BoreholeLog] = Field(default_factory=list)
     consultant: ConsultantDetails
     field_pins: list[FieldPin] = Field(default_factory=list)
+    map_drawings: list[dict[str, Any]] = Field(default_factory=list)
+    custom_plan_views: list[dict[str, Any]] = Field(default_factory=list)
     photos: list[SitePhoto] = Field(default_factory=list)
 
     @property

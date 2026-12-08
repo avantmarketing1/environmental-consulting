@@ -7,13 +7,21 @@ import {
   wgs84ToMga56,
 } from "./lismore-engine.js?v=28";
 import {
+  BUILDING_DEFAULT_DIMS,
+  DEFAULT_PIN_LAYERS,
+  MAP_DRAWING_SPECS,
   PIN_FEATURE_SPECS,
+  computeCustomBoundsViewport,
+  computePbpSwsVolumeL,
   computePinMapViewport,
   computeWastewaterDetailViewport,
   computeWholeLotViewport,
+  getEffectiveLayersForItem,
+  itemMatchesReportFilter,
   renderAwtsCrossSectionSvg,
   renderBoreholeProfileSvg,
   renderCompostingCrossSectionSvg,
+  renderCustomPlanViewSvg,
   renderEtaCrossSectionSvg,
   renderGisPinDetailMapSvg,
   renderGisSiteMapSvg,
@@ -26,7 +34,7 @@ import {
   renderSprayCrossSectionSvg,
   renderTreatmentTrainSvg,
   renderWastewaterDetailPlanSvg,
-} from "./diagrams.js?v=31";
+} from "./diagrams.js?v=34";
 import {
   deleteOfflineDraft,
   deleteOfflinePhoto,
@@ -48,7 +56,7 @@ import {
   refreshAllSpecialistPreviews,
   renderSeeLiveComplianceMatrix,
   syncSpecialistTabsToState,
-} from "./specialist-reports.js?v=26";
+} from "./specialist-reports.js?v=27";
 
 // ============================================================================
 // STATE & OFFLINE LOCAL MIRROR
@@ -79,6 +87,7 @@ let wbBaseRefLayer = null;
 let wbCadastreLayer = null;
 let wbContoursLayer = null;
 let wbWaterLayer = null;
+let wbDrawingsLayer = null;
 let wbFootprintsLayer = null;
 let wbRotateHandleLayer = null;
 let wbBoundaryEditLayer = null;
@@ -86,6 +95,8 @@ let wbPinsLayer = null;
 let wbMeasureLayer = null;
 let wbParcelBounds = null;
 let activeBasemap = localStorage.getItem("ftf_basemap") || "satellite";
+let activeMapReportFilter = "all";
+let drawMode = null; // { kind: "polyline"|"polygon"|"dimension", subtype: string, points: [lat, lng][] }
 let measureModeActive = false;
 let measurePoints = [];
 let boundaryEditMode = false;
@@ -178,6 +189,16 @@ function openDrawingLightbox(frameEl) {
   modal.classList.add("open");
 }
 
+function openSvgLightbox(title, svgMarkup) {
+  const modal = document.getElementById("drawingLightbox");
+  const canvas = document.getElementById("lightboxCanvas");
+  const titleEl = document.getElementById("lightboxTitle");
+  if (!svgMarkup || !modal || !canvas) return;
+  titleEl.textContent = title || "Engineering Drawing Preview";
+  canvas.innerHTML = svgMarkup;
+  modal.classList.add("open");
+}
+
 function closeDrawingLightbox() {
   document.getElementById("drawingLightbox")?.classList.remove("open");
 }
@@ -206,9 +227,11 @@ document.addEventListener("keydown", (e) => {
       if (btn) btn.textContent = "⛶ Expand";
       setTimeout(() => wbMap?.invalidateSize(), 60);
     }
-    if (measureModeActive || document.getElementById("pinTypeSelect")?.value) {
+    if (measureModeActive || drawMode || boundaryEditMode || document.getElementById("pinTypeSelect")?.value) {
       exitMapInteractiveModes();
     }
+    const pvPanel = document.getElementById("planViewCapturePanel");
+    if (pvPanel) pvPanel.style.display = "none";
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
@@ -236,7 +259,7 @@ const pyPending = new Map();
 
 function getPyWorker() {
   if (!pyWorker) {
-    pyWorker = new Worker("/consulting/app/pyodide-worker.js?v=28");
+    pyWorker = new Worker("/consulting/app/pyodide-worker.js?v=29");
     pyWorker.onmessage = (e) => {
       const msg = e.data;
       if (msg.type === "status") {
@@ -625,6 +648,8 @@ function createBlankAssessment() {
       postal_address: "Lismore NSW 2480",
     },
     field_pins: [],
+    map_drawings: [],
+    custom_plan_views: [],
     photos: [],
   };
 }
@@ -647,6 +672,9 @@ function populateSelects() {
 
 function hydrateFormFromState() {
   const a = assessment;
+  a.field_pins = Array.isArray(a.field_pins) ? a.field_pins : [];
+  a.map_drawings = Array.isArray(a.map_drawings) ? a.map_drawings : [];
+  a.custom_plan_views = Array.isArray(a.custom_plan_views) ? a.custom_plan_views : [];
   if (a?.consultant?.licence_number && String(a.consultant.licence_number).trim().toUpperCase() === "FTF-NSW") {
     a.consultant.licence_number = null;
   }
@@ -1250,6 +1278,45 @@ async function buildWastewaterDetailSvgWithBackdrop(drawingCode = "OSSM-GIS-03",
   });
 }
 
+async function buildCustomPlanViewSvgWithBackdrop(planView) {
+  const mode = getPinMapBackdropMode();
+  const vp = computeCustomBoundsViewport(assessment, planView?.bounds);
+  if (!vp) {
+    return renderCustomPlanViewSvg(assessment, spatial, planView, { model: lastModel, backdropMode: "vector" });
+  }
+  let aerial = null;
+  if (mode === "aerial") {
+    aerial = await captureAerialBackdropDataUrl(vp);
+  }
+  return renderCustomPlanViewSvg(assessment, spatial, planView, {
+    model: lastModel,
+    backdropMode: aerial ? "aerial" : "vector",
+    aerialDataUrl: aerial?.dataUrl || null,
+    aerialAttribution: aerial?.attribution || null,
+  });
+}
+
+async function rasterizeCustomPlanSheetsForReport(reportType) {
+  const target = String(reportType || "").toLowerCase();
+  const views = (assessment?.custom_plan_views || []).filter((pv) => String(pv.report_type || "").toLowerCase() === target);
+  if (!views.length) return [];
+  const results = [];
+  for (const pv of views) {
+    try {
+      const svg = await buildCustomPlanViewSvgWithBackdrop(pv);
+      const pngBytes = await rasterizeSvgToPngArrayBuffer(svg, pv.title || pv.drawing_code || "Custom Plan Sheet");
+      if (pngBytes) {
+        results.push({
+          code: pv.drawing_code || `${target.toUpperCase()}-CUSTOM`,
+          title: pv.title || "Custom Site Plan",
+          bytes: pngBytes,
+        });
+      }
+    } catch (_) {}
+  }
+  return results;
+}
+
 function renderEmbeddedDrawingsPreview() {
   if (!assessment || !lastModel || !lastAudit) return;
   syncPinBackdropButtons();
@@ -1469,6 +1536,8 @@ const PALETTE_TYPES = [
   { type: "tourist_cabin", label: "Tourist Cabin" },
   { type: "farm_shed", label: "Farm Shed" },
   { type: "commercial_kitchen", label: "Food Shed" },
+  { type: "rfs_water_tank", label: "RFS Tank" },
+  { type: "rfs_turning_circle", label: "RFS 12m Turn" },
   { type: "septic_tank", label: "Septic" },
   { type: "grease_arrestor", label: "Grease Trap" },
   { type: "reed_bed", label: "Reed Bed" },
@@ -1488,6 +1557,7 @@ const PALETTE_TYPES = [
   { type: "stockpile", label: "Stockpile" },
   { type: "sediment_basin", label: "Sed. Basin" },
   { type: "concrete_washout", label: "Washout" },
+  { type: "custom_label", label: "Text Label" },
   { type: "custom", label: "Custom" },
 ];
 
@@ -1542,6 +1612,14 @@ function recomputePinLocalCoords() {
 function nextDefaultLabelForType(ptype) {
   const existing = (assessment.field_pins || []).filter((p) => p.feature_type === ptype);
   if (ptype === "borehole") return `BH${existing.length + 1}`;
+  if (ptype === "rfs_water_tank") {
+    const swsL = computePbpSwsVolumeL(assessment?.block_size_m2, document.getElementById("seeDevType")?.value || assessment?.see_state?.development_type);
+    const kl = Math.round(swsL / 1000);
+    return existing.length === 0 ? `RFS SWS TANK (${kl} kL)` : `RFS SWS TANK ${existing.length + 1} (${kl} kL)`;
+  }
+  if (ptype === "custom_label") {
+    return existing.length === 0 ? "EXISTING ACCESS TRACK" : `MAP NOTE ${existing.length + 1}`;
+  }
   const base = PIN_FEATURE_SPECS[ptype]?.shortLabel || ptype.replace(/_/g, " ").toUpperCase();
   return existing.length === 0 ? base : `${base} ${existing.length + 1}`;
 }
@@ -1550,12 +1628,17 @@ function dropPinAtLatLng(ptype, lat, lng, customLabel = null) {
   const [easting, northing] = wgs84ToMga56(lng, lat);
   assessment.field_pins = assessment.field_pins || [];
   const label = customLabel || nextDefaultLabelForType(ptype);
+  const bDims = BUILDING_DEFAULT_DIMS[ptype];
+  const isBldg = ["dwelling", "secondary_dwelling", "tourist_cabin", "farm_shed", "commercial_kitchen"].includes(ptype);
   assessment.field_pins.push({
     label,
     feature_type: ptype,
     local_x_m: 0,
     local_y_m: 0,
+    length_m: isBldg && bDims ? bDims.lM : null,
+    width_m: isBldg && bDims ? bDims.wM : null,
     rotation_deg: 0,
+    layers: [...(DEFAULT_PIN_LAYERS[ptype] || ["common"])],
     easting_mga56: easting,
     northing_mga56: northing,
     latitude: Number(lat.toFixed(6)),
@@ -1575,13 +1658,14 @@ function renderPinPalette() {
     const icon = item.type
       ? renderPinMarkerSvg(item.type, 17)
       : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="16" height="16"><path d="M10 2 L13 5 H11 V9 H15 V7 L18 10 L15 13 V11 H11 V15 H13 L10 18 L7 15 H9 V11 H5 V13 L2 10 L5 7 V9 H9 V5 H7 Z" fill="currentColor"/></svg>`;
-    const isActive = !measureModeActive && cur === item.type;
+    const isActive = !measureModeActive && !drawMode && cur === item.type;
     return `<button type="button" class="pin-palette-btn${isActive ? " active" : ""}" data-palette-type="${item.type}" title="${item.type ? `Drop ${PIN_FEATURE_SPECS[item.type]?.label || item.label} pin` : "Pan map and drag existing pins"}">${icon}<span>${item.label}</span></button>`;
   }).join("");
 
   bar.querySelectorAll("[data-palette-type]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (measureModeActive) setMeasureMode(false);
+      if (drawMode) setDrawMode(null);
       const sel = document.getElementById("pinTypeSelect");
       if (sel) sel.value = btn.dataset.paletteType;
       updatePinModeUi();
@@ -1594,6 +1678,7 @@ function exitMapInteractiveModes() {
   if (sel) sel.value = "";
   if (measureModeActive) setMeasureMode(false);
   if (boundaryEditMode) setBoundaryEditMode(false);
+  if (drawMode) setDrawMode(null);
   updatePinModeUi();
 }
 
@@ -1604,20 +1689,37 @@ function updatePinModeUi() {
   const txt = document.getElementById("pinModeText");
   const clrBtn = document.getElementById("btnClearMeasure");
   const bTools = document.getElementById("boundaryAreaTools");
+  const dTools = document.getElementById("drawShapeTools");
   const val = sel?.value || "";
 
   if (mapEl) {
-    mapEl.classList.toggle("pin-mode", Boolean(val) && !measureModeActive && !boundaryEditMode);
+    mapEl.classList.toggle("pin-mode", (Boolean(val) || Boolean(drawMode)) && !measureModeActive && !boundaryEditMode);
     mapEl.classList.toggle("measure-mode", measureModeActive);
   }
-  if (banner) banner.classList.toggle("active", Boolean(val) || measureModeActive || boundaryEditMode);
+  if (banner) banner.classList.toggle("active", Boolean(val) || Boolean(drawMode) || measureModeActive || boundaryEditMode);
   if (clrBtn) clrBtn.style.display = measureModeActive ? "inline-flex" : "none";
   if (bTools) bTools.style.display = boundaryEditMode ? "inline-flex" : "none";
+  if (dTools) dTools.style.display = drawMode && drawMode.kind !== "dimension" ? "inline-flex" : "none";
   if (txt) {
     if (boundaryEditMode) {
       const areaM2 = boundaryEditRings ? computeRingsAreaM2(boundaryEditRings) : Number(spatial?.parcel_area_m2 || 0);
       const areaHa = areaM2 / 10000;
       txt.textContent = `Edit Boundary Mode · Live Area: ${areaHa.toFixed(2)} ha (${Math.round(areaM2).toLocaleString("en-AU")} m²) — Drag amber corners, drag + midpoints to add corner, right-click corner to delete.`;
+    } else if (drawMode) {
+      const dSpec = MAP_DRAWING_SPECS[drawMode.subtype] || { label: drawMode.subtype };
+      const nPts = drawMode.points.length;
+      if (drawMode.kind === "dimension") {
+        txt.textContent = nPts === 0
+          ? "Pin Distance Mode — Click the START point on the map for your permanent metric dimension line."
+          : "Pin Distance Mode — Now click the END point to lock the permanent distance callout onto exported plans.";
+      } else if (drawMode.kind === "polygon") {
+        const liveArea = nPts >= 3 ? computePolygonAreaM2(drawMode.points) : 0;
+        const areaStr = liveArea >= 10000 ? `${(liveArea / 10000).toFixed(2)} ha` : `${Math.round(liveArea).toLocaleString("en-AU")} m²`;
+        txt.textContent = `Draw Zone (${dSpec.label}) · ${nPts} corner(s)${nPts >= 3 ? ` · Live Area: ${areaStr}` : ""} — Click to add corners, then click "Finish Shape".`;
+      } else {
+        const liveLen = nPts >= 2 ? computePolylineLengthM(drawMode.points) : 0;
+        txt.textContent = `Draw Line (${dSpec.label}) · ${nPts} point(s)${nPts >= 2 ? ` · Length: ${liveLen.toFixed(1)} m` : ""} — Click to add vertices, then click "Finish Shape".`;
+      }
     } else if (measureModeActive) {
       const totalM = computeMeasureTotalMeters();
       txt.textContent = measurePoints.length
@@ -1628,6 +1730,12 @@ function updatePinModeUi() {
       txt.textContent = `Pin-Drop Mode (${label}) — click map or tap "My GPS" to place pin. Drag any pin to reposition.`;
     }
   }
+  const btnLine = document.getElementById("btnDrawLine");
+  const btnZone = document.getElementById("btnDrawZone");
+  const btnDim = document.getElementById("btnDrawDim");
+  if (btnLine) { btnLine.classList.toggle("btn-accent", drawMode?.kind === "polyline"); btnLine.classList.toggle("btn-outline", drawMode?.kind !== "polyline"); }
+  if (btnZone) { btnZone.classList.toggle("btn-accent", drawMode?.kind === "polygon"); btnZone.classList.toggle("btn-outline", drawMode?.kind !== "polygon"); }
+  if (btnDim) { btnDim.classList.toggle("btn-accent", drawMode?.kind === "dimension"); btnDim.classList.toggle("btn-outline", drawMode?.kind !== "dimension"); }
   renderPinPalette();
 }
 
@@ -2071,6 +2179,7 @@ function initWbMap() {
   wbCadastreLayer = L.layerGroup().addTo(wbMap);
   wbContoursLayer = L.layerGroup().addTo(wbMap);
   wbWaterLayer = L.layerGroup().addTo(wbMap);
+  wbDrawingsLayer = L.layerGroup().addTo(wbMap);
   wbFootprintsLayer = L.layerGroup().addTo(wbMap);
   wbRotateHandleLayer = L.layerGroup().addTo(wbMap);
   wbBoundaryEditLayer = L.layerGroup().addTo(wbMap);
@@ -2104,6 +2213,16 @@ function initWbMap() {
       renderMeasureOverlay();
       return;
     }
+    if (drawMode) {
+      drawMode.points.push([Number(ev.latlng.lat.toFixed(6)), Number(ev.latlng.lng.toFixed(6))]);
+      if (drawMode.kind === "dimension" && drawMode.points.length >= 2) {
+        finishCurrentDrawing();
+      } else {
+        renderDrawingsOnMap();
+        updatePinModeUi();
+      }
+      return;
+    }
     const ptype = document.getElementById("pinTypeSelect")?.value;
     if (!ptype) return;
     const { lat, lng } = ev.latlng;
@@ -2118,6 +2237,10 @@ function getFootprintDimsForPin(pin) {
   const ft = pin.feature_type;
   let lM = pin.length_m ? Number(pin.length_m) : 0;
   let wM = pin.width_m ? Number(pin.width_m) : 0;
+  if ((!lM || !wM) && BUILDING_DEFAULT_DIMS[ft]) {
+    lM = lM || BUILDING_DEFAULT_DIMS[ft].lM;
+    wM = wM || BUILDING_DEFAULT_DIMS[ft].wM;
+  }
   if ((!lM || !wM) && lastModel) {
     const tr = lastModel.trench_layout || {};
     if (ft === "eta_bed" || ft === "reserve_laa") {
@@ -2210,7 +2333,10 @@ function renderFootprintsOnMap(opts = {}) {
   const reedBedPins = pins.filter((x) => x.feature_type === "reed_bed");
   const totalModelRb = Math.max(1, Number(lastModel?.recommended_reed_bed_count || 1));
 
+  const BUILDING_TYPES = new Set(["dwelling", "secondary_dwelling", "tourist_cabin", "farm_shed", "commercial_kitchen"]);
+
   pins.forEach((p, idx) => {
+    if (!itemMatchesReportFilter(p, activeMapReportFilter)) return;
     const ll = getPinLatLng(p);
     if (!ll) return;
     const [lat, lng] = ll;
@@ -2278,6 +2404,44 @@ function renderFootprintsOnMap(opts = {}) {
         }).addTo(wbFootprintsLayer);
       }
       handleOffsetM = totL / 2 + 3.5;
+    } else if (p.feature_type === "rfs_turning_circle") {
+      const diamM = Number(p.length_m || p.width_m || 12.0);
+      L.circle([lat, lng], {
+        radius: diamM / 2,
+        color: "#ef4444",
+        weight: 2.2,
+        dashArray: "6,4",
+        fillColor: "#f87171",
+        fillOpacity: 0.2,
+        interactive: false,
+      }).addTo(wbFootprintsLayer);
+    } else if (p.feature_type === "rfs_water_tank") {
+      const diamM = Number(p.length_m || 3.8);
+      L.circle([lat, lng], {
+        radius: Math.max(1.5, diamM / 2),
+        color: "#ffffff",
+        weight: 2.2,
+        fillColor: "#dc2626",
+        fillOpacity: 0.65,
+        interactive: false,
+      }).addTo(wbFootprintsLayer);
+    } else if (BUILDING_TYPES.has(p.feature_type)) {
+      const fp = getFootprintDimsForPin(p);
+      if (fp) {
+        L.polygon(buildRotatedFootprintLatLngs(lat, lng, fp.lM, fp.wM, rot), {
+          color: "#ffffff",
+          weight: 2.2,
+          fillColor: "#334155",
+          fillOpacity: 0.46,
+          interactive: false,
+        }).addTo(wbFootprintsLayer);
+        // Roof ridge centerline along building length
+        L.polyline(
+          [rotateLocalToLatLng(lat, lng, -fp.lM / 2, 0, rot), rotateLocalToLatLng(lat, lng, fp.lM / 2, 0, rot)],
+          { color: "#cbd5e1", weight: 1.2, dashArray: "5,3", interactive: false },
+        ).addTo(wbFootprintsLayer);
+        handleOffsetM = fp.lM / 2 + 4.0;
+      }
     } else {
       const fp = getFootprintDimsForPin(p);
       if (fp) {
@@ -2295,13 +2459,13 @@ function renderFootprintsOnMap(opts = {}) {
       }
     }
 
-    // Live draggable CAD rotation handle for the selected rotatable wastewater pin!
+    // Live draggable CAD rotation handle for the selected rotatable wastewater or building pin!
     if (
       !opts.keepHandle &&
       wbRotateHandleLayer &&
       selectedRotPinIdx === idx &&
       handleOffsetM > 0 &&
-      ["eta_bed", "reserve_laa", "reed_bed"].includes(p.feature_type)
+      (["eta_bed", "reserve_laa", "reed_bed"].includes(p.feature_type) || BUILDING_TYPES.has(p.feature_type))
     ) {
       const hLatLng = rotateLocalToLatLng(lat, lng, handleOffsetM, 0, rot);
       const tetherLine = L.polyline([[lat, lng], hLatLng], { color: "#facc15", weight: 1.8, dashArray: "4,3", interactive: false }).addTo(wbRotateHandleLayer);
@@ -2339,13 +2503,35 @@ function renderFootprintsOnMap(opts = {}) {
   });
 }
 
+function buildLayerCheckboxesHtml(selectedLayers, cls = "pp-layer-chk") {
+  const active = new Set(selectedLayers || ["common"]);
+  const opts = [
+    ["common", "All"],
+    ["ossm", "OSSM"],
+    ["see", "SEE"],
+    ["secp", "SECP"],
+    ["vmp", "VMP"],
+    ["kpom", "KPoM"],
+  ];
+  return `
+    <div style="margin-top:6px; padding:5px 6px; border-radius:6px; background:#f8fafc; border:1px solid #cbd5e1;">
+      <div style="font-size:0.68rem; font-weight:700; color:#475569; margin-bottom:3px;">Show on Report Plans:</div>
+      <div style="display:flex; flex-wrap:wrap; gap:6px; font-size:0.7rem; color:#0f172a;">
+        ${opts.map(([k, lbl]) => `<label style="display:inline-flex; align-items:center; gap:2px; margin:0; font-weight:600;"><input type="checkbox" class="${cls}" value="${k}" ${active.has(k) ? "checked" : ""} style="width:auto; margin:0;" />${lbl}</label>`).join("")}
+      </div>
+    </div>
+  `;
+}
+
 function buildPinEditorPopupHtml(pin, idx) {
   const typeOpts = Object.entries(PIN_FEATURE_SPECS)
     .map(([k, spec]) => `<option value="${k}" ${k === pin.feature_type ? "selected" : ""}>${escHtml(spec.label)}</option>`)
     .join("");
   const fp = getFootprintDimsForPin(pin);
   const rotVal = Math.round(((Number(pin.rotation_deg || 0) % 360) + 360) % 360);
-  const isRotatable = Boolean(fp) || ["eta_bed", "reserve_laa", "reed_bed"].includes(pin.feature_type);
+  const isBuilding = ["dwelling", "secondary_dwelling", "tourist_cabin", "farm_shed", "commercial_kitchen"].includes(pin.feature_type);
+  const isRotatable = Boolean(fp) || isBuilding || ["eta_bed", "reserve_laa", "reed_bed"].includes(pin.feature_type);
+  const effLayers = getEffectiveLayersForItem(pin);
   return `
     <div class="ftf-pin-popup" data-pin-popup-idx="${idx}">
       <div style="display:flex; align-items:center; gap:7px; margin-bottom:4px;">
@@ -2359,17 +2545,17 @@ function buildPinEditorPopupHtml(pin, idx) {
       ${isRotatable ? `
         <div style="margin-top:6px; padding:6px; border-radius:6px; background:#f1f5f9; border:1px solid #cbd5e1;">
           <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.74rem; font-weight:700; color:#0f172a;">
-            <span>Rotation along Contour</span>
+            <span>${isBuilding ? "Building Orientation" : "Rotation along Contour"}</span>
             <span class="pp-rot-val">${rotVal}°</span>
           </div>
           <input type="range" class="pp-rot" min="0" max="359" step="1" value="${rotVal}" style="width:100%; margin:4px 0;" />
           <div style="display:flex; gap:4px; margin-top:3px;">
-            <button type="button" class="btn btn-outline btn-sm pp-snap-contour" style="flex:1; padding:2px 6px; font-size:0.7rem;" title="Align bed parallel to nearest NSW elevation contour">🧭 Snap to Contour</button>
-            <button type="button" class="btn btn-outline btn-sm pp-flip-180" style="padding:2px 6px; font-size:0.7rem;" title="Flip upslope catch drain 180°">⇄ Flip 180°</button>
+            <button type="button" class="btn btn-outline btn-sm pp-snap-contour" style="flex:1; padding:2px 6px; font-size:0.7rem;" title="Align parallel to nearest NSW elevation contour">🧭 Snap to Contour</button>
+            <button type="button" class="btn btn-outline btn-sm pp-flip-180" style="padding:2px 6px; font-size:0.7rem;" title="Flip 180°">⇄ Flip 180°</button>
           </div>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-top:5px;">
             <div>
-              <label style="font-size:0.68rem;">Length (m)</label>
+              <label style="font-size:0.68rem;">${pin.feature_type === "rfs_turning_circle" || pin.feature_type === "rfs_water_tank" ? "Diameter (m)" : "Length (m)"}</label>
               <input type="number" class="pp-len" step="0.1" min="0.5" placeholder="${fp ? fp.lM.toFixed(1) : "Auto"}" value="${pin.length_m ? Number(pin.length_m) : ""}" style="width:100%; padding:2px 4px; font-size:0.74rem;" />
             </div>
             <div>
@@ -2378,6 +2564,7 @@ function buildPinEditorPopupHtml(pin, idx) {
             </div>
           </div>
         </div>` : ""}
+      ${buildLayerCheckboxesHtml(effLayers, "pp-layer-chk")}
       <div style="margin-top:6px; font-size:0.7rem; color:#64748b; font-family:monospace;">
         MGA56: E ${Math.round(pin.easting_mga56 || 0)} · N ${Math.round(pin.northing_mga56 || 0)}<br/>
         Lat/Lng: ${Number(pin.latitude || 0).toFixed(5)}, ${Number(pin.longitude || 0).toFixed(5)}
@@ -2402,16 +2589,21 @@ function renderMapPins() {
   const showLabels = Boolean(document.getElementById("chkLayerLabels")?.checked);
   const markerMap = new Map();
 
-  // Render true to-scale individual ETA beds, upslope catch drain, reed bed cells & active CAD rotation handle
+  // Render true to-scale individual ETA beds, upslope catch drain, reed bed cells, buildings & active CAD rotation handle
   renderFootprintsOnMap();
+  renderDrawingsOnMap();
 
   pins.forEach((p, idx) => {
+    if (!itemMatchesReportFilter(p, activeMapReportFilter)) return;
     const ll = getPinLatLng(p);
     if (!ll) return;
     const [lat, lng] = ll;
     const spec = PIN_FEATURE_SPECS[p.feature_type] || PIN_FEATURE_SPECS.custom;
 
-    const iconHtml = `
+    const isTextLabel = p.feature_type === "custom_label";
+    const iconHtml = isTextLabel
+      ? `<div class="ftf-map-pin-label" style="background:rgba(255,255,255,0.94);color:#0f172a;border:1.5px solid #0f172a;font-weight:800;white-space:nowrap;transform:translate(-50%,-50%);">${escHtml(p.label)}</div>`
+      : `
       <div class="ftf-map-pin-wrap${showLabels ? "" : " hide-lbl"}">
         ${renderPinMarkerSvg(p.feature_type, iconPx)}
         <span class="ftf-map-pin-label" style="border-left:3px solid ${spec.color};">${escHtml(p.label)}</span>
@@ -2422,8 +2614,8 @@ function renderMapPins() {
       icon: L.divIcon({
         className: "leaflet-custom-pin",
         html: iconHtml,
-        iconSize: [iconPx, iconPx],
-        iconAnchor: [iconPx / 2, iconPx / 2],
+        iconSize: isTextLabel ? [0, 0] : [iconPx, iconPx],
+        iconAnchor: isTextLabel ? [0, 0] : [iconPx / 2, iconPx / 2],
         popupAnchor: [0, -iconPx / 2 - 4],
       }),
     }).addTo(wbPinsLayer);
@@ -2454,11 +2646,13 @@ function renderMapPins() {
         const nextRot = rotSlider?.value;
         const nextLen = root.querySelector(".pp-len")?.value;
         const nextWid = root.querySelector(".pp-wid")?.value;
+        const checkedLayers = Array.from(root.querySelectorAll(".pp-layer-chk:checked")).map((c) => c.value);
         if (nextLbl) curPin.label = nextLbl;
         if (nextType) curPin.feature_type = nextType;
         if (nextRot != null) curPin.rotation_deg = Number(nextRot);
         curPin.length_m = nextLen ? Number(nextLen) : null;
         curPin.width_m = nextWid ? Number(nextWid) : null;
+        curPin.layers = checkedLayers.length ? checkedLayers : ["common"];
         marker.closePopup();
         recomputePinLocalCoords();
         renderMapPins();
@@ -2543,9 +2737,15 @@ function renderMapPins() {
   }
 
   const listEl = document.getElementById("pinsList");
-  if (!listEl) return;
+  if (!listEl) {
+    renderMapDrawingsList();
+    renderCustomPlanSheetsList();
+    return;
+  }
   if (!pins.length) {
     listEl.innerHTML = `Pick any feature icon above and click the map (or tap <strong>My GPS</strong>) to place scaled GDA2020 pins. Drag pins directly on the map to adjust.`;
+    renderMapDrawingsList();
+    renderCustomPlanSheetsList();
     return;
   }
 
@@ -2660,7 +2860,460 @@ function renderMapPins() {
     syncStateFromForm();
     showToast("Applied MGA56 pin setbacks to Site Evaluation form.", "pass", 2500);
   });
+
+  renderMapDrawingsList();
+  renderCustomPlanSheetsList();
 }
+
+// ============================================================================
+// PHASE 1: INTERACTIVE CAD DRAWINGS (LINES, POLYGONS, DIMENSIONS) + REPORT LAYERS
+// ============================================================================
+function computePolylineLengthM(coordsLatLng) {
+  let total = 0;
+  for (let i = 1; i < (coordsLatLng || []).length; i++) {
+    const [la1, lo1] = coordsLatLng[i - 1];
+    const [la2, lo2] = coordsLatLng[i];
+    const [e1, n1] = wgs84ToMga56(Number(lo1), Number(la1));
+    const [e2, n2] = wgs84ToMga56(Number(lo2), Number(la2));
+    total += Math.hypot(e2 - e1, n2 - n1);
+  }
+  return Math.round(total * 10) / 10;
+}
+
+function computePolygonAreaM2(coordsLatLng) {
+  if (!coordsLatLng || coordsLatLng.length < 3) return 0;
+  const pts = coordsLatLng.map(([la, lo]) => wgs84ToMga56(Number(lo), Number(la)));
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    s += x1 * y2 - x2 * y1;
+  }
+  return Math.round(Math.abs(s) / 2);
+}
+
+function setDrawMode(modeSpec) {
+  if (modeSpec) {
+    const sel = document.getElementById("pinTypeSelect");
+    if (sel) sel.value = "";
+    if (measureModeActive) setMeasureMode(false);
+    if (boundaryEditMode) setBoundaryEditMode(false);
+    drawMode = { kind: modeSpec.kind, subtype: modeSpec.subtype, points: [] };
+  } else {
+    drawMode = null;
+  }
+  renderDrawingsOnMap();
+  updatePinModeUi();
+}
+
+function undoLastDrawPoint() {
+  if (!drawMode || !drawMode.points.length) return;
+  drawMode.points.pop();
+  renderDrawingsOnMap();
+  updatePinModeUi();
+}
+
+function finishCurrentDrawing() {
+  if (!drawMode) return;
+  const minPts = drawMode.kind === "polygon" ? 3 : 2;
+  if (drawMode.points.length < minPts) {
+    showToast(`Place at least ${minPts} points on the map before finishing.`, "warn", 2400);
+    return;
+  }
+  const spec = MAP_DRAWING_SPECS[drawMode.subtype] || MAP_DRAWING_SPECS.custom_zone;
+  assessment.map_drawings = assessment.map_drawings || [];
+  const existingCount = assessment.map_drawings.filter((d) => d.subtype === drawMode.subtype).length;
+  const baseLabel = drawMode.kind === "dimension"
+    ? `${computePolylineLengthM(drawMode.points).toFixed(1)} m`
+    : existingCount === 0
+      ? spec.label
+      : `${spec.label} ${existingCount + 1}`;
+  const item = {
+    id: `drw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    kind: drawMode.kind,
+    subtype: drawMode.subtype,
+    label: baseLabel,
+    coords: drawMode.points.map(([la, lo]) => [la, lo]),
+    width_m: spec.widthM || null,
+    length_m: drawMode.kind !== "polygon" ? computePolylineLengthM(drawMode.points) : null,
+    area_m2: drawMode.kind === "polygon" ? computePolygonAreaM2(drawMode.points) : null,
+    layers: [...(spec.layers || ["common"])],
+  };
+  assessment.map_drawings.push(item);
+  drawMode = null;
+  renderDrawingsOnMap();
+  renderMapDrawingsList();
+  updatePinModeUi();
+  syncStateFromForm();
+  showToast(
+    drawMode?.kind === "polygon" || item.area_m2
+      ? `Saved CAD zone "${item.label}" (${item.area_m2 >= 10000 ? `${(item.area_m2 / 10000).toFixed(2)} ha` : `${item.area_m2} m²`}).`
+      : `Saved CAD ${item.kind === "dimension" ? "distance" : "line"} "${item.label}" (${item.length_m} m).`,
+    "pass",
+    2800,
+  );
+}
+
+function buildDrawingEditorPopupHtml(drw, idx) {
+  const spec = MAP_DRAWING_SPECS[drw.subtype] || MAP_DRAWING_SPECS.custom_zone;
+  const effLayers = getEffectiveLayersForItem(drw);
+  const metricText = drw.kind === "polygon"
+    ? `Area: ${drw.area_m2 >= 10000 ? `${(drw.area_m2 / 10000).toFixed(2)} ha` : `${Number(drw.area_m2 || 0).toLocaleString("en-AU")} m²`}`
+    : `Length: ${Number(drw.length_m || 0).toFixed(1)} m`;
+  return `
+    <div class="ftf-pin-popup" data-drw-popup-idx="${idx}">
+      <strong style="font-size:0.86rem; display:block; margin-bottom:4px;">Edit CAD ${drw.kind === "polygon" ? "Zone" : drw.kind === "dimension" ? "Distance Callout" : "Line"}</strong>
+      <label>Label</label>
+      <input type="text" class="dp-label" value="${escHtml(drw.label || spec.label)}" />
+      ${drw.subtype === "driveway" ? `
+        <label style="margin-top:4px;">Road / Driveway Width (m)</label>
+        <input type="number" class="dp-width" step="0.5" min="2" max="15" value="${Number(drw.width_m || 4.0)}" />
+      ` : ""}
+      ${buildLayerCheckboxesHtml(effLayers, "dp-layer-chk")}
+      <div style="margin-top:5px; font-size:0.72rem; color:#475569; font-family:monospace;">${metricText} · ${drw.coords?.length || 0} vertices</div>
+      <div style="display:flex; gap:6px; margin-top:8px;">
+        <button type="button" class="btn btn-primary btn-sm dp-save" style="flex:1;">Apply</button>
+        <button type="button" class="btn btn-danger-outline btn-sm dp-del">Delete</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderDrawingsOnMap() {
+  if (!wbDrawingsLayer || !wbMap) return;
+  wbDrawingsLayer.clearLayers();
+  const drawings = assessment?.map_drawings || [];
+
+  drawings.forEach((drw, idx) => {
+    if (!itemMatchesReportFilter(drw, activeMapReportFilter)) return;
+    const pts = (drw.coords || []).filter((c) => Array.isArray(c) && c.length >= 2);
+    if (pts.length < 2) return;
+    const spec = MAP_DRAWING_SPECS[drw.subtype] || MAP_DRAWING_SPECS.custom_zone;
+    let layer = null;
+
+    if (drw.kind === "polygon" && pts.length >= 3) {
+      layer = L.polygon(pts, {
+        color: spec.color || "#22c55e",
+        weight: 2.2,
+        dashArray: spec.dash || "6,3",
+        fillColor: spec.color || "#22c55e",
+        fillOpacity: 0.24,
+      }).addTo(wbDrawingsLayer);
+      const center = layer.getBounds().getCenter();
+      const areaTxt = drw.area_m2 >= 10000 ? `${(drw.area_m2 / 10000).toFixed(2)} ha` : `${Number(drw.area_m2 || 0).toLocaleString("en-AU")} m²`;
+      L.marker(center, {
+        interactive: false,
+        icon: L.divIcon({
+          className: "leaflet-custom-pin",
+          html: `<div class="ftf-map-pin-label" style="background:rgba(15,23,42,0.88);color:#fff;border-color:${spec.color};white-space:nowrap;transform:translate(-50%,-50%);">${escHtml(drw.label)} (${areaTxt})</div>`,
+          iconSize: [0, 0],
+        }),
+      }).addTo(wbDrawingsLayer);
+    } else if (drw.kind === "dimension") {
+      layer = L.polyline(pts, {
+        color: "#facc15",
+        weight: 2.5,
+        dashArray: "5,3",
+      }).addTo(wbDrawingsLayer);
+      const mid = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
+      L.marker(mid, {
+        interactive: false,
+        icon: L.divIcon({
+          className: "leaflet-custom-pin",
+          html: `<div class="ftf-map-pin-label" style="background:#0f172a;color:#fef08a;border-color:#facc15;font-weight:800;white-space:nowrap;transform:translate(-50%,-50%);">↔ ${escHtml(drw.label || `${Number(drw.length_m || 0).toFixed(1)} m`)}</div>`,
+          iconSize: [0, 0],
+        }),
+      }).addTo(wbDrawingsLayer);
+    } else {
+      layer = L.polyline(pts, {
+        color: drw.subtype === "driveway" ? "#e2e8f0" : (spec.color || "#f97316"),
+        weight: drw.subtype === "driveway" ? 6 : 3,
+        dashArray: drw.subtype === "driveway" ? undefined : (spec.dash || "5,3"),
+        opacity: 0.92,
+      }).addTo(wbDrawingsLayer);
+      if (drw.subtype === "driveway") {
+        L.polyline(pts, { color: "#475569", weight: 1.4, dashArray: "6,4", interactive: false }).addTo(wbDrawingsLayer);
+      }
+      const midIdx = Math.floor(pts.length / 2);
+      const mid = pts.length === 2 ? [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2] : pts[midIdx];
+      L.marker(mid, {
+        interactive: false,
+        icon: L.divIcon({
+          className: "leaflet-custom-pin",
+          html: `<div class="ftf-map-pin-label" style="background:rgba(15,23,42,0.86);color:#fff;border-color:${spec.color};white-space:nowrap;transform:translate(-50%,-50%);">${escHtml(drw.label)}${drw.length_m ? ` (${Math.round(drw.length_m)} m)` : ""}</div>`,
+          iconSize: [0, 0],
+        }),
+      }).addTo(wbDrawingsLayer);
+    }
+
+    if (layer) {
+      layer.bindPopup(() => buildDrawingEditorPopupHtml(assessment.map_drawings[idx], idx), { maxWidth: 270 });
+      layer.on("popupopen", (ev) => {
+        const root = ev.popup.getElement();
+        if (!root) return;
+        root.querySelector(".dp-save")?.addEventListener("click", () => {
+          const cur = assessment.map_drawings[idx];
+          if (!cur) return;
+          const nextLbl = root.querySelector(".dp-label")?.value.trim();
+          const nextW = root.querySelector(".dp-width")?.value;
+          const checked = Array.from(root.querySelectorAll(".dp-layer-chk:checked")).map((c) => c.value);
+          if (nextLbl) cur.label = nextLbl;
+          if (nextW) cur.width_m = Number(nextW);
+          cur.layers = checked.length ? checked : ["common"];
+          layer.closePopup();
+          renderDrawingsOnMap();
+          renderMapDrawingsList();
+          syncStateFromForm();
+          showToast(`Updated "${cur.label}".`, "pass", 2000);
+        });
+        root.querySelector(".dp-del")?.addEventListener("click", () => {
+          const removed = assessment.map_drawings.splice(idx, 1)[0];
+          layer.closePopup();
+          renderDrawingsOnMap();
+          renderMapDrawingsList();
+          syncStateFromForm();
+          showToast(`Removed CAD drawing "${removed?.label || "Shape"}".`, "warn", 2000);
+        });
+      });
+    }
+  });
+
+  // Render live in-progress drawing sketch
+  if (drawMode && drawMode.points.length) {
+    const spec = MAP_DRAWING_SPECS[drawMode.subtype] || MAP_DRAWING_SPECS.custom_zone;
+    if (drawMode.kind === "polygon" && drawMode.points.length >= 3) {
+      L.polygon(drawMode.points, { color: spec.color || "#22c55e", weight: 2.5, dashArray: "6,4", fillOpacity: 0.22, interactive: false }).addTo(wbDrawingsLayer);
+    } else if (drawMode.points.length >= 2) {
+      L.polyline(drawMode.points, { color: spec.color || "#facc15", weight: 3, dashArray: "6,4", interactive: false }).addTo(wbDrawingsLayer);
+    }
+    drawMode.points.forEach((pt) => {
+      L.circleMarker(pt, { radius: 5, color: "#0f172a", weight: 2, fillColor: spec.color || "#facc15", fillOpacity: 1, interactive: false }).addTo(wbDrawingsLayer);
+    });
+  }
+}
+
+function renderMapDrawingsList() {
+  const el = document.getElementById("mapDrawingsList");
+  if (!el) return;
+  const drawings = assessment?.map_drawings || [];
+  if (!drawings.length) {
+    el.innerHTML = "";
+    return;
+  }
+  el.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px;">
+      <strong style="color:var(--heading);">Drawn CAD Features (${drawings.length}) — click to pan/edit, layer badges control report visibility:</strong>
+    </div>
+    <div style="display:flex; flex-wrap:wrap; gap:6px;">
+      ${drawings.map((d, idx) => {
+        const spec = MAP_DRAWING_SPECS[d.subtype] || MAP_DRAWING_SPECS.custom_zone;
+        const metric = d.kind === "polygon"
+          ? (d.area_m2 >= 10000 ? `${(d.area_m2 / 10000).toFixed(2)} ha` : `${Number(d.area_m2 || 0).toLocaleString("en-AU")} m²`)
+          : `${Number(d.length_m || 0).toFixed(1)} m`;
+        const lyrs = getEffectiveLayersForItem(d).map((l) => l.toUpperCase()).join(",");
+        return `<span class="vault-file-chip" style="border-left:3px solid ${spec.color}; gap:6px;">
+          <button type="button" data-zoom-drw="${idx}" style="border:none; background:none; color:inherit; cursor:pointer; font-weight:700; padding:0;">${escHtml(d.label)} · ${metric}</button>
+          <span style="font-size:0.68rem; color:var(--muted);">[${escHtml(lyrs)}]</span>
+          <button type="button" data-rm-drw="${idx}" style="border:none; background:none; color:var(--fail-fg); cursor:pointer; font-weight:800; padding:0 2px;" title="Delete CAD feature">✕</button>
+        </span>`;
+      }).join("")}
+    </div>
+  `;
+  el.querySelectorAll("[data-zoom-drw]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const d = assessment.map_drawings[Number(btn.dataset.zoomDrw)];
+      if (d?.coords?.length && wbMap) {
+        wbMap.fitBounds(L.latLngBounds(d.coords).pad(0.4), { maxZoom: 19 });
+      }
+    });
+  });
+  el.querySelectorAll("[data-rm-drw]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const removed = assessment.map_drawings.splice(Number(btn.dataset.rmDrw), 1)[0];
+      renderDrawingsOnMap();
+      renderMapDrawingsList();
+      syncStateFromForm();
+      showToast(`Removed "${removed?.label || "Drawing"}".`, "warn", 2000);
+    });
+  });
+}
+
+// ============================================================================
+// PHASE 2: MULTI-VIEW CUSTOM PLAN SHEET MANAGER (CAPTURE, PREVIEW, DOCX EMBED)
+// ============================================================================
+function nextDrawingCodeForReport(rep) {
+  const r = String(rep || "ossm").toLowerCase();
+  const baseStart = r === "ossm" ? 4 : 3;
+  const existing = (assessment?.custom_plan_views || []).filter((pv) => String(pv.report_type || "").toLowerCase() === r);
+  return `${r.toUpperCase()}-GIS-0${baseStart + existing.length}`;
+}
+
+function syncPlanViewLayerDefaults(rep) {
+  const r = String(rep || "ossm").toLowerCase();
+  document.querySelectorAll("#planViewCapturePanel .pv-layer-chk").forEach((chk) => {
+    chk.checked = chk.value === "common" || chk.value === r;
+  });
+  const codeInp = document.getElementById("pvDrawingCode");
+  if (codeInp) codeInp.value = nextDrawingCodeForReport(r);
+}
+
+function openPlanViewCapturePanel() {
+  if (!wbMap) return;
+  const panel = document.getElementById("planViewCapturePanel");
+  if (!panel) return;
+  const repSel = document.getElementById("pvReportType");
+  if (repSel && activeMapReportFilter !== "all") repSel.value = activeMapReportFilter;
+  const curRep = repSel?.value || "ossm";
+  syncPlanViewLayerDefaults(curRep);
+  const titleInp = document.getElementById("pvTitle");
+  if (titleInp) {
+    const defaultTitles = {
+      ossm: "Wastewater System Detail Plan",
+      see: "Proposed Site & RFS Bushfire Access Plan",
+      secp: "Erosion & Sediment Control Detail Plan",
+      vmp: "Vegetation Restoration & Buffer Plan",
+      kpom: "Koala Habitat & Offset Plan",
+    };
+    titleInp.value = defaultTitles[curRep] || "Custom Site Plan";
+  }
+  panel.style.display = "block";
+}
+
+function saveCapturedPlanView() {
+  if (!wbMap || !assessment) return;
+  const b = wbMap.getBounds();
+  const reportType = document.getElementById("pvReportType")?.value || "ossm";
+  const drawingCode = (document.getElementById("pvDrawingCode")?.value || nextDrawingCodeForReport(reportType)).trim().toUpperCase();
+  const title = (document.getElementById("pvTitle")?.value || "Custom Site Plan").trim();
+  const includeLayers = Array.from(document.querySelectorAll("#planViewCapturePanel .pv-layer-chk:checked")).map((c) => c.value);
+
+  assessment.custom_plan_views = assessment.custom_plan_views || [];
+  assessment.custom_plan_views.push({
+    id: `pv_${Date.now().toString(36)}`,
+    report_type: reportType,
+    drawing_code: drawingCode,
+    title,
+    bounds: {
+      south: Number(b.getSouth().toFixed(6)),
+      west: Number(b.getWest().toFixed(6)),
+      north: Number(b.getNorth().toFixed(6)),
+      east: Number(b.getEast().toFixed(6)),
+    },
+    include_layers: includeLayers.length ? includeLayers : ["common", reportType],
+    show_contours: document.getElementById("chkLayerContours")?.checked !== false,
+    show_watercourses: document.getElementById("chkLayerWater")?.checked !== false,
+    show_cadastre: document.getElementById("chkLayerCadastre")?.checked !== false,
+  });
+
+  const panel = document.getElementById("planViewCapturePanel");
+  if (panel) panel.style.display = "none";
+  renderCustomPlanSheetsList();
+  syncStateFromForm();
+  showToast(`Saved custom plan sheet "${drawingCode}: ${title}" — will embed automatically into ${reportType.toUpperCase()} .DOCX!`, "pass", 3600);
+}
+
+function renderCustomPlanSheetsList() {
+  const el = document.getElementById("customPlanSheetsList");
+  if (!el) return;
+  const views = assessment?.custom_plan_views || [];
+  if (!views.length) {
+    el.innerHTML = "";
+    return;
+  }
+  el.innerHTML = `
+    <div style="border:1px solid var(--border); border-radius:8px; padding:8px 10px; background:var(--surface-alt);">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+        <strong style="color:var(--heading);">📸 Saved Custom Plan Sheets (${views.length}) — automatically embedded into each target Word .DOCX:</strong>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        ${views.map((pv, idx) => `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding:5px 8px; border-radius:6px; background:var(--surface); border:1px solid var(--border);">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span class="badge badge-info">${escHtml((pv.report_type || "ossm").toUpperCase())}</span>
+              <strong style="font-size:0.78rem; color:var(--heading);">${escHtml(pv.drawing_code)}</strong>
+              <span style="font-size:0.78rem; color:var(--ink);">${escHtml(pv.title)}</span>
+              <span style="font-size:0.7rem; color:var(--muted);">Layers: ${escHtml((pv.include_layers || []).map((l) => l.toUpperCase()).join(", "))}</span>
+            </div>
+            <div style="display:flex; gap:5px;">
+              <button type="button" class="btn btn-outline btn-sm" data-pv-preview="${idx}" style="padding:2px 8px; font-size:0.72rem;">👁 Preview Plan</button>
+              <button type="button" class="btn btn-outline btn-sm" data-pv-zoom="${idx}" style="padding:2px 8px; font-size:0.72rem;">⌖ Zoom Map</button>
+              <button type="button" class="btn btn-danger-outline btn-sm" data-pv-del="${idx}" style="padding:2px 7px; font-size:0.72rem;">✕</button>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    </div>
+  `;
+
+  el.querySelectorAll("[data-pv-preview]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const pv = assessment.custom_plan_views[Number(btn.dataset.pvPreview)];
+      if (!pv) return;
+      btn.disabled = true;
+      btn.textContent = "Rendering...";
+      try {
+        const svg = await buildCustomPlanViewSvgWithBackdrop(pv);
+        openSvgLightbox(`${pv.drawing_code} — ${pv.title}`, svg);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "👁 Preview Plan";
+      }
+    });
+  });
+
+  el.querySelectorAll("[data-pv-zoom]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const pv = assessment.custom_plan_views[Number(btn.dataset.pvZoom)];
+      if (pv?.bounds && wbMap) {
+        wbMap.fitBounds([[pv.bounds.south, pv.bounds.west], [pv.bounds.north, pv.bounds.east]]);
+      }
+    });
+  });
+
+  el.querySelectorAll("[data-pv-del]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const removed = assessment.custom_plan_views.splice(Number(btn.dataset.pvDel), 1)[0];
+      renderCustomPlanSheetsList();
+      syncStateFromForm();
+      showToast(`Deleted custom plan sheet "${removed?.drawing_code || "Plan"}".`, "warn", 2000);
+    });
+  });
+}
+
+// Wire CAD Drawing Tools, Report Layer Filter Bar & Custom Plan Sheet Composer buttons
+document.querySelectorAll("#mapReportFilterBar [data-report-filter]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    activeMapReportFilter = btn.dataset.reportFilter || "all";
+    document.querySelectorAll("#mapReportFilterBar [data-report-filter]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.reportFilter === activeMapReportFilter);
+    });
+    renderMapPins();
+  });
+});
+
+document.getElementById("btnDrawLine")?.addEventListener("click", () => {
+  if (drawMode?.kind === "polyline") { setDrawMode(null); return; }
+  const subtype = document.getElementById("drawLineTypeSelect")?.value || "driveway";
+  setDrawMode({ kind: "polyline", subtype });
+});
+document.getElementById("btnDrawZone")?.addEventListener("click", () => {
+  if (drawMode?.kind === "polygon") { setDrawMode(null); return; }
+  const subtype = document.getElementById("drawZoneTypeSelect")?.value || "earthworks_zone";
+  setDrawMode({ kind: "polygon", subtype });
+});
+document.getElementById("btnDrawDim")?.addEventListener("click", () => {
+  if (drawMode?.kind === "dimension") { setDrawMode(null); return; }
+  setDrawMode({ kind: "dimension", subtype: "dimension" });
+});
+document.getElementById("btnUndoDrawPoint")?.addEventListener("click", undoLastDrawPoint);
+document.getElementById("btnFinishDrawShape")?.addEventListener("click", finishCurrentDrawing);
+document.getElementById("btnCapturePlanView")?.addEventListener("click", openPlanViewCapturePanel);
+document.getElementById("btnCancelPlanView")?.addEventListener("click", () => {
+  const panel = document.getElementById("planViewCapturePanel");
+  if (panel) panel.style.display = "none";
+});
+document.getElementById("pvReportType")?.addEventListener("change", (e) => syncPlanViewLayerDefaults(e.target.value));
+document.getElementById("btnSavePlanView")?.addEventListener("click", saveCapturedPlanView);
 
 function renderSpatialOnMap(opts = {}) {
   initWbMap();
@@ -3972,6 +4625,7 @@ document.getElementById("btnCompilePackage").addEventListener("click", async () 
       }
     }
 
+    const customPlanSheets = await rasterizeCustomPlanSheetsForReport("ossm");
     const out = await callPyWorker("generate", {
       assessment,
       spatial,
@@ -3979,6 +4633,7 @@ document.getElementById("btnCompilePackage").addEventListener("click", async () 
       gisPngBytes,
       diagrams,
       photos: photosPayload,
+      customPlanSheets,
     });
     const slug = `${assessment.project_ref}_Lot${assessment.lot_number}_${assessment.plan_label}`.replace(/\s+/g, "_");
     compiledArtifacts = {
@@ -4718,6 +5373,7 @@ document.getElementById("btnCompileSee")?.addEventListener("click", async () => 
       bytes: p.bytes.slice(0),
     }));
 
+    const customPlanSheets = await rasterizeCustomPlanSheetsForReport("see");
     logEl.textContent = `[${new Date().toLocaleTimeString()}] Running Lismore LEP 2012 / DCP 2012 audit & compiling SEE .DOCX in Pyodide...`;
     const out = await callPyWorker("generate_see", {
       seeInput,
@@ -4726,6 +5382,7 @@ document.getElementById("btnCompileSee")?.addEventListener("click", async () => 
       pinMapPngBytes,
       fieldPins: assessment.field_pins || [],
       photos: photosPayload,
+      customPlanSheets,
     });
 
     const slug = `${assessment.project_ref}_Lot${assessment.lot_number}_${assessment.plan_label}`.replace(/\s+/g, "_");
@@ -4813,7 +5470,9 @@ async function boot() {
       "aiDraftInstructions", "seeAiInstructions",
       "dashJobSearch", "dashJobStatusFilter",
       "chkLayerCadastre", "chkLayerContours", "chkLayerWater", "chkLayerFootprints", "chkLayerLabels",
-    ].includes(el.id)) return;
+      "drawLineTypeSelect", "drawZoneTypeSelect", "dpAreaOverrideInput",
+      "pvReportType", "pvDrawingCode", "pvTitle",
+    ].includes(el.id) || el.classList.contains("pv-layer-chk")) return;
     el.addEventListener("input", syncStateFromForm);
     el.addEventListener("change", syncStateFromForm);
   });
@@ -4851,15 +5510,16 @@ async function boot() {
     rasterizeSvg: rasterizeSvgToPngArrayBuffer,
     renderMapPngs: async (prefix = "GIS") => {
       const hasPins = Boolean(computePinMapViewport(assessment, spatial));
-      const [wholeSvg, pinSvg] = await Promise.all([
+      const [wholeSvg, pinSvg, customPlanSheets] = await Promise.all([
         buildWholeLotGisSvgWithBackdrop(`${prefix}-GIS-01`, "DA SUBMISSION"),
         hasPins ? buildPinDetailSvgWithBackdrop(`${prefix}-GIS-02`, "DA SUBMISSION") : Promise.resolve(null),
+        rasterizeCustomPlanSheetsForReport(prefix.toLowerCase()),
       ]);
       const [gisPngBytes, pinMapPngBytes] = await Promise.all([
         rasterizeSvgToPngArrayBuffer(wholeSvg, `${prefix} GIS Site Map`),
         pinSvg ? rasterizeSvgToPngArrayBuffer(pinSvg, `${prefix} Site Features Plan`) : Promise.resolve(null),
       ]);
-      return { gisPngBytes, pinMapPngBytes };
+      return { gisPngBytes, pinMapPngBytes, customPlanSheets };
     },
     ensureSavedJobId: async () => {
       if (!activeJobId) await saveActiveJobToD1();

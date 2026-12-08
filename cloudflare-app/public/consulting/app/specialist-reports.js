@@ -12,7 +12,7 @@ import {
   renderSecpRusleChartSvg,
   renderVmpKpiTimelineSvg,
   renderVmpStratumCrossSectionSvg,
-} from "./diagrams.js?v=26";
+} from "./diagrams.js?v=34";
 
 let ctx = null;
 const compiledSpec = { secp: null, vmp: null, kpom: null, rfi: null };
@@ -197,7 +197,9 @@ export function renderSeeLiveComplianceMatrix(seeInput, spatial) {
     add("LEP-6.6", "LEP 2012 Cl. 6.5 / 6.6 Airport OLS & ANEF", "TRIGGERED", "Lismore Airport noise/airspace overlay intersected — AS 2021 acoustic check required.");
   }
   add("WMA-91", "Water Management Act 2000 s.91 & DCP Ch. 11", seeInput.works_within_40m_waterfront ? "TRIGGERED" : ((sp.nearest_watercourse_m != null && sp.nearest_watercourse_m < 40) ? "CONDITIONAL" : "COMPLIANT"), seeInput.works_within_40m_waterfront ? "Works within 40 m waterfront land → Integrated Dev Controlled Activity Approval (DCCEEW Water)." : "Clear of 40 m waterfront Controlled Activity zone (maintain 50 m DCP Ch. 11 setback).");
-  add("RFS-PBP", "EP&A Act s.4.14 / PBP 2019 Bushfire", (sp.bushfire_prone_land || []).length ? "TRIGGERED" : "COMPLIANT", (sp.bushfire_prone_land || []).length ? `BFPL (${esc(sp.bushfire_prone_land.join(", "))}) — BAL / APZ & 20,000 L static water required.` : "Not mapped Bushfire Prone Land.");
+  const swsBlockM2 = Number(seeInput.block_size_m2 || sp.parcel_area_m2 || 10000);
+  const swsVolL = swsBlockM2 < 1000 ? 5000 : swsBlockM2 <= 10000 ? 10000 : 20000;
+  add("RFS-PBP", "EP&A Act s.4.14 / PBP 2019 Bushfire", (sp.bushfire_prone_land || []).length ? "TRIGGERED" : "COMPLIANT", (sp.bushfire_prone_land || []).length ? `BFPL (${esc(sp.bushfire_prone_land.join(", "))}) — BAL / APZ & ${swsVolL.toLocaleString("en-AU")} L SWS tank (PBP 2019 Table 5.3d/7.4a, 65mm Storz) required.` : "Not mapped Bushfire Prone Land.");
   add("SEPP-RH4", "SEPP Resilience & Hazards Ch. 4", seeInput.near_legacy_cattle_dip ? "TRIGGERED" : "COMPLIANT", seeInput.near_legacy_cattle_dip ? "Within 200 m of legacy Cattle Tick Dip — Preliminary Site Investigation (PSI) required." : "No cattle dip conflict flagged; verify Council register.");
 
   const reqFront = isRural && seeInput.road_classification === "regional_rms" ? 28 : isRural ? 15 : 6;
@@ -888,7 +890,7 @@ export function initSpecialistReports(contextBridge) {
       if (kind === "rfi") {
         res = await ctx.callPyWorker("generate_rfi", { rfiInput: buildRfiPayload(a) });
       } else {
-        const [{ gisPngBytes, pinMapPngBytes }, detailPngBytes, chartPngBytes] = await Promise.all([
+        const [{ gisPngBytes, pinMapPngBytes, customPlanSheets }, detailPngBytes, chartPngBytes] = await Promise.all([
           ctx.renderMapPngs(kind.toUpperCase()),
           (async () => {
             if (kind === "secp") return ctx.rasterizeSvg(renderSecpBlueBookDetailsSvg(a.secp_state, computeSecpLive(a.secp_state, sp)), "SECP Details");
@@ -910,6 +912,7 @@ export function initSpecialistReports(contextBridge) {
           detailPngBytes,
           chartPngBytes,
           photos: ctx.getPhotos(),
+          customPlanSheets: customPlanSheets || [],
         });
       }
       const blob = new Blob([res.docxBuffer], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });

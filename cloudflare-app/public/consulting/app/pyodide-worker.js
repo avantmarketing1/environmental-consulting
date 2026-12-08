@@ -53,7 +53,7 @@ async function initPyodide() {
 
   postMessage({ type: "status", message: "Mounting Field To Forest Python engines (OSSM, SEE, SECP, VMP, KPoM, RFI)..." });
   for (const rel of PY_FILES) {
-    const resp = await fetch(`/consulting/py/${rel}?v=28`);
+    const resp = await fetch(`/consulting/py/${rel}?v=29`);
     if (!resp.ok) throw new Error(`Failed to fetch /consulting/py/${rel}`);
     const content = await resp.text();
     const parts = rel.split("/");
@@ -165,7 +165,21 @@ def _write_png(raw_bytes, name):
     p.write_bytes(b)
     return p
 
-def generate_council_package(assessment_json_str, spatial_json_str, cad_png_bytes=None, gis_png_bytes=None, diagrams_js=None, photos_js=None):
+def _write_custom_sheets(sheets_js, prefix):
+    items = []
+    if sheets_js is not None:
+        s_list = sheets_js.to_py() if hasattr(sheets_js, "to_py") else list(sheets_js)
+        for idx, item in enumerate(s_list):
+            b_s = _to_bytes(item.get("bytes"))
+            if b_s:
+                p = Path(f"/tmp/{prefix}_custom_sheet_{idx}.png")
+                p.write_bytes(b_s)
+                code = str(item.get("code") or f"{prefix.upper()}-CUSTOM-{idx + 1}")
+                title = str(item.get("title") or f"Custom Site Plan {idx + 1}")
+                items.append((code, title, p))
+    return items
+
+def generate_council_package(assessment_json_str, spatial_json_str, cad_png_bytes=None, gis_png_bytes=None, diagrams_js=None, photos_js=None, custom_sheets_js=None):
     inp = SiteAssessmentInput.model_validate_json(assessment_json_str)
     spatial, sp_raw = _parse_spatial(spatial_json_str, f"{inp.lot_number}//{inp.plan_label}")
     model = run_lismore_wastewater_model(inp)
@@ -181,17 +195,18 @@ def generate_council_package(assessment_json_str, spatial_json_str, cad_png_byte
             if p:
                 diag_paths[k] = p
     photo_items = _write_photos(photos_js, "ossm")
+    custom_sheets = _write_custom_sheets(custom_sheets_js, "ossm")
     docx_path = Path("/tmp/ossm_report.docx")
-    build_ossm_docx_report(inp, spatial, model, audit, docx_path, gis_map_png=gis_png_path, cad_plan_png=cad_png_path, diagrams=diag_paths, photo_items=photo_items)
+    build_ossm_docx_report(inp, spatial, model, audit, docx_path, gis_map_png=gis_png_path, cad_plan_png=cad_png_path, diagrams=diag_paths, photo_items=photo_items, custom_sheets=custom_sheets)
     return {
         "model_json": model.model_dump_json(),
         "audit_json": audit.model_dump_json(),
         "docx_bytes": docx_path.read_bytes(),
         "dxf_bytes": dxf_bytes,
-        "embedded_count": int(bool(cad_png_path)) + int(bool(gis_png_path)) + len(diag_paths) + len(photo_items),
+        "embedded_count": int(bool(cad_png_path)) + int(bool(gis_png_path)) + len(diag_paths) + len(photo_items) + len(custom_sheets),
     }
 
-def generate_see_package(see_json_str, spatial_json_str, gis_png_bytes=None, pin_map_png_bytes=None, field_pins_json_str="", photos_js=None):
+def generate_see_package(see_json_str, spatial_json_str, gis_png_bytes=None, pin_map_png_bytes=None, field_pins_json_str="", photos_js=None, custom_sheets_js=None):
     inp = SEEAssessmentInput.model_validate_json(see_json_str)
     spatial, _ = _parse_spatial(spatial_json_str, f"{inp.lot_number}//{inp.plan_label}")
     audit = audit_lismore_see(inp, spatial)
@@ -199,15 +214,16 @@ def generate_see_package(see_json_str, spatial_json_str, gis_png_bytes=None, pin
     pin_map_path = _write_png(pin_map_png_bytes, "see_pin_map")
     field_pins = json.loads(field_pins_json_str) if field_pins_json_str else []
     photo_items = _write_photos(photos_js, "see")
+    custom_sheets = _write_custom_sheets(custom_sheets_js, "see")
     docx_path = Path("/tmp/lismore_see_report.docx")
-    build_see_docx_report(inp, spatial, audit, docx_path, gis_map_png=gis_png_path, pin_map_png=pin_map_path, field_pins=field_pins, photo_items=photo_items)
+    build_see_docx_report(inp, spatial, audit, docx_path, gis_map_png=gis_png_path, pin_map_png=pin_map_path, field_pins=field_pins, photo_items=photo_items, custom_sheets=custom_sheets)
     return {
         "audit_json": audit.model_dump_json(),
         "docx_bytes": docx_path.read_bytes(),
-        "embedded_count": int(bool(gis_png_path)) + int(bool(pin_map_path)) + len(photo_items),
+        "embedded_count": int(bool(gis_png_path)) + int(bool(pin_map_path)) + len(photo_items) + len(custom_sheets),
     }
 
-def generate_secp_package(secp_json_str, spatial_json_str, gis_png_bytes=None, pin_map_png_bytes=None, detail_png_bytes=None, chart_png_bytes=None, photos_js=None):
+def generate_secp_package(secp_json_str, spatial_json_str, gis_png_bytes=None, pin_map_png_bytes=None, detail_png_bytes=None, chart_png_bytes=None, photos_js=None, custom_sheets_js=None):
     inp = SECPAssessmentInput.model_validate_json(secp_json_str)
     spatial, _ = _parse_spatial(spatial_json_str, f"{inp.lot_number}//{inp.plan_label}")
     audit = audit_lismore_secp(inp, spatial)
@@ -216,15 +232,16 @@ def generate_secp_package(secp_json_str, spatial_json_str, gis_png_bytes=None, p
     detail_path = _write_png(detail_png_bytes, "secp_detail")
     chart_path = _write_png(chart_png_bytes, "secp_chart")
     photo_items = _write_photos(photos_js, "secp")
+    custom_sheets = _write_custom_sheets(custom_sheets_js, "secp")
     docx_path = Path("/tmp/lismore_secp_report.docx")
-    build_secp_docx_report(inp, spatial, audit, docx_path, gis_map_png=gis_png_path, pin_map_png=pin_map_path, detail_png=detail_path, chart_png=chart_path, photo_items=photo_items)
+    build_secp_docx_report(inp, spatial, audit, docx_path, gis_map_png=gis_png_path, pin_map_png=pin_map_path, detail_png=detail_path, chart_png=chart_path, photo_items=photo_items, custom_sheets=custom_sheets)
     return {
         "audit_json": audit.model_dump_json(),
         "docx_bytes": docx_path.read_bytes(),
-        "embedded_count": int(bool(gis_png_path)) + int(bool(pin_map_path)) + int(bool(detail_path)) + int(bool(chart_path)) + len(photo_items),
+        "embedded_count": int(bool(gis_png_path)) + int(bool(pin_map_path)) + int(bool(detail_path)) + int(bool(chart_path)) + len(photo_items) + len(custom_sheets),
     }
 
-def generate_vmp_package(vmp_json_str, spatial_json_str, gis_png_bytes=None, pin_map_png_bytes=None, detail_png_bytes=None, chart_png_bytes=None, photos_js=None):
+def generate_vmp_package(vmp_json_str, spatial_json_str, gis_png_bytes=None, pin_map_png_bytes=None, detail_png_bytes=None, chart_png_bytes=None, photos_js=None, custom_sheets_js=None):
     inp = VMPAssessmentInput.model_validate_json(vmp_json_str)
     spatial, _ = _parse_spatial(spatial_json_str, f"{inp.lot_number}//{inp.plan_label}")
     audit = audit_lismore_vmp(inp, spatial)
@@ -233,15 +250,16 @@ def generate_vmp_package(vmp_json_str, spatial_json_str, gis_png_bytes=None, pin
     detail_path = _write_png(detail_png_bytes, "vmp_detail")
     chart_path = _write_png(chart_png_bytes, "vmp_chart")
     photo_items = _write_photos(photos_js, "vmp")
+    custom_sheets = _write_custom_sheets(custom_sheets_js, "vmp")
     docx_path = Path("/tmp/lismore_vmp_report.docx")
-    build_vmp_docx_report(inp, spatial, audit, docx_path, gis_map_png=gis_png_path, pin_map_png=pin_map_path, detail_png=detail_path, chart_png=chart_path, photo_items=photo_items)
+    build_vmp_docx_report(inp, spatial, audit, docx_path, gis_map_png=gis_png_path, pin_map_png=pin_map_path, detail_png=detail_path, chart_png=chart_path, photo_items=photo_items, custom_sheets=custom_sheets)
     return {
         "audit_json": audit.model_dump_json(),
         "docx_bytes": docx_path.read_bytes(),
-        "embedded_count": int(bool(gis_png_path)) + int(bool(pin_map_path)) + int(bool(detail_path)) + int(bool(chart_path)) + len(photo_items),
+        "embedded_count": int(bool(gis_png_path)) + int(bool(pin_map_path)) + int(bool(detail_path)) + int(bool(chart_path)) + len(photo_items) + len(custom_sheets),
     }
 
-def generate_kpom_package(kpom_json_str, spatial_json_str, gis_png_bytes=None, pin_map_png_bytes=None, detail_png_bytes=None, chart_png_bytes=None, photos_js=None):
+def generate_kpom_package(kpom_json_str, spatial_json_str, gis_png_bytes=None, pin_map_png_bytes=None, detail_png_bytes=None, chart_png_bytes=None, photos_js=None, custom_sheets_js=None):
     inp = KPoMAssessmentInput.model_validate_json(kpom_json_str)
     spatial, _ = _parse_spatial(spatial_json_str, f"{inp.lot_number}//{inp.plan_label}")
     audit = audit_lismore_kpom(inp, spatial)
@@ -250,12 +268,13 @@ def generate_kpom_package(kpom_json_str, spatial_json_str, gis_png_bytes=None, p
     detail_path = _write_png(detail_png_bytes, "kpom_detail")
     chart_path = _write_png(chart_png_bytes, "kpom_chart")
     photo_items = _write_photos(photos_js, "kpom")
+    custom_sheets = _write_custom_sheets(custom_sheets_js, "kpom")
     docx_path = Path("/tmp/lismore_kpom_report.docx")
-    build_kpom_docx_report(inp, spatial, audit, docx_path, gis_map_png=gis_png_path, pin_map_png=pin_map_path, detail_png=detail_path, chart_png=chart_path, photo_items=photo_items)
+    build_kpom_docx_report(inp, spatial, audit, docx_path, gis_map_png=gis_png_path, pin_map_png=pin_map_path, detail_png=detail_path, chart_png=chart_path, photo_items=photo_items, custom_sheets=custom_sheets)
     return {
         "audit_json": audit.model_dump_json(),
         "docx_bytes": docx_path.read_bytes(),
-        "embedded_count": int(bool(gis_png_path)) + int(bool(pin_map_path)) + int(bool(detail_path)) + int(bool(chart_path)) + len(photo_items),
+        "embedded_count": int(bool(gis_png_path)) + int(bool(pin_map_path)) + int(bool(detail_path)) + int(bool(chart_path)) + len(photo_items) + len(custom_sheets),
     }
 
 def generate_rfi_package(rfi_json_str):
@@ -277,6 +296,14 @@ function packPhotos(photos) {
     caption: ph.caption || "Site photo",
     ext: ph.ext || "jpg",
     bytes: ph.bytes ? new Uint8Array(ph.bytes) : null,
+  }));
+}
+
+function packCustomSheets(sheets) {
+  return (sheets || []).map((sh) => ({
+    code: sh.code || "CUSTOM-GIS",
+    title: sh.title || "Custom Site Plan",
+    bytes: sh.bytes ? new Uint8Array(sh.bytes) : null,
   }));
 }
 
@@ -307,6 +334,7 @@ self.onmessage = async (event) => {
         payload.gisPngBytes ? new Uint8Array(payload.gisPngBytes) : null,
         diagMap,
         packPhotos(payload.photos),
+        packCustomSheets(payload.customPlanSheets),
       );
       const docxBytes = resProxy.get("docx_bytes").toJs();
       const dxfBytes = resProxy.get("dxf_bytes").toJs();
@@ -331,6 +359,7 @@ self.onmessage = async (event) => {
         payload.pinMapPngBytes ? new Uint8Array(payload.pinMapPngBytes) : null,
         payload.fieldPins ? JSON.stringify(payload.fieldPins) : "",
         packPhotos(payload.photos),
+        packCustomSheets(payload.customPlanSheets),
       );
       const docxBytes = resProxy.get("docx_bytes").toJs();
       const auditJson = resProxy.get("audit_json");
@@ -352,6 +381,7 @@ self.onmessage = async (event) => {
         payload.detailPngBytes ? new Uint8Array(payload.detailPngBytes) : null,
         payload.chartPngBytes ? new Uint8Array(payload.chartPngBytes) : null,
         packPhotos(payload.photos),
+        packCustomSheets(payload.customPlanSheets),
       );
       const docxBytes = resProxy.get("docx_bytes").toJs();
       const auditJson = resProxy.get("audit_json");

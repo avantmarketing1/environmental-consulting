@@ -111,7 +111,7 @@ class SEEAssessmentInput(BaseModel):
     staff_or_guests_max: Optional[str] = None
 
     # Services, Hazards & Amenity
-    water_supply_method: str = "On-site rainwater harvesting tanks (minimum 45,000 L domestic + dedicated 20,000 L static bushfire reserve where applicable)"
+    water_supply_method: str = "On-site rainwater harvesting tanks (minimum 45,000 L domestic + dedicated PBP 2019 static firefighting reserve per Table 5.3d: 10,000 L on 0.1–1.0 ha lots / 20,000 L on > 1.0 ha rural lots, with 65 mm Storz outlet)"
     electricity_and_comms: str = "Connection to existing rural electricity supply / off-grid solar battery system and wireless telecommunications"
     stormwater_management: str = "Roof water captured to rainwater tanks with overflow directed via level spreader to grassed dispersion swale (zero increase in peak runoff)"
     wastewater_management_summary: str = "On-site Sewage Management System (OSSM) subject to concurrent Section 68 Local Government Act 1993 approval"
