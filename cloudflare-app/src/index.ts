@@ -22,6 +22,7 @@ import {
   draftSpecialistReportWithGemini,
   extractCouncilRfiWithGemini,
   extractStructuredAssessmentWithGemini,
+  reviewReportBeforeDraftWithGemini,
   type GeminiFilePart,
 } from "./gemini";
 import {
@@ -1072,6 +1073,7 @@ app.post("/consulting/api/ai/draft", async (c) => {
   const customInstructions = body.custom_instructions ? String(body.custom_instructions) : undefined;
   const mapContext = (body.map_context ?? null) as Record<string, unknown> | null;
   const questionnaire = Array.isArray(body.questionnaire) ? body.questionnaire : null;
+  const followupAnswers = Array.isArray(body.followup_answers) ? body.followup_answers : null;
   const modelOverride = body.model ? String(body.model).trim() : undefined;
 
   try {
@@ -1088,6 +1090,7 @@ app.post("/consulting/api/ai/draft", async (c) => {
         customInstructions,
         mapContext,
         questionnaire,
+        followupAnswers,
       });
     return c.json({
       ok: true,
@@ -1122,6 +1125,7 @@ app.post("/consulting/api/ai/draft-see", async (c) => {
   const customInstructions = body.custom_instructions ? String(body.custom_instructions) : undefined;
   const mapContext = (body.map_context ?? null) as Record<string, unknown> | null;
   const questionnaire = Array.isArray(body.questionnaire) ? body.questionnaire : null;
+  const followupAnswers = Array.isArray(body.followup_answers) ? body.followup_answers : null;
   const modelOverride = body.model ? String(body.model).trim() : undefined;
 
   try {
@@ -1136,6 +1140,7 @@ app.post("/consulting/api/ai/draft-see", async (c) => {
         customInstructions,
         mapContext,
         questionnaire,
+        followupAnswers,
       });
     return c.json({
       ok: true,
@@ -1174,6 +1179,7 @@ app.post("/consulting/api/ai/draft-specialist", async (c) => {
         customInstructions: body.custom_instructions ? String(body.custom_instructions) : undefined,
         mapContext: (body.map_context ?? null) as Record<string, unknown> | null,
         questionnaire: Array.isArray(body.questionnaire) ? body.questionnaire : null,
+        followupAnswers: Array.isArray(body.followup_answers) ? body.followup_answers : null,
       });
     return c.json({
       ok: true,
@@ -1186,6 +1192,47 @@ app.post("/consulting/api/ai/draft-specialist", async (c) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return c.json({ error: `Gemini ${reportKind.toUpperCase()} drafting failed`, detail: message }, 502);
+  }
+});
+
+app.post("/consulting/api/ai/review-before-draft", async (c) => {
+  const apiKey = (c.env.GEMINI_API_KEY || c.req.header("x-gemini-api-key") || "").trim();
+  if (!apiKey) {
+    return c.json({ error: "GEMINI_API_KEY is not configured." }, 400);
+  }
+  const body = await c.req.json<Record<string, unknown>>();
+  const reportKind = String(body.report_kind ?? "").toLowerCase();
+  if (!["ossm", "see", "secp", "vmp", "kpom"].includes(reportKind)) {
+    return c.json({ error: "Invalid report_kind (expected ossm, see, secp, vmp, or kpom)." }, 400);
+  }
+  try {
+    const { review, modelUsed, ragUsed, ragCitations, ragFallbackReason } =
+      await reviewReportBeforeDraftWithGemini({
+        apiKey,
+        model: body.model ? String(body.model).trim() : c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+        fileSearchStoreName: c.env.GEMINI_FILE_SEARCH_STORE,
+        reportKind: reportKind as "ossm" | "see" | "secp" | "vmp" | "kpom",
+        reportInput: (body.report_input ?? {}) as Record<string, unknown>,
+        spatial: (body.spatial ?? null) as Record<string, unknown> | null,
+        modelResult: (body.model_result ?? null) as Record<string, unknown> | null,
+        auditResult: (body.audit_result ?? null) as Record<string, unknown> | null,
+        mapContext: (body.map_context ?? null) as Record<string, unknown> | null,
+        questionnaire: Array.isArray(body.questionnaire) ? body.questionnaire : null,
+        previousFollowups: Array.isArray(body.previous_followups) ? body.previous_followups : null,
+        documentSummary: body.document_summary ? String(body.document_summary) : undefined,
+        customInstructions: body.custom_instructions ? String(body.custom_instructions) : undefined,
+      });
+    return c.json({
+      ok: true,
+      model_used: modelUsed,
+      rag_used: ragUsed,
+      rag_citations: ragCitations,
+      rag_fallback_reason: ragFallbackReason ?? null,
+      review,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return c.json({ error: "Gemini pre-draft review failed", detail: message }, 502);
   }
 });
 

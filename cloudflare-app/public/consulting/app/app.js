@@ -56,7 +56,7 @@ import {
   refreshAllSpecialistPreviews,
   renderSeeLiveComplianceMatrix,
   syncSpecialistTabsToState,
-} from "./specialist-reports.js?v=28";
+} from "./specialist-reports.js?v=29";
 import {
   buildMapContextForAi,
   buildQuestionnairePayloadForAi,
@@ -65,6 +65,11 @@ import {
   initQuestionnaires,
   updateAllQuestionnaireBadges,
 } from "./questionnaires.js?v=1";
+import {
+  closeAiReviewModal,
+  ensureAiClarificationsState,
+  runAiPreDraftReviewAndConfirm,
+} from "./ai-review.js?v=1";
 
 // ============================================================================
 // STATE & OFFLINE LOCAL MIRROR
@@ -227,6 +232,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     closeDrawingLightbox();
     closeQuestionnaireModal();
+    closeAiReviewModal({ proceed: false });
     closeMobileDrawer();
     document.getElementById("newJobModal")?.classList.remove("open");
     const mapCard = document.getElementById("mapStudioCard");
@@ -660,6 +666,7 @@ function createBlankAssessment() {
     map_drawings: [],
     custom_plan_views: [],
     questionnaires: {},
+    ai_clarifications: {},
     photos: [],
   };
 }
@@ -686,6 +693,7 @@ function hydrateFormFromState() {
   a.map_drawings = Array.isArray(a.map_drawings) ? a.map_drawings : [];
   a.custom_plan_views = Array.isArray(a.custom_plan_views) ? a.custom_plan_views : [];
   ensureQuestionnaireState(a);
+  ensureAiClarificationsState(a);
   updateAllQuestionnaireBadges(a);
   if (a?.consultant?.licence_number && String(a.consultant.licence_number).trim().toUpperCase() === "FTF-NSW") {
     a.consultant.licence_number = null;
@@ -5145,8 +5153,36 @@ document.getElementById("btnAiDraft")?.addEventListener("click", async () => {
   const customInstructions = document.getElementById("aiDraftInstructions").value.trim();
 
   btn.disabled = true;
-  st.textContent = `Drafting bespoke council report prose with Gemini (${model}) grounded in OSmodel300614 outputs...`;
   try {
+    const mapContext = buildMapContextForAi(assessment);
+    const questionnaire = buildQuestionnairePayloadForAi(assessment, "ossm");
+    const docSummary = getSharedProjectContextSummary();
+    const rev = await runAiPreDraftReviewAndConfirm({
+      reportKind: "ossm",
+      reportInput: assessment,
+      spatial,
+      modelResult: lastModel,
+      auditResult: lastAudit,
+      mapContext,
+      questionnaire,
+      documentSummary: docSummary,
+      customInstructions,
+      model,
+      aiHeaders: getAiHeaders(),
+      assessment,
+      statusEl: st,
+      onPersist: () => {
+        markDirty();
+        saveOfflineDraft({ draftKey: getDraftKey(activeJobId, assessment), activeJobId, assessment, spatial, dirty: true }).catch(() => {});
+      },
+      showToast,
+    });
+    if (!rev.proceed) {
+      st.textContent = "Drafting cancelled — edit your inputs or questionnaire anytime.";
+      return;
+    }
+
+    st.textContent = `Drafting bespoke council report prose with Gemini (${model}) grounded in OSmodel300614 outputs...`;
     const resp = await fetch("/consulting/api/ai/draft", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...getAiHeaders() },
@@ -5155,10 +5191,11 @@ document.getElementById("btnAiDraft")?.addEventListener("click", async () => {
         spatial,
         model_result: lastModel,
         audit_result: lastAudit,
-        document_summary: getSharedProjectContextSummary(),
+        document_summary: docSummary,
         custom_instructions: customInstructions,
-        map_context: buildMapContextForAi(assessment),
-        questionnaire: buildQuestionnairePayloadForAi(assessment, "ossm"),
+        map_context: mapContext,
+        questionnaire,
+        followup_answers: rev.followupAnswers?.length ? rev.followupAnswers : null,
         model,
       }),
     });
@@ -5338,18 +5375,45 @@ document.getElementById("btnAiDraftSee")?.addEventListener("click", async () => 
   const customInstructions = document.getElementById("seeAiInstructions")?.value?.trim() || "";
 
   btn.disabled = true;
-  st.textContent = `Drafting Lismore City Council SEE narrative with Gemini (${model})...`;
   try {
+    const mapContext = buildMapContextForAi(assessment);
+    const questionnaire = buildQuestionnairePayloadForAi(assessment, "see");
+    const docSummary = getSharedProjectContextSummary();
+    const rev = await runAiPreDraftReviewAndConfirm({
+      reportKind: "see",
+      reportInput: seeInput,
+      spatial,
+      mapContext,
+      questionnaire,
+      documentSummary: docSummary,
+      customInstructions,
+      model,
+      aiHeaders: getAiHeaders(),
+      assessment,
+      statusEl: st,
+      onPersist: () => {
+        markDirty();
+        saveOfflineDraft({ draftKey: getDraftKey(activeJobId, assessment), activeJobId, assessment, spatial, dirty: true }).catch(() => {});
+      },
+      showToast,
+    });
+    if (!rev.proceed) {
+      st.textContent = "SEE drafting cancelled — update your site inputs or questionnaire anytime.";
+      return;
+    }
+
+    st.textContent = `Drafting Lismore City Council SEE narrative with Gemini (${model})...`;
     const resp = await fetch("/consulting/api/ai/draft-see", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...getAiHeaders() },
       body: JSON.stringify({
         see_input: seeInput,
         spatial,
-        document_summary: getSharedProjectContextSummary(),
+        document_summary: docSummary,
         custom_instructions: customInstructions,
-        map_context: buildMapContextForAi(assessment),
-        questionnaire: buildQuestionnairePayloadForAi(assessment, "see"),
+        map_context: mapContext,
+        questionnaire,
+        followup_answers: rev.followupAnswers?.length ? rev.followupAnswers : null,
         model,
       }),
     });
@@ -5556,6 +5620,17 @@ async function boot() {
     getSharedContext: getSharedProjectContextSummary,
     getMapContext: () => buildMapContextForAi(assessment),
     getQuestionnaire: (kind) => buildQuestionnairePayloadForAi(assessment, kind),
+    runPreDraftReview: (opts) =>
+      runAiPreDraftReviewAndConfirm({
+        ...opts,
+        assessment,
+        aiHeaders: getAiHeaders(),
+        onPersist: () => {
+          markDirty();
+          saveOfflineDraft({ draftKey: getDraftKey(activeJobId, assessment), activeJobId, assessment, spatial, dirty: true }).catch(() => {});
+        },
+        showToast,
+      }),
     showToast,
     markDirty,
   });

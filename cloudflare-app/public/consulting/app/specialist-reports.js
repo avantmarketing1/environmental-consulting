@@ -787,9 +787,31 @@ export function initSpecialistReports(contextBridge) {
     const st = document.getElementById(statusElId);
     const model = document.getElementById("aiModelInput")?.value?.trim() || "gemini-4-hydrogen";
     btn.disabled = true;
-    st.textContent = `Drafting ${kind.toUpperCase()} prose with Gemini (${model})...`;
     try {
       const payloadInput = kind === "secp" ? buildSecpPayload(a) : kind === "vmp" ? buildVmpPayload(a) : buildKpomPayload(a);
+      const mapContext = ctx.getMapContext ? ctx.getMapContext() : null;
+      const questionnaire = ctx.getQuestionnaire ? ctx.getQuestionnaire(kind) : null;
+      const docSummary = ctx.getSharedContext();
+      let followupAnswers = null;
+      if (ctx.runPreDraftReview) {
+        const rev = await ctx.runPreDraftReview({
+          reportKind: kind,
+          reportInput: payloadInput,
+          spatial: ctx.getSpatial(),
+          mapContext,
+          questionnaire,
+          documentSummary: docSummary,
+          model,
+          statusEl: st,
+        });
+        if (!rev.proceed) {
+          st.textContent = `${kind.toUpperCase()} drafting cancelled.`;
+          return;
+        }
+        followupAnswers = rev.followupAnswers?.length ? rev.followupAnswers : null;
+      }
+
+      st.textContent = `Drafting ${kind.toUpperCase()} prose with Gemini (${model})...`;
       const resp = await fetch("/consulting/api/ai/draft-specialist", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...ctx.getAiHeaders() },
@@ -797,9 +819,10 @@ export function initSpecialistReports(contextBridge) {
           report_kind: kind,
           report_input: payloadInput,
           spatial: ctx.getSpatial(),
-          document_summary: ctx.getSharedContext(),
-          map_context: ctx.getMapContext ? ctx.getMapContext() : null,
-          questionnaire: ctx.getQuestionnaire ? ctx.getQuestionnaire(kind) : null,
+          document_summary: docSummary,
+          map_context: mapContext,
+          questionnaire,
+          followup_answers: followupAnswers,
           model,
         }),
       });

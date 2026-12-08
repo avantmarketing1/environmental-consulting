@@ -518,6 +518,7 @@ export async function draftCustomReportNarrativesWithGemini(params: {
   customInstructions?: string;
   mapContext?: Record<string, unknown> | null;
   questionnaire?: unknown[] | null;
+  followupAnswers?: unknown[] | null;
 }): Promise<{
   custom_narratives: Record<string, unknown>;
   modelUsed: string;
@@ -549,6 +550,7 @@ export async function draftCustomReportNarrativesWithGemini(params: {
       COMPLIANCE_AUDIT: params.auditResult,
       MAP_STUDIO_PINS_AND_CAD_DRAWINGS: params.mapContext || null,
       SITE_COMPLIANCE_QUESTIONNAIRE: params.questionnaire || null,
+      CONSULTANT_FOLLOWUP_ANSWERS: params.followupAnswers || null,
       UPLOADED_CLIENT_DOCS_SUMMARY: params.documentSummary || null,
       CONSULTANT_CUSTOM_INSTRUCTIONS: params.customInstructions || null,
     },
@@ -622,6 +624,7 @@ export async function draftCustomSeeNarrativesWithGemini(params: {
   customInstructions?: string;
   mapContext?: Record<string, unknown> | null;
   questionnaire?: unknown[] | null;
+  followupAnswers?: unknown[] | null;
 }): Promise<{
   custom_narratives: Record<string, unknown>;
   modelUsed: string;
@@ -661,6 +664,7 @@ export async function draftCustomSeeNarrativesWithGemini(params: {
       SPATIAL_OVERLAYS: spatialSummary,
       MAP_STUDIO_PINS_AND_CAD_DRAWINGS: params.mapContext || null,
       SITE_COMPLIANCE_QUESTIONNAIRE: params.questionnaire || null,
+      CONSULTANT_FOLLOWUP_ANSWERS: params.followupAnswers || null,
       UPLOADED_CLIENT_DOCS_SUMMARY: params.documentSummary || null,
       CONSULTANT_CUSTOM_INSTRUCTIONS: params.customInstructions || null,
     },
@@ -707,6 +711,7 @@ export async function draftSpecialistReportWithGemini(params: {
   customInstructions?: string;
   mapContext?: Record<string, unknown> | null;
   questionnaire?: unknown[] | null;
+  followupAnswers?: unknown[] | null;
 }): Promise<{
   custom_narratives: Record<string, unknown>;
   modelUsed: string;
@@ -753,6 +758,7 @@ Return ONLY valid JSON:
       SPATIAL_OVERLAYS: params.spatial,
       MAP_STUDIO_PINS_AND_CAD_DRAWINGS: params.mapContext || null,
       SITE_COMPLIANCE_QUESTIONNAIRE: params.questionnaire || null,
+      CONSULTANT_FOLLOWUP_ANSWERS: params.followupAnswers || null,
       UPLOADED_CLIENT_DOCS_SUMMARY: params.documentSummary || null,
       CONSULTANT_CUSTOM_INSTRUCTIONS: params.customInstructions || null,
     },
@@ -914,6 +920,137 @@ export async function askLegislationWithGeminiRag(params: {
 
   return {
     answer: parsed,
+    modelUsed,
+    ragUsed,
+    ragCitations,
+    ragFallbackReason,
+  };
+}
+
+const PRE_DRAFT_REVIEW_PROMPT = `You are a Principal Lismore City Council Senior Assessing Officer & Peer Reviewer conducting a rapid pre-draft QA & compliance audit for "Field To Forest Environmental Consulting" BEFORE the final report narrative is drafted.
+
+Use your File Search tool over the 20 indexed Lismore & NSW statutory PDFs (Lismore LEP 2012, Lismore DCP Part A & B, EP&A Act 1979, SEPPs, PBP 2019, Blue Book Vol. 1, Lismore CKPoM, Lismore OSSM Strategy 2013, Rous Water Guidelines 2008) to inspect ALL provided inputs:
+- REPORT_KIND ("see" | "ossm" | "secp" | "vmp" | "kpom")
+- REPORT_INPUT, MODEL_RESULT, AUDIT_RESULT
+- SPATIAL_OVERLAYS (live NSW GIS)
+- MAP_STUDIO_PINS_AND_CAD_DRAWINGS (every placed pin, RFS tank, turning circle, building size, drawn line/polygon, and pinned distance)
+- SITE_COMPLIANCE_QUESTIONNAIRE (items marked Complies / Variation / N/A + notes)
+- PREVIOUS_FOLLOWUP_ANSWERS (already answered clarifications — DO NOT re-ask these!)
+- UPLOADED_CLIENT_DOCS_SUMMARY & CONSULTANT_CUSTOM_INSTRUCTIONS
+
+YOUR TASK:
+1. Detect genuine non-compliances, internal contradictions (e.g. cabin/dwelling pins vs RFS 70 m hose reach or > 200 m access; vegetation screen conflicting with cleared RFS APZ; composting toilet in notes vs AWTS in form; unsealed/< 6 m rural road or restricted sight distance; neighbouring building within 250 m without confirming shed vs dwelling or Guest PoM; agricultural spray-drift buffers; dispersive soil/cattle dip/Rous Water NorBE; PKFT clearing), or high-RFI-risk missing details.
+2. Ask ONLY concise, high-value follow-up questions (0 to 5 maximum) that genuinely need consultant confirmation before writing a persuasive, Council-proof final draft.
+3. NEVER ask about facts already clearly answered in REPORT_INPUT, SITE_COMPLIANCE_QUESTIONNAIRE, MAP_STUDIO_PINS_AND_CAD_DRAWINGS, or PREVIOUS_FOLLOWUP_ANSWERS!
+4. If the dataset is already complete, consistent, and all variations have sufficient merit justification, set readiness_status to "ready" and follow_up_questions to [].
+5. For each follow-up question, provide 2 to 4 crisp, practical "quick_options" chips (in Australian planning/engineering language) so the consultant can answer in one click or type custom measurements.
+
+Return ONLY valid JSON matching this exact schema:
+{
+  "readiness_status": "ready" | "clarifications_recommended" | "blocking_gaps",
+  "overall_summary": string,
+  "detected_non_compliances": [
+    {
+      "severity": "high" | "medium" | "info",
+      "clause": string,
+      "issue": string,
+      "suggested_strategy": string
+    }
+  ],
+  "follow_up_questions": [
+    {
+      "id": string,
+      "clause": string,
+      "question": string,
+      "why_it_matters": string,
+      "quick_options": [string]
+    }
+  ]
+}`;
+
+export async function reviewReportBeforeDraftWithGemini(params: {
+  apiKey: string;
+  model?: string;
+  fileSearchStoreName?: string;
+  reportKind: "ossm" | "see" | "secp" | "vmp" | "kpom";
+  reportInput: Record<string, unknown>;
+  spatial: Record<string, unknown> | null;
+  modelResult?: Record<string, unknown> | null;
+  auditResult?: Record<string, unknown> | null;
+  mapContext?: Record<string, unknown> | null;
+  questionnaire?: unknown[] | null;
+  previousFollowups?: unknown[] | null;
+  documentSummary?: string;
+  customInstructions?: string;
+}): Promise<{
+  review: Record<string, unknown>;
+  modelUsed: string;
+  ragUsed: boolean;
+  ragCitations: RagCitation[];
+  ragFallbackReason?: string;
+}> {
+  const spatialSummary = params.spatial
+    ? {
+        lot_id_string: params.spatial.lot_id_string,
+        parcel_area_ha: params.spatial.parcel_area_ha,
+        locality_suburb: params.spatial.locality_suburb,
+        land_zoning: params.spatial.land_zoning,
+        min_lot_size: params.spatial.min_lot_size,
+        height_of_building: params.spatial.height_of_building,
+        heritage_items: params.spatial.heritage_items,
+        flood_planning: params.spatial.flood_planning,
+        acid_sulfate_soils: params.spatial.acid_sulfate_soils,
+        drinking_water_catchment: params.spatial.drinking_water_catchment,
+        riparian_land: params.spatial.riparian_land,
+        terrestrial_biodiversity: params.spatial.terrestrial_biodiversity,
+        in_lismore_ckpom_area: params.spatial.in_lismore_ckpom_area,
+        bushfire_prone_land: params.spatial.bushfire_prone_land,
+        nearest_watercourse_m: params.spatial.nearest_watercourse_m,
+        pre_site_flags: params.spatial.pre_site_flags,
+      }
+    : null;
+
+  const fullPrompt = `${PRE_DRAFT_REVIEW_PROMPT}\n\n--- REPORT PACKAGE FOR PRE-DRAFT PEER REVIEW ---\n${JSON.stringify(
+    {
+      REPORT_KIND: params.reportKind,
+      REPORT_INPUT: params.reportInput,
+      MODEL_RESULT: params.modelResult || null,
+      AUDIT_RESULT: params.auditResult || null,
+      SPATIAL_OVERLAYS: spatialSummary,
+      MAP_STUDIO_PINS_AND_CAD_DRAWINGS: params.mapContext || null,
+      SITE_COMPLIANCE_QUESTIONNAIRE: params.questionnaire || null,
+      PREVIOUS_FOLLOWUP_ANSWERS: params.previousFollowups || null,
+      UPLOADED_CLIENT_DOCS_SUMMARY: params.documentSummary || null,
+      CONSULTANT_CUSTOM_INSTRUCTIONS: params.customInstructions || null,
+    },
+    null,
+    2,
+  )}`;
+
+  const { parsed, modelUsed, ragUsed, ragCitations, ragFallbackReason } = await callGeminiJsonWithRag({
+    apiKey: params.apiKey,
+    model: params.model || DEFAULT_GEMINI_MODEL,
+    fileSearchStoreName: params.fileSearchStoreName,
+    textPrompt: fullPrompt,
+    temperature: 0.15,
+  });
+
+  const questions = Array.isArray(parsed.follow_up_questions) ? parsed.follow_up_questions.slice(0, 5) : [];
+  const issues = Array.isArray(parsed.detected_non_compliances) ? parsed.detected_non_compliances.slice(0, 8) : [];
+  const rawStatus = String(parsed.readiness_status || (questions.length ? "clarifications_recommended" : "ready"));
+  const readiness = ["ready", "clarifications_recommended", "blocking_gaps"].includes(rawStatus)
+    ? rawStatus
+    : questions.length
+      ? "clarifications_recommended"
+      : "ready";
+
+  return {
+    review: {
+      readiness_status: readiness,
+      overall_summary: String(parsed.overall_summary || "Pre-draft compliance review complete."),
+      detected_non_compliances: issues,
+      follow_up_questions: questions,
+    },
     modelUsed,
     ragUsed,
     ragCitations,

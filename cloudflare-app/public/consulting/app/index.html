@@ -1683,6 +1683,30 @@
     </div>
   </div>
 
+  <!-- AI PRE-DRAFT COMPLIANCE REVIEW & FOLLOW-UP QUESTIONS MODAL -->
+  <div class="ws-modal-backdrop" id="aiReviewModal" role="dialog" aria-modal="true" aria-labelledby="aiRevTitle">
+    <div class="ws-modal" style="max-width:860px; max-height:88vh; display:flex; flex-direction:column;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:8px;">
+        <div>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <h3 id="aiRevTitle" style="margin:0; font-size:1.12rem; color:var(--heading);">🔍 AI Pre-Draft Compliance Review</h3>
+            <span id="aiRevBadge" class="badge badge-warn">Reviewing</span>
+          </div>
+          <p id="aiRevSubtitle" style="margin:4px 0 0; font-size:0.82rem; color:var(--muted);"></p>
+        </div>
+        <button type="button" id="btnCloseAiRevModal" class="btn btn-outline btn-sm">✕</button>
+      </div>
+      <div id="aiRevBody" style="overflow-y:auto; flex:1; padding-right:4px; border-top:1px solid var(--border); padding-top:10px;"></div>
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding-top:10px; border-top:1px solid var(--border); margin-top:10px;">
+        <button type="button" id="btnAiRevCancel" class="btn btn-outline btn-sm">Cancel</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="btnAiRevSkipDraft" class="btn btn-outline btn-sm">Skip Questions &amp; Draft Now</button>
+          <button type="button" id="btnAiRevApplyDraft" class="btn btn-accent btn-sm">✨ Apply Answers &amp; Draft Final Prose</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- STYLED CONFIRMATION MODAL (replaces native window.confirm) -->
   <div class="ws-modal-backdrop" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
     <div class="ws-modal" style="max-width:480px;">
@@ -1699,6 +1723,6 @@
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/consulting/app/app.js?v=35"></script>
+  <script type="module" src="/consulting/app/app.js?v=36"></script>
 </body>
 </html>
