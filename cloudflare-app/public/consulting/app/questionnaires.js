@@ -5,6 +5,8 @@
  * so every non-compliance / variation gets a concrete, clause-cited performance-based merit argument.
  */
 
+import { escHtml as escQ } from "./dom-utils.js?v=601dcd16";
+
 export const REPORT_QUESTIONNAIRES = {
   see: {
     title: "SEE — Northern Rivers DA & Merit-Justification Questionnaire",
@@ -398,14 +400,6 @@ export const REPORT_QUESTIONNAIRES = {
     ],
   },
 };
-
-function escQ(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 export function ensureQuestionnaireState(assessment) {
   if (!assessment) return {};

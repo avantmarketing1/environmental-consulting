@@ -73,6 +73,7 @@ async function callGeminiJson(
   const resp = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(90_000),
     body: JSON.stringify({
       contents: [{ role: "user", parts }],
       generationConfig: {
@@ -294,6 +295,7 @@ async function callGeminiJsonWithRag(params: {
         "x-goog-api-key": params.apiKey,
         "Api-Revision": INTERACTIONS_API_REVISION,
       },
+      signal: AbortSignal.timeout(90_000),
       body: JSON.stringify({
         model: safeModel,
         input: inputPayload,

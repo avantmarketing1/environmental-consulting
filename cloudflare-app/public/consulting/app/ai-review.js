@@ -4,13 +4,7 @@
  * Auto-proceeds when ready; pauses with quick-answer chips + custom reply boxes when gaps or non-compliances are detected.
  */
 
-function escR(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
+import { escHtml as escR } from "./dom-utils.js?v=601dcd16";
 
 export function ensureAiClarificationsState(assessment) {
   if (!assessment) return {};

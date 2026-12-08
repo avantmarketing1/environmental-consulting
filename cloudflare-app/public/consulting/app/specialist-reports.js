@@ -4,6 +4,7 @@
  * + Cross-report auto-sync + Gemini drafting + Pyodide .DOCX export + Cloudflare R2 archiving.
  */
 
+import { escHtml as esc } from "./dom-utils.js?v=601dcd16";
 import {
   renderGisSiteMapSvg,
   renderKpomMitigationDetailsSvg,
@@ -12,7 +13,7 @@ import {
   renderSecpRusleChartSvg,
   renderVmpKpiTimelineSvg,
   renderVmpStratumCrossSectionSvg,
-} from "./diagrams.js?v=38";
+} from "./diagrams.js?v=601dcd16";
 
 let ctx = null;
 const compiledSpec = { secp: null, vmp: null, kpom: null, rfi: null };
@@ -20,10 +21,6 @@ const compiledSpec = { secp: null, vmp: null, kpom: null, rfi: null };
 const MORAND_K = {
   wo: 0.015, bg: 0.018, al: 0.016, co: 0.022, ge: 0.032, cl: 0.035, mc: 0.038, li: 0.036, wy: 0.042,
 };
-
-function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
-}
 
 function badgeCls(status) {
   const s = String(status || "").toUpperCase();

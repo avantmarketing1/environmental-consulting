@@ -192,6 +192,7 @@ async function fetchAccessJwks(teamDomain: string): Promise<Array<JsonWebKey & {
   }
   const resp = await fetch(`https://${cleanHost}/cdn-cgi/access/certs`, {
     headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(8_000),
   });
   if (!resp.ok) return [];
   const data = (await resp.json()) as { keys?: Array<JsonWebKey & { kid?: string }> };
@@ -304,7 +305,7 @@ export function renderAdminLoginHtml(nextPath = "/consulting/app/"): string {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex, nofollow" />
   <title>Consultant Sign In — Field To Forest Compliance Studio</title>
-  <link rel="stylesheet" href="/consulting/styles/ftf.css?v=8" />
+  <link rel="stylesheet" href="/consulting/styles/ftf.css?v=601dcd16" />
   <script>
     (function () {
       const saved = localStorage.getItem("ftf_theme");

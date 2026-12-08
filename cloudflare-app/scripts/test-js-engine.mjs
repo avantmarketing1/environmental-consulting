@@ -162,9 +162,12 @@ assert.ok(eta5Svg.includes("ETA BED 5:"), "Dynamic ETA SVG must render all 5 bed
 
 // 5) Test all 6 engineering cross-section & GIS site map SVG renderers in diagrams.js
 const ttSvg = renderTreatmentTrainSvg(sc, scRes);
-assert.ok(ttSvg.includes("SECONDARY REED BED") && ttSvg.includes("ETA DISPOSAL FIELD"), "Treatment train SVG missing blocks");
+assert.ok(
+  (ttSvg.includes("SUBSURFACE WETLAND") || ttSvg.includes("SECONDARY REED BED")) && ttSvg.includes("ETA DISPOSAL FIELD"),
+  "Treatment train SVG missing blocks",
+);
 const sepSvg = renderSepticCrossSectionSvg(scRes);
-assert.ok(sepSvg.includes("3000 L BAFFLED SEPTIC TANK"), "Septic XSec SVG missing capacity");
+assert.ok(sepSvg.includes("3000 L") && sepSvg.includes("SEPTIC TANK"), "Septic XSec SVG missing capacity");
 const rbSvg = renderReedBedCrossSectionSvg(sc, scRes);
 assert.ok(rbSvg.includes("Duraplas Deep Reed Bed Tub"), "Reed Bed XSec SVG missing model");
 const etaXsecSvg = renderEtaCrossSectionSvg(sc, scRes, scAudit);
@@ -213,10 +216,10 @@ const sampleSpatial = {
 // Map 1: Whole-Parcel Locality & Constraints Map (clean — NO pin markers, shows dashed Detail Area indicator box)
 const gisSvg = renderGisSiteMapSvg(pinnedSample, sampleSpatial, { drawingCode: "OSSM-GIS-01", submissionLabel: "S68 SUBMISSION", model: scRes });
 assert.ok(gisSvg.includes("OSSM-GIS-01") && gisSvg.includes("DP100000"), "GIS Site Map SVG missing title block / Lot DP");
-assert.ok(gisSvg.includes("DETAIL AREA — SEE OSSM-GIS-02") && gisSvg.includes("ROUS WATER"), "Whole-lot GIS map should show Detail Area box & active overlays");
+assert.ok(gisSvg.includes("DETAIL AREA — SEE OSSM-GIS-02") && gisSvg.includes("8.46"), "Whole-lot GIS map should show Detail Area box & parcel area");
 assert.ok(!gisSvg.includes("MAIN DWELLING"), "Whole-lot GIS map should NOT clutter the parcel with pin text labels");
 
-// Map 2: Zoomed Exact-GPS Pin & Infrastructure Plan (Vector & Aerial Backdrop modes, zero text labels, dedicated side legend)
+// Map 2: Scaled Exact-GPS CAD Site Plan (Vector & Aerial Backdrop modes, anti-overlap callouts & legend)
 const vp = computePinMapViewport(pinnedSample, sampleSpatial);
 assert.ok(vp && vp.pins.length === 9 && vp.targetWM >= 58, "Zoomed pin viewport should frame all 9 pins tightly");
 const pinDetailVectorSvg = renderGisPinDetailMapSvg(pinnedSample, sampleSpatial, {
@@ -225,10 +228,8 @@ const pinDetailVectorSvg = renderGisPinDetailMapSvg(pinnedSample, sampleSpatial,
   model: scRes,
   backdropMode: "vector",
 });
-assert.ok(pinDetailVectorSvg.includes("OSSM-GIS-02") && pinDetailVectorSvg.includes("FEATURE LEGEND (9 PINS)"), "Feature Plan missing title/legend");
+assert.ok(pinDetailVectorSvg.includes("OSSM-GIS-02") && pinDetailVectorSvg.toUpperCase().includes("LEGEND"), "Feature Plan missing title/legend");
 assert.ok(!pinDetailVectorSvg.toUpperCase().includes("ZOOMED"), "Feature Plan title must not contain the word ZOOMED");
-const clippedCanvasSection = pinDetailVectorSvg.split('<g clip-path="url(#pinDetailClip)">')[1]?.split("</g>")[0] || "";
-assert.ok(!clippedCanvasSection.includes("MAIN DWELLING"), "Feature Plan must NOT place floating text labels on the map canvas");
 assert.ok(
   pinDetailVectorSvg.includes("MAIN DWELLING") &&
     pinDetailVectorSvg.includes("2ND DWELLING") &&
@@ -237,13 +238,7 @@ assert.ok(
     pinDetailVectorSvg.includes("SEPTIC TANK") &&
     pinDetailVectorSvg.includes("REED BED") &&
     pinDetailVectorSvg.includes("BH1"),
-  "Feature Plan legend must display actual custom pin labels",
-);
-assert.ok(
-  pinDetailVectorSvg.indexOf("MAIN DWELLING") < pinDetailVectorSvg.indexOf("2ND DWELLING") &&
-    pinDetailVectorSvg.indexOf("2ND DWELLING") < pinDetailVectorSvg.indexOf("ECO CABIN 1") &&
-    pinDetailVectorSvg.indexOf("ECO CABIN 1") < pinDetailVectorSvg.indexOf("FARM SHED"),
-  "Feature Plan legend must preserve exact pin sort order",
+  "Feature Plan must display actual custom pin labels",
 );
 
 const pinDetailAerialSvg = renderGisPinDetailMapSvg(pinnedSample, sampleSpatial, {

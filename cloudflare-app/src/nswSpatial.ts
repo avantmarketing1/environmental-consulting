@@ -460,6 +460,7 @@ async function fetchJson(url: string, params: Record<string, string>): Promise<R
   }
   const resp = await fetch(u.toString(), {
     headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
     cf: { cacheTtl: 3600, cacheEverything: true } as RequestInitCfProperties,
   });
   if (!resp.ok) {
@@ -715,6 +716,7 @@ async function queryOverlayAttrsForParcel(
           "Content-Type": "application/x-www-form-urlencoded",
           Accept: "application/json",
         },
+        signal: AbortSignal.timeout(12_000),
         body: form.toString(),
       });
       if (resp.ok) {

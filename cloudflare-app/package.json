@@ -1,16 +1,17 @@
 {
   "name": "fieldtoforest-consulting",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "sync-py": "node scripts/sync-python-engine.mjs",
     "sync-rag": "node scripts/sync-legislation-rag.mjs",
-    "dev": "npm run sync-py && wrangler dev --port 8787 --ip 127.0.0.1",
-    "build": "npm run sync-py && tsc --noEmit",
+    "test": "node scripts/test-auth.mjs && node scripts/test-js-engine.mjs && node scripts/test-parity.mjs && node scripts/test-site-sync.mjs",
+    "dev": "npm run sync-py && wrangler dev --port 8787 --ip 127.0.0.1 --host 127.0.0.1",
+    "build": "npm run sync-py && tsc --noEmit && npm test",
     "db:migrate:local": "wrangler d1 migrations apply fieldtoforest-consulting-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply fieldtoforest-consulting-db --remote",
-    "deploy": "npm run sync-py && wrangler deploy",
+    "deploy": "npm run build && wrangler deploy",
     "cf-typegen": "wrangler types"
   },
   "dependencies": {

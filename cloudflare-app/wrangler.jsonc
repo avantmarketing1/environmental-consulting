@@ -64,6 +64,7 @@
 		{ "pattern": "fieldtoforestfarm.com.au/consulting/styles/*", "zone_name": "fieldtoforestfarm.com.au" },
 		{ "pattern": "fieldtoforestfarm.com.au/consulting/data/*", "zone_name": "fieldtoforestfarm.com.au" },
 		{ "pattern": "fieldtoforestfarm.com.au/consulting/manifest.webmanifest", "zone_name": "fieldtoforestfarm.com.au" },
-		{ "pattern": "fieldtoforestfarm.com.au/consulting/sw.js", "zone_name": "fieldtoforestfarm.com.au" }
+		{ "pattern": "fieldtoforestfarm.com.au/consulting/sw.js", "zone_name": "fieldtoforestfarm.com.au" },
+		{ "pattern": "fieldtoforestfarm.com.au/consulting/sw-manifest.js", "zone_name": "fieldtoforestfarm.com.au" }
 	]
 }

@@ -52,10 +52,28 @@ async function initPyodide() {
   await micropip.install(["ezdxf", "python-docx"]);
 
   postMessage({ type: "status", message: "Mounting Field To Forest Python engines (OSSM, SEE, SECP, VMP, KPoM, RFI)..." });
-  for (const rel of PY_FILES) {
-    const resp = await fetch(`/consulting/py/${rel}?v=30`);
-    if (!resp.ok) throw new Error(`Failed to fetch /consulting/py/${rel}`);
-    const content = await resp.text();
+  let pyList = PY_FILES;
+  let pyVer = "31";
+  try {
+    const mfResp = await fetch("/consulting/py/manifest.json", { credentials: "same-origin" });
+    if (mfResp.ok) {
+      const mf = await mfResp.json();
+      if (Array.isArray(mf.files) && mf.files.length) pyList = mf.files;
+      if (mf.version) pyVer = String(mf.version);
+    }
+  } catch (_) {
+    // Offline fallback uses embedded PY_FILES list
+  }
+
+  const fetchedFiles = await Promise.all(
+    pyList.map(async (rel) => {
+      const resp = await fetch(`/consulting/py/${rel}?v=${encodeURIComponent(pyVer)}`, { credentials: "same-origin" });
+      if (!resp.ok) throw new Error(`Failed to fetch /consulting/py/${rel}`);
+      return { rel, content: await resp.text() };
+    }),
+  );
+
+  for (const { rel, content } of fetchedFiles) {
     const parts = rel.split("/");
     let dir = "/home/pyodide";
     for (let i = 0; i < parts.length - 1; i++) {

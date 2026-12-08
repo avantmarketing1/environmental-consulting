@@ -6,6 +6,10 @@ outputs/
 *.egg-info/
 cloudflare-app/node_modules/
 cloudflare-app/.wrangler/
-
-
 .wrangler/
+
+# Large local reference legislation & client example PDFs (never commit to git)
+reference/
+ossm example/
+examples/*.pdf
+examples/*.PDF

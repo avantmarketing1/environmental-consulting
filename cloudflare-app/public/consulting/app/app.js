@@ -5,7 +5,7 @@ import {
   renderCadLayoutSvg,
   runLismoreModelJS,
   wgs84ToMga56,
-} from "./lismore-engine.js?v=28";
+} from "./lismore-engine.js?v=601dcd16";
 import {
   BUILDING_DEFAULT_DIMS,
   DEFAULT_PIN_LAYERS,
@@ -34,7 +34,7 @@ import {
   renderSprayCrossSectionSvg,
   renderTreatmentTrainSvg,
   renderWastewaterDetailPlanSvg,
-} from "./diagrams.js?v=38";
+} from "./diagrams.js?v=601dcd16";
 import {
   deleteOfflineDraft,
   deleteOfflinePhoto,
@@ -48,7 +48,7 @@ import {
   rekeyOfflinePhotos,
   saveOfflineDraft,
   saveOfflinePhoto,
-} from "./offline-store.js";
+} from "./offline-store.js?v=601dcd16";
 import {
   ensureSpecialistState,
   hydrateSpecialistTabsFromState,
@@ -56,7 +56,7 @@ import {
   refreshAllSpecialistPreviews,
   renderSeeLiveComplianceMatrix,
   syncSpecialistTabsToState,
-} from "./specialist-reports.js?v=32";
+} from "./specialist-reports.js?v=601dcd16";
 import {
   buildMapContextForAi,
   buildQuestionnairePayloadForAi,
@@ -64,14 +64,14 @@ import {
   ensureQuestionnaireState,
   initQuestionnaires,
   updateAllQuestionnaireBadges,
-} from "./questionnaires.js?v=2";
+} from "./questionnaires.js?v=601dcd16";
 import {
   BUILDING_PIN_TYPES,
   CHANGE_OF_USE_LABELS,
   DA_STATUS_LABELS,
   computeUnifiedSiteMetrics,
   resolveBuildingMeta,
-} from "./site-sync.js?v=1";
+} from "./site-sync.js?v=601dcd16";
 import {
   closeAiReviewModal,
   closeSavedClarificationsModal,
@@ -79,7 +79,22 @@ import {
   openSavedClarificationsModal,
   runAiPreDraftReviewAndConfirm,
   updateAllClarificationBadges,
-} from "./ai-review.js?v=2";
+} from "./ai-review.js?v=601dcd16";
+import {
+  closeDrawingLightbox,
+  downloadBlob,
+  escHtml,
+  initLightboxListeners,
+  openDrawingLightbox,
+  openSvgLightbox,
+  rasterizeSvgToPngArrayBuffer,
+  showConfirmDialog,
+  showToast,
+} from "./dom-utils.js?v=601dcd16";
+import { callPyWorker, getPyWorker, logExport } from "./pyodide-client.js?v=601dcd16";
+import { createBlankAssessment } from "./default-assessment.js?v=601dcd16";
+import { createMediaStudioController } from "./media-studio.js?v=601dcd16";
+import { createBuildingScheduleController } from "./building-schedule.js?v=601dcd16";
 
 // ============================================================================
 // STATE & OFFLINE LOCAL MIRROR
@@ -135,49 +150,8 @@ const aerialBackdropCache = new Map();
 let pinMapPreviewSeq = 0;
 
 // ============================================================================
-// NON-BLOCKING TOASTS, STYLED CONFIRM MODAL, LIGHTBOX & SAVE STATE UI
+// SAVE STATE UI, LIGHTBOX, KEYBOARD SHORTCUTS & MOBILE DRAWER
 // ============================================================================
-function showToast(message, variant = "info", durationMs = 3600) {
-  const stack = document.getElementById("toastStack");
-  if (!stack) return;
-  const item = document.createElement("div");
-  item.className = `toast-item ${variant}`;
-  item.textContent = message;
-  stack.appendChild(item);
-  setTimeout(() => {
-    item.style.opacity = "0";
-    item.style.transition = "opacity 0.2s ease";
-    setTimeout(() => item.remove(), 220);
-  }, durationMs);
-}
-
-function showConfirmDialog(title, body, okLabel = "Confirm") {
-  return new Promise((resolve) => {
-    const modal = document.getElementById("confirmModal");
-    if (!modal) return resolve(window.confirm(`${title}\n\n${body}`));
-    document.getElementById("confirmModalTitle").textContent = title;
-    document.getElementById("confirmModalBody").textContent = body;
-    const okBtn = document.getElementById("btnConfirmOk");
-    const cancelBtn = document.getElementById("btnConfirmCancel");
-    okBtn.textContent = okLabel;
-    modal.classList.add("open");
-
-    const cleanup = (result) => {
-      modal.classList.remove("open");
-      okBtn.removeEventListener("click", onOk);
-      cancelBtn.removeEventListener("click", onCancel);
-      modal.removeEventListener("click", onBackdrop);
-      resolve(result);
-    };
-    const onOk = () => cleanup(true);
-    const onCancel = () => cleanup(false);
-    const onBackdrop = (e) => { if (e.target === modal) cleanup(false); };
-    okBtn.addEventListener("click", onOk);
-    cancelBtn.addEventListener("click", onCancel);
-    modal.addEventListener("click", onBackdrop);
-  });
-}
-
 function updateSaveStateUi() {
   const btn = document.getElementById("btnSaveJob");
   const meta = document.getElementById("saveStateMeta");
@@ -206,42 +180,7 @@ function markSaved() {
   updateSaveStateUi();
 }
 
-// Drawing Zoom Lightbox (click any .drawing-frame to inspect SVG at full resolution)
-function openDrawingLightbox(frameEl) {
-  const svg = frameEl?.querySelector("svg");
-  const modal = document.getElementById("drawingLightbox");
-  const canvas = document.getElementById("lightboxCanvas");
-  const titleEl = document.getElementById("lightboxTitle");
-  if (!svg || !modal || !canvas) return;
-  titleEl.textContent = frameEl.dataset.zoomTitle || "Engineering Drawing Preview";
-  canvas.innerHTML = svg.outerHTML;
-  modal.classList.add("open");
-}
-
-function openSvgLightbox(title, svgMarkup) {
-  const modal = document.getElementById("drawingLightbox");
-  const canvas = document.getElementById("lightboxCanvas");
-  const titleEl = document.getElementById("lightboxTitle");
-  if (!svgMarkup || !modal || !canvas) return;
-  titleEl.textContent = title || "Engineering Drawing Preview";
-  canvas.innerHTML = svgMarkup;
-  modal.classList.add("open");
-}
-
-function closeDrawingLightbox() {
-  document.getElementById("drawingLightbox")?.classList.remove("open");
-}
-
-document.getElementById("btnCloseLightbox")?.addEventListener("click", closeDrawingLightbox);
-document.getElementById("drawingLightbox")?.addEventListener("click", (e) => {
-  if (e.target.id === "drawingLightbox") closeDrawingLightbox();
-});
-document.addEventListener("click", (e) => {
-  const frame = e.target.closest(".drawing-frame");
-  if (frame && frame.querySelector("svg")) {
-    openDrawingLightbox(frame);
-  }
-});
+initLightboxListeners();
 
 // Global Keyboard Shortcuts: Escape closes modals/drawers/expanded map; Ctrl+S / Cmd+S saves active job to D1
 document.addEventListener("keydown", (e) => {
@@ -285,50 +224,6 @@ function closeMobileDrawer() {
 document.getElementById("btnMobileMenu")?.addEventListener("click", openMobileDrawer);
 document.getElementById("btnCloseDrawer")?.addEventListener("click", closeMobileDrawer);
 document.getElementById("wsDrawerBackdrop")?.addEventListener("click", closeMobileDrawer);
-
-// Pyodide Web Worker
-let pyWorker = null;
-let pyReqSeq = 0;
-const pyPending = new Map();
-
-function getPyWorker() {
-  if (!pyWorker) {
-    pyWorker = new Worker("/consulting/app/pyodide-worker.js?v=30");
-    pyWorker.onmessage = (e) => {
-      const msg = e.data;
-      if (msg.type === "status") {
-        document.getElementById("pyBadge").textContent = "Pyodide: Loading...";
-        logExport(msg.message);
-        return;
-      }
-      if (msg.type === "ready") {
-        document.getElementById("pyBadge").textContent = "Pyodide: Ready (WASM)";
-        document.getElementById("pyBadge").className = "badge badge-pass";
-        return;
-      }
-      const p = pyPending.get(msg.id);
-      if (p) {
-        pyPending.delete(msg.id);
-        if (msg.ok) p.resolve(msg.result);
-        else p.reject(new Error(msg.error));
-      }
-    };
-  }
-  return pyWorker;
-}
-
-function callPyWorker(action, payload = {}) {
-  const id = ++pyReqSeq;
-  return new Promise((resolve, reject) => {
-    pyPending.set(id, { resolve, reject });
-    getPyWorker().postMessage({ id, action, payload });
-  });
-}
-
-function logExport(text) {
-  const el = document.getElementById("exportLog");
-  el.textContent = `[${new Date().toLocaleTimeString()}] ${text}`;
-}
 
 // ============================================================================
 // THEME (LIGHT / DARK MODE), SIDEBAR NAVIGATION & SCOPE-DRIVEN WORKFLOWS
@@ -860,22 +755,9 @@ function updateSidebarProgress() {
     gisBadge.textContent = spatial?.fetched_live ? "GIS ✓" : "GIS";
     document.getElementById("navHub")?.classList.toggle("done", Boolean(spatial?.fetched_live));
   }
-  const photoBadge = document.getElementById("navPhotoBadge");
-  if (photoBadge) {
-    const cnt = localPhotos.length + r2JobFiles.filter((f) => f.kind === "photo").length;
-    photoBadge.textContent = `${cnt} photo${cnt === 1 ? "" : "s"}`;
-    document.getElementById("navField")?.classList.toggle("done", cnt > 0);
-  }
-  const bhBadge = document.getElementById("navBhBadge");
-  if (bhBadge && assessment) {
-    const nBh = (assessment.boreholes || []).length;
-    bhBadge.textContent = `${nBh} BH${nBh >= 2 ? " ✓" : ""}`;
-    document.getElementById("navOssmSoil")?.classList.toggle("done", nBh >= 2);
-  }
   const laaBadge = document.getElementById("navLaaBadge");
   if (laaBadge && lastModel) {
     laaBadge.textContent = `${lastModel.required_laa_m2} m²`;
-    document.getElementById("navOssmModel")?.classList.toggle("done", (lastAudit?.departures_from_strategy?.length ?? 1) === 0);
   }
   const zBadge = document.getElementById("navSeeZoneBadge");
   const zRibbon = document.getElementById("ribbonZone");
@@ -933,129 +815,6 @@ window.addEventListener("offline", updateNetBadge);
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/consulting/sw.js").catch(() => {});
-}
-
-// ============================================================================
-// DEFAULT ASSESSMENT FACTORY
-// ============================================================================
-function createBlankAssessment() {
-  const today = new Date().toISOString().slice(0, 10);
-  return {
-    project_ref: `FTF-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
-    applicant_name: "New Client",
-    site_address: "Lismore NSW 2480",
-    lot_number: "1",
-    plan_label: "DP100000",
-    lga: "Lismore City Council",
-    is_multiple_occupancy: false,
-    block_size_m2: 10000,
-    development_description: "Combined Secondary On-Site Wastewater Treatment and Disposal System",
-    development_category: "single_dwelling",
-    pin_map_backdrop: "aerial",
-    tank_construction: "grahams_concrete",
-    reed_bed_construction: "grahams_concrete_cell",
-    awts_model: "taylex_abs",
-    eta_design_style: "lcc_design_2_arch",
-    deliverables: { ossm: true, see: true },
-    project_brief: "",
-    wastewater_sources: [],
-    grease_arrestor_required: false,
-    grease_arrestor_capacity_l: null,
-    surge_balance_tank_l: null,
-    custom_narratives: null,
-    bedrooms: 3,
-    water_supply: "roof_full_water_saving",
-    wastewater_components: { toilet: true, bathroom: true, laundry: true, kitchen: true },
-    treatment_system: "secondary_reed_bed",
-    land_application_type: "eta_beds",
-    buffer_feature: "gully",
-    buffer_distance_m: 45,
-    morand_code: "co",
-    soil_texture_id: 9,
-    reed_bed_wetted_depth_m: 0.7,
-    root_zone_depth_mm: 300,
-    gravel_depth_mm: 300,
-    trench_width_m: 2.0,
-    trench_separation_m: 2.0,
-    site_eval: {
-      assessment_date: today,
-      recent_weather: "Intermittent showers",
-      existing_system_notes: "",
-      existing_vegetation: "Mixed native shrubs, scattered trees and grass cover",
-      slope_pct: 7.0,
-      slope_range_text: "5–7%",
-      landform: "linear_planar",
-      landform_notes: "Linear planar slope across proposed disposal area",
-      aspect: "North-East",
-      exposure: "high",
-      boulders_rocks: "None encountered",
-      boulders_limiting: false,
-      flooding_potential: "None (above 1:20 and 1:100 year flood levels)",
-      below_1_in_20_flood: false,
-      below_1_in_100_flood: false,
-      site_drainage: "Good; no channelled runoff or wetness observed",
-      surface_dampness: false,
-      waterlogging_vegetation: "No sign of sedges or bullrushes",
-      waterlogging_present: false,
-      surface_condition: "Grassed; no cracking or ponding",
-      surface_cracking_or_bare: false,
-      fill_notes: "None",
-      contains_fill: false,
-      erosion_notes: "No rills, slips, or cracks observed",
-      erosion_present: false,
-      depth_to_water_table_m: 3.0,
-      run_on_diversion_proposed: "Construct upslope run-on diversion swale above reed bed and ETA bed",
-      run_off_control_proposed: "Plant double row of Lomandra hystrix (1.0 m offset) downslope of ETA bed",
-      reserve_laa_available: true,
-      dist_perennial_watercourse_m: 150,
-      dist_gully_m: 45,
-      dist_domestic_bore_m: 300,
-      dist_property_boundary_m: 25,
-      boundary_is_downgradient: true,
-      dist_dwelling_m: 16,
-      septic_to_dwelling_m: 4.5,
-      dist_nearest_small_tree_m: 6,
-    },
-    boreholes: [
-      {
-        borehole_id: "BH1 (Upper LAA)",
-        bolus_ribbon_mm: "40–50 mm",
-        bolus_description: "Plastic clay loam / strongly structured light clay",
-        depth_to_bedrock_m: 3.0,
-        depth_to_water_table_m: 3.0,
-        horizons: [
-          { horizon: "A", depth_top_mm: 0, depth_bottom_mm: 150, classification: "Topsoil", texture_moist: "loamy", structure_moist: "moderate", colour: "Dark brown", coarse_fragments_pct: 5, ph: 6.0, dispersive_class: 2, is_disposal_level: false },
-          { horizon: "B", depth_top_mm: 150, depth_bottom_mm: 1000, classification: "Clay loam / light clay", texture_moist: "subplastic", structure_moist: "strong", colour: "Red-brown", coarse_fragments_pct: 5, ph: 6.0, dispersive_class: 2, is_disposal_level: true },
-        ],
-      },
-      {
-        borehole_id: "BH2 (Lower LAA)",
-        bolus_ribbon_mm: "40–50 mm",
-        bolus_description: "Consistent profile confirming uniform LAA",
-        depth_to_bedrock_m: 3.0,
-        depth_to_water_table_m: 3.0,
-        horizons: [
-          { horizon: "A", depth_top_mm: 0, depth_bottom_mm: 150, classification: "Topsoil", texture_moist: "loamy", structure_moist: "moderate", colour: "Dark brown", coarse_fragments_pct: 5, ph: 6.0, dispersive_class: 2, is_disposal_level: false },
-          { horizon: "B", depth_top_mm: 150, depth_bottom_mm: 1000, classification: "Clay loam / light clay", texture_moist: "subplastic", structure_moist: "strong", colour: "Red-brown", coarse_fragments_pct: 5, ph: 6.0, dispersive_class: 2, is_disposal_level: true },
-        ],
-      },
-    ],
-    consultant: {
-      name: "Field To Forest Environmental Consulting",
-      qualification: "B.App.Sci. (Natural Resource Management)",
-      licence_number: null,
-      company: "Field To Forest",
-      phone: "",
-      email: "consulting@fieldtoforestfarm.com.au",
-      postal_address: "Lismore NSW 2480",
-    },
-    field_pins: [],
-    map_drawings: [],
-    custom_plan_views: [],
-    questionnaires: {},
-    ai_clarifications: {},
-    photos: [],
-  };
 }
 
 // ============================================================================
@@ -2003,7 +1762,7 @@ function renderBoreholesEditor() {
   box.innerHTML = (assessment.boreholes || []).map((bh, bIdx) => `
     <div style="border:1px solid var(--border); border-radius:8px; padding:10px; margin-bottom:10px; background:var(--surface-alt); color:var(--ink);">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-        <strong style="color:var(--heading);">${bh.borehole_id}</strong>
+        <strong style="color:var(--heading);">${escHtml(bh.borehole_id)}</strong>
         <span style="font-size:0.78rem; color:var(--muted);">Ribbon: ${bh.bolus_ribbon_mm || "40-50 mm"}</span>
       </div>
       <table class="data-table" style="font-size:0.78rem;">
@@ -2131,14 +1890,6 @@ const PALETTE_TYPES = [
   { type: "custom_label", label: "Text Label" },
   { type: "custom", label: "Custom" },
 ];
-
-function escHtml(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 function getPinLatLng(p) {
   const lat = p.latitude != null ? Number(p.latitude) : (p.northing_mga56 && Math.abs(p.northing_mga56) <= 90 ? Number(p.northing_mga56) : null);
@@ -4860,7 +4611,7 @@ document.getElementById("btnLookupAddress")?.addEventListener("click", async () 
   const addr = (document.getElementById("fAddress")?.value || "").trim();
   const st = document.getElementById("gisStatus");
   if (addr.length < 4) {
-    if (st) st.textContent = "Enter a street address first (e.g. 273 Koonorigan Rd, Koonorigan NSW).";
+    if (st) st.textContent = "Enter a street address first (e.g. 123 Sample Rd, Lismore NSW 2480).";
     return;
   }
   if (st) st.textContent = "Geocoding address with Google...";
@@ -4908,297 +4659,26 @@ document.getElementById("btnRunGis").addEventListener("click", async () => {
 });
 
 // ============================================================================
-// VOICE DICTATION, AUDIO MEMO & R2 PHOTO UPLOAD
+// VOICE DICTATION, AUDIO MEMO & R2 PHOTO UPLOAD (via media-studio.js)
 // ============================================================================
-let recognition = null;
-document.getElementById("btnDictate").addEventListener("click", () => {
-  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const st = document.getElementById("voiceStatus");
-  if (!SpeechRec) {
-    st.textContent = "Speech recognition requires Chrome/Edge; use Audio Memo recorder instead.";
-    return;
-  }
-  if (recognition) {
-    recognition.stop();
-    recognition = null;
-    document.getElementById("btnDictate").textContent = "Start Voice Dictation";
-    st.textContent = "Dictation stopped.";
-    return;
-  }
-  recognition = new SpeechRec();
-  recognition.lang = "en-AU";
-  recognition.continuous = true;
-  recognition.interimResults = true;
-  recognition.onresult = (ev) => {
-    let txt = "";
-    for (let i = 0; i < ev.results.length; i++) txt += ev.results[i][0].transcript + " ";
-    document.getElementById("fVoiceTranscript").value = txt.trim();
-    saveActiveReportFieldNotes();
-    syncStateFromForm();
-  };
-  recognition.start();
-  document.getElementById("btnDictate").textContent = "Stop Dictation";
-  st.textContent = "Listening (en-AU)...";
+const {
+  getPhotosForReport,
+  renderLocalPhotos,
+  restoreLocalPhotosFromIdb,
+  loadJobFiles,
+} = createMediaStudioController({
+  getAssessment: () => assessment,
+  getActiveJobId: () => activeJobId,
+  getActiveMediaScope: () => activeMediaScope,
+  getLocalPhotos: () => localPhotos,
+  setLocalPhotos: (next) => { localPhotos = next; },
+  setR2JobFiles: (files) => { r2JobFiles = files; },
+  saveActiveReportFieldNotes: () => saveActiveReportFieldNotes(),
+  syncStateFromForm: () => syncStateFromForm(),
+  saveActiveJobToD1: () => saveActiveJobToD1(),
+  updateSidebarProgress: () => updateSidebarProgress(),
+  updateNetBadge: () => updateNetBadge(),
 });
-
-let mediaRec = null;
-let audioChunks = [];
-document.getElementById("btnRecordAudio").addEventListener("click", async () => {
-  const st = document.getElementById("voiceStatus");
-  if (mediaRec && mediaRec.state === "recording") {
-    mediaRec.stop();
-    document.getElementById("btnRecordAudio").textContent = "Record Audio Memo";
-    return;
-  }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    audioChunks = [];
-    mediaRec = new MediaRecorder(stream);
-    mediaRec.ondataavailable = (e) => audioChunks.push(e.data);
-    mediaRec.onstop = async () => {
-      const blob = new Blob(audioChunks, { type: "audio/webm" });
-      if (activeJobId && navigator.onLine) {
-        const fd = new FormData();
-        fd.append("file", blob, `voice_memo_${Date.now()}.webm`);
-        fd.append("kind", "audio");
-        fd.append("caption", "Field voice memo");
-        await fetch(`/consulting/api/jobs/${activeJobId}/files`, { method: "POST", body: fd });
-        st.textContent = "Audio memo saved to Cloudflare R2 ✓";
-        loadJobFiles(activeJobId);
-      } else {
-        st.textContent = `Audio recorded (${Math.round(blob.size / 1024)} KB) — Save Job to D1 to upload to R2.`;
-      }
-    };
-    mediaRec.start();
-    document.getElementById("btnRecordAudio").textContent = "Stop Recording";
-    st.textContent = "Recording field voice memo...";
-  } catch (err) {
-    st.textContent = `Microphone error: ${err.message}`;
-  }
-});
-
-const PHOTO_REPORT_SCOPES = ["see", "ossm", "secp", "vmp", "kpom"];
-
-function getPhotoScopes(ph) {
-  const mapVal = assessment?.photo_scopes_map?.[ph.id];
-  if (Array.isArray(mapVal) && mapVal.length) return mapVal;
-  if (Array.isArray(ph.report_scopes) && ph.report_scopes.length) return ph.report_scopes;
-  return ["all"];
-}
-
-function photoMatchesReport(ph, reportKind) {
-  const scopes = getPhotoScopes(ph);
-  return scopes.includes("all") || scopes.includes(reportKind);
-}
-
-function setPhotoScopes(ph, nextScopes) {
-  const cleaned = Array.from(new Set(nextScopes.filter(Boolean)));
-  ph.report_scopes = cleaned.length ? cleaned : [activeMediaScope];
-  if (assessment) {
-    assessment.photo_scopes_map = assessment.photo_scopes_map || {};
-    assessment.photo_scopes_map[ph.id] = [...ph.report_scopes];
-  }
-}
-
-function getPhotosForReport(reportKind) {
-  return localPhotos
-    .filter((p) => photoMatchesReport(p, reportKind))
-    .map((p) => ({
-      caption: p.caption,
-      ext: p.ext,
-      bytes: p.bytes.slice(0),
-    }));
-}
-
-function renderLocalPhotos() {
-  const box = document.getElementById("localPhotosBox");
-  const otherWrap = document.getElementById("otherProjectPhotosWrap");
-  const otherBox = document.getElementById("otherProjectPhotosBox");
-  if (!box) return;
-  const scope = activeMediaScope || "see";
-  const inThisReport = localPhotos.filter((ph) => photoMatchesReport(ph, scope));
-  const inOtherReports = localPhotos.filter((ph) => !photoMatchesReport(ph, scope));
-
-  if (!inThisReport.length) {
-    box.innerHTML = `<div style="font-size:0.79rem; color:var(--muted);">No photos attached to ${scope.toUpperCase()} yet. Capture or choose a photo above.</div>`;
-  } else {
-    box.innerHTML = inThisReport
-      .map((ph) => {
-        const scopes = getPhotoScopes(ph);
-        const pills = PHOTO_REPORT_SCOPES.map((k) => {
-          const on = scopes.includes("all") || scopes.includes(k);
-          return `<button type="button" class="photo-scope-pill${on ? " on" : ""}" data-ph-scope-id="${ph.id}" data-ph-scope-k="${k}" title="Toggle ${k.toUpperCase()} inclusion">${k.toUpperCase()}</button>`;
-        }).join("");
-        return `
-          <div style="border:1px solid var(--border); border-radius:8px; padding:6px; width:152px; background:var(--surface-alt); font-size:0.74rem;">
-            <img src="${ph.previewUrl}" alt="${escHtml(ph.caption)}" style="width:100%; height:84px; object-fit:cover; border-radius:5px;" />
-            <div style="margin-top:4px; font-weight:600; color:var(--heading); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escHtml(ph.caption)}">${escHtml(ph.caption)}</div>
-            <div class="photo-scope-pills">${pills}</div>
-            <button type="button" data-rm-photo="${ph.id}" style="margin-top:5px; font-size:0.7rem; color:var(--fail-fg); background:none; border:none; cursor:pointer; padding:0;">Delete photo</button>
-          </div>`;
-      })
-      .join("");
-  }
-
-  if (otherWrap && otherBox) {
-    if (!inOtherReports.length) {
-      otherWrap.style.display = "none";
-      otherBox.innerHTML = "";
-    } else {
-      otherWrap.style.display = "block";
-      otherBox.innerHTML = inOtherReports
-        .map(
-          (ph) => `
-          <div style="border:1px dashed var(--border); border-radius:8px; padding:5px; width:132px; background:var(--surface); font-size:0.72rem; opacity:0.86;">
-            <img src="${ph.previewUrl}" alt="${escHtml(ph.caption)}" style="width:100%; height:64px; object-fit:cover; border-radius:4px;" />
-            <div style="margin-top:3px; font-weight:600; color:var(--heading); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escHtml(ph.caption)}">${escHtml(ph.caption)}</div>
-            <button type="button" class="btn btn-outline btn-sm" data-inc-photo="${ph.id}" style="margin-top:4px; width:100%; padding:2px 4px; font-size:0.68rem;">+ Include in ${scope.toUpperCase()}</button>
-          </div>`,
-        )
-        .join("");
-    }
-  }
-
-  box.querySelectorAll("[data-ph-scope-id]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const ph = localPhotos.find((p) => p.id === btn.dataset.phScopeId);
-      if (!ph) return;
-      const k = btn.dataset.phScopeK;
-      let cur = getPhotoScopes(ph);
-      if (cur.includes("all")) cur = [...PHOTO_REPORT_SCOPES];
-      if (cur.includes(k)) {
-        cur = cur.filter((x) => x !== k);
-      } else {
-        cur.push(k);
-      }
-      setPhotoScopes(ph, cur);
-      renderLocalPhotos();
-      syncStateFromForm();
-    });
-  });
-
-  otherBox?.querySelectorAll("[data-inc-photo]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const ph = localPhotos.find((p) => p.id === btn.dataset.incPhoto);
-      if (!ph) return;
-      const cur = getPhotoScopes(ph);
-      setPhotoScopes(ph, [...cur, scope]);
-      renderLocalPhotos();
-      syncStateFromForm();
-      showToast(`Included "${ph.caption}" in ${scope.toUpperCase()} report.`, "pass", 2000);
-    });
-  });
-
-  box.querySelectorAll("[data-rm-photo]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const rmId = btn.dataset.rmPhoto;
-      localPhotos = localPhotos.filter((p) => p.id !== rmId);
-      if (assessment?.photo_scopes_map) delete assessment.photo_scopes_map[rmId];
-      deleteOfflinePhoto(rmId).catch(() => {});
-      renderLocalPhotos();
-      updateSidebarProgress();
-      updateNetBadge();
-    });
-  });
-}
-
-async function restoreLocalPhotosFromIdb(draftKey) {
-  localPhotos.forEach((p) => { if (p.previewUrl) URL.revokeObjectURL(p.previewUrl); });
-  localPhotos = [];
-  const savedPhotos = await listOfflinePhotos(draftKey).catch(() => []);
-  for (const ph of savedPhotos) {
-    if (!ph.bytes) continue;
-    const blob = new Blob([ph.bytes], { type: ph.mimeType || "image/jpeg" });
-    localPhotos.push({
-      id: ph.id,
-      caption: ph.caption,
-      ext: ph.ext || "jpg",
-      mimeType: ph.mimeType || "image/jpeg",
-      bytes: ph.bytes,
-      synced: Boolean(ph.synced),
-      report_scopes: Array.isArray(ph.report_scopes) && ph.report_scopes.length ? ph.report_scopes : ["all"],
-      previewUrl: URL.createObjectURL(blob),
-    });
-  }
-  renderLocalPhotos();
-  updateSidebarProgress();
-}
-
-document.getElementById("btnUploadPhoto").addEventListener("click", async () => {
-  const fileEl = document.getElementById("photoFileInput");
-  if (!fileEl.files.length) return showToast("Choose or capture a site photo first.", "warn");
-  const file = fileEl.files[0];
-  const caption = document.getElementById("photoCaptionInput").value.trim() || file.name.replace(/\.[^.]+$/, "");
-  const ext = (file.name.split(".").pop() || "jpg").toLowerCase();
-  const mimeType = file.type || "image/jpeg";
-  const bytes = await file.arrayBuffer();
-  const previewUrl = URL.createObjectURL(file);
-  const photoId = `ph_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const draftKey = getDraftKey(activeJobId, assessment);
-  const targetScopes = [activeMediaScope || "see"];
-
-  const photoObj = {
-    id: photoId,
-    caption,
-    ext,
-    mimeType,
-    bytes,
-    synced: false,
-    report_scopes: targetScopes,
-    previewUrl,
-  };
-  localPhotos.push(photoObj);
-  setPhotoScopes(photoObj, targetScopes);
-  await saveOfflinePhoto({
-    id: photoId,
-    draftKey,
-    caption,
-    ext,
-    mimeType,
-    bytes,
-    synced: false,
-    report_scopes: targetScopes,
-  }).catch(() => {});
-  renderLocalPhotos();
-  updateSidebarProgress();
-  document.getElementById("photoCaptionInput").value = "";
-  fileEl.value = "";
-
-  // Also persist to Cloudflare R2 if online & job can be saved
-  if (navigator.onLine) {
-    try {
-      if (!activeJobId) await saveActiveJobToD1();
-      if (activeJobId) {
-        const fd = new FormData();
-        fd.append("file", file);
-        fd.append("kind", "photo");
-        fd.append("caption", caption);
-        const resp = await fetch(`/consulting/api/jobs/${activeJobId}/files`, { method: "POST", body: fd });
-        if (resp.ok) {
-          photoObj.synced = true;
-          await markOfflinePhotoSynced(photoId, getDraftKey(activeJobId, assessment)).catch(() => {});
-          loadJobFiles(activeJobId);
-        }
-      }
-    } catch (_) {
-      // Photo remains safely persisted in IndexedDB for offline .docx embedding & auto-sync when online
-    }
-  }
-  updateNetBadge();
-});
-
-async function loadJobFiles(jobId) {
-  if (!jobId) return;
-  const r = await fetch(`/consulting/api/jobs/${jobId}`);
-  if (!r.ok) return;
-  const data = await r.json();
-  const files = data.files || [];
-  r2JobFiles = files;
-  document.getElementById("r2FilesList").innerHTML = files.length
-    ? `<strong>Stored in Cloudflare R2 (${files.length}):</strong> ` +
-      files.map((f) => `<a href="/consulting/api/files/${f.r2_key}" target="_blank" class="badge badge-info" style="margin:2px;">${f.kind}: ${f.filename}</a>`).join("")
-    : "No files uploaded to R2 for this job yet.";
-}
 
 // ============================================================================
 // D1 DASHBOARD & JOB PERSISTENCE
@@ -5224,21 +4704,20 @@ function renderFilteredJobsTable() {
     return;
   }
 
-  const escAttr = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   const statuses = ["precheck", "field", "drafted", "qa", "lodged", "approved"];
   jBox.innerHTML = `<table class="data-table"><thead><tr><th>Ref</th><th>Client &amp; Lot</th><th>Status</th><th>Actions</th></tr></thead><tbody>` +
     filtered.map((j) => `<tr>
-      <td><strong>${escAttr(j.project_ref)}</strong></td>
-      <td>${escAttr(j.applicant_name)}<br/><span style="font-size:0.78rem; color:var(--muted);">Lot ${escAttr(j.lot_number)} ${escAttr(j.plan_label)}</span></td>
+      <td><strong>${escHtml(j.project_ref)}</strong></td>
+      <td>${escHtml(j.applicant_name)}<br/><span style="font-size:0.78rem; color:var(--muted);">Lot ${escHtml(j.lot_number)} ${escHtml(j.plan_label)}</span></td>
       <td>
-        <select class="status-select" data-job-status="${escAttr(j.id)}" data-status="${escAttr(j.status)}" aria-label="Job status">
+        <select class="status-select" data-job-status="${escHtml(j.id)}" data-status="${escHtml(j.status)}" aria-label="Job status">
           ${statuses.map((st) => `<option value="${st}" ${st === j.status ? "selected" : ""}>${st}</option>`).join("")}
         </select>
       </td>
       <td>
         <div style="display:flex; gap:6px; flex-wrap:nowrap;">
-          <button class="btn btn-outline btn-sm" data-open-job="${escAttr(j.id)}">Open</button>
-          <button class="btn btn-danger-outline btn-sm" data-del-job="${escAttr(j.id)}" data-del-ref="${escAttr(j.project_ref)}" data-del-name="${escAttr(j.applicant_name)}" title="Permanently delete job, D1 records, and all R2 files">Delete</button>
+          <button class="btn btn-outline btn-sm" data-open-job="${escHtml(j.id)}">Open</button>
+          <button class="btn btn-danger-outline btn-sm" data-del-job="${escHtml(j.id)}" data-del-ref="${escHtml(j.project_ref)}" data-del-name="${escHtml(j.applicant_name)}" title="Permanently delete job, D1 records, and all R2 files">Delete</button>
         </div>
       </td>
     </tr>`).join("") + `</tbody></table>`;
@@ -5305,10 +4784,10 @@ async function refreshDashboard() {
     } else {
       eBox.innerHTML = `<table class="data-table"><thead><tr><th>Client</th><th>Lot/DP</th><th>Status</th><th></th></tr></thead><tbody>` +
         enqData.enquiries.map((e) => `<tr>
-          <td><strong>${e.full_name}</strong><br/><span style="font-size:0.78rem; color:var(--muted);">${e.email}</span></td>
-          <td>${e.lot_number ? `Lot ${e.lot_number} ${e.plan_label}` : e.site_address || "—"}</td>
-          <td><span class="badge ${e.status === "converted" ? "badge-pass" : "badge-warn"}">${e.status}</span></td>
-          <td>${e.status !== "converted" ? `<button class="btn btn-accent btn-sm" data-conv-enq="${e.id}">Convert &rarr; Job</button>` : ""}</td>
+          <td><strong>${escHtml(e.full_name)}</strong><br/><span style="font-size:0.78rem; color:var(--muted);">${escHtml(e.email)}</span></td>
+          <td>${e.lot_number ? `Lot ${escHtml(e.lot_number)} ${escHtml(e.plan_label)}` : escHtml(e.site_address || "—")}</td>
+          <td><span class="badge ${e.status === "converted" ? "badge-pass" : "badge-warn"}">${escHtml(e.status)}</span></td>
+          <td>${e.status !== "converted" ? `<button class="btn btn-accent btn-sm" data-conv-enq="${escHtml(e.id)}">Convert &rarr; Job</button>` : ""}</td>
         </tr>`).join("") + `</tbody></table>`;
       eBox.querySelectorAll("[data-conv-enq]").forEach((b) =>
         b.addEventListener("click", async () => {
@@ -5325,15 +4804,14 @@ async function refreshDashboard() {
     const offlineDrafts = await listOfflineDrafts().catch(() => []);
     const jBox = document.getElementById("jobsList");
     if (offlineDrafts.length) {
-      const escAttr = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
       jBox.innerHTML =
         `<p style="color:var(--warn-fg); font-weight:600; margin-top:0;">Offline Mode — Showing ${offlineDrafts.length} local IndexedDB draft(s):</p>` +
         `<table class="data-table"><thead><tr><th>Ref</th><th>Client &amp; Lot</th><th>Saved</th><th></th></tr></thead><tbody>` +
         offlineDrafts.map((d) => `<tr>
-          <td><strong>${escAttr(d.projectRef)}</strong></td>
-          <td>${escAttr(d.applicantName)}<br/><span style="font-size:0.78rem; color:var(--muted);">Lot ${escAttr(d.lotNumber)} ${escAttr(d.planLabel)}</span></td>
-          <td style="font-size:0.76rem; color:var(--muted);">${escAttr(String(d.updatedAt || "").slice(0, 16).replace("T", " "))}</td>
-          <td><button class="btn btn-outline btn-sm" data-open-idb="${escAttr(d.draftKey)}">Open</button></td>
+          <td><strong>${escHtml(d.projectRef)}</strong></td>
+          <td>${escHtml(d.applicantName)}<br/><span style="font-size:0.78rem; color:var(--muted);">Lot ${escHtml(d.lotNumber)} ${escHtml(d.planLabel)}</span></td>
+          <td style="font-size:0.76rem; color:var(--muted);">${escHtml(String(d.updatedAt || "").slice(0, 16).replace("T", " "))}</td>
+          <td><button class="btn btn-outline btn-sm" data-open-idb="${escHtml(d.draftKey)}">Open</button></td>
         </tr>`).join("") + `</tbody></table>`;
       jBox.querySelectorAll("[data-open-idb]").forEach((b) => {
         b.addEventListener("click", async () => {
@@ -5405,8 +4883,8 @@ async function deleteJobFromD1(jobId, projectRef, applicantName, btnEl) {
       assessment = createBlankAssessment();
       renderLocalPhotos();
       renderVaultFilesChips();
-      const filesBox = document.getElementById("jobFilesList");
-      if (filesBox) filesBox.innerHTML = `<span style="color:var(--muted);">No files uploaded yet.</span>`;
+      const r2Box = document.getElementById("r2FilesList");
+      if (r2Box) r2Box.innerHTML = `<span style="color:var(--muted);">No files uploaded yet.</span>`;
       hydrateFormFromState();
       if (wbMap) renderSpatialOnMap();
     }
@@ -5669,55 +5147,6 @@ document.getElementById("btnConfirmNewJob")?.addEventListener("click", async () 
 // ============================================================================
 // BROWSER PYODIDE EXPORT (.DOCX + .DXF + AUDIT JSON + R2 ARCHIVE)
 // ============================================================================
-async function rasterizeSvgToPngArrayBuffer(svgString, label = "SVG") {
-  return new Promise((resolve) => {
-    const vb = svgString.match(/viewBox="0 0 (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)"/);
-    const vw = vb ? Math.round(Number(vb[1])) : 740;
-    const vh = vb ? Math.round(Number(vb[2])) : 560;
-    // Ensure explicit pixel width/height attributes on root <svg> so headless/Image rasterizers never render 0x0
-    let normalizedSvg = svgString.replace(/<svg\b([^>]*)>/, (m, attrs) => {
-      const cleaned = attrs
-        .replace(/\swidth="[^"]*"/g, "")
-        .replace(/\sheight="[^"]*"/g, "");
-      return `<svg${cleaned} width="${vw}" height="${vh}">`;
-    });
-
-    const img = new Image();
-    const blob = new Blob([normalizedSvg], { type: "image/svg+xml;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    img.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = vw * 2;
-      canvas.height = vh * 2;
-      const ctx = canvas.getContext("2d");
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      URL.revokeObjectURL(url);
-      canvas.toBlob(async (pngBlob) => {
-        resolve(pngBlob ? await pngBlob.arrayBuffer() : null);
-      }, "image/png");
-    };
-    img.onerror = (e) => {
-      console.error(`[rasterizeSvgToPngArrayBuffer] Failed to rasterize ${label}:`, e);
-      URL.revokeObjectURL(url);
-      resolve(null);
-    };
-    img.src = url;
-  });
-}
-
-function downloadBlob(blob, filename) {
-  const u = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = u;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(u), 2000);
-}
-
 document.getElementById("btnCompilePackage").addEventListener("click", async () => {
   syncStateFromForm();
   const btn = document.getElementById("btnCompilePackage");
@@ -6397,229 +5826,22 @@ document.getElementById("btnAiClearNarratives")?.addEventListener("click", () =>
 });
 
 // ============================================================================
-// PARAMETRIC UNIFIED SITE SCHEDULE & CROSS-REPORT MAP SYNC (SEE / OSSM / ALL)
+// PARAMETRIC UNIFIED SITE SCHEDULE & CROSS-REPORT MAP SYNC (via building-schedule.js)
 // ============================================================================
-function renderBuildingScheduleCardHtml(metrics, contextMode = "see") {
-  const bldgs = metrics.buildings || [];
-  const ri = metrics.road_info || {};
-  const roadBadge = ri.hasRoad
-    ? `<span class="badge badge-pass">🛣 Public Road: ${escHtml(ri.roadName || "Drawn Frontage")}${ri.surface ? ` (${escHtml(ri.surface)})` : ""} · ${ri.roadClass === "regional_rms" ? "Regional 28m" : "Local 15m"}</span>`
-    : `<span class="badge badge-warn" title="Fetch Live NSW GIS or draw a Public Road polyline on the Base Map to classify Front vs Side/Rear boundaries">○ No Public Road detected — draw Public Road on Base Map for Front/Rear setbacks</span>`;
-
-  if (!bldgs.length) {
-    return `
-      <div class="card" style="border-left:4px solid var(--forest-700);">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-          <div>
-            <strong style="font-size:0.9rem; color:var(--heading);">📐 Unified Site Building Schedule (0 Buildings Placed)</strong>
-            <div style="font-size:0.78rem; color:var(--muted); margin-top:2px;">Drop building pins (Dwelling, Cabins, Food Shed, Farm Shed) on the <strong>Shared Site Base Map</strong> and click each building to set Proposed / Change of Use / Existing, bedrooms, height &amp; materials — SEE, OSSM &amp; SECP will auto-calculate setbacks, DA GFA, parking, traffic &amp; hydraulic loads.</div>
-          </div>
-          ${roadBadge}
-        </div>
-      </div>
-    `;
-  }
-
-  const rfsBadge = metrics.rfs_70m_all_covered === true
-    ? `<span class="badge badge-pass">✓ RFS 70m Hose Reach OK</span>`
-    : metrics.rfs_70m_all_covered === false
-      ? `<span class="badge badge-warn" title="Outside 70m of nearest RFS water tank: ${escHtml(metrics.rfs_70m_failures.join(', '))}">⚠ RFS >70m: ${escHtml(metrics.rfs_70m_failures.join(", "))}</span>`
-      : "";
-  const creekBadge = metrics.works_within_40m_waterfront
-    ? `<span class="badge badge-warn">⚠ Works ${metrics.nearest_waterway_to_works_m}m from Creek (&lt;40m WMA s.91)</span>`
-    : metrics.nearest_waterway_to_works_m != null
-      ? `<span class="badge badge-pass">✓ Creek ${metrics.nearest_waterway_to_works_m}m (&gt;40m)</span>`
-      : "";
-
-  const rowsHtml = bldgs
-    .map((b) => {
-      const stCls = b.da_status === "proposed" ? "badge-pass" : b.da_status === "change_of_use" ? "badge-warn" : "badge-info";
-      const stLbl = DA_STATUS_LABELS[b.da_status] || b.da_status;
-      const couTxt = b.da_status === "change_of_use" ? (b.change_of_use_custom || CHANGE_OF_USE_LABELS[b.change_of_use_type] || "") : "";
-      const sbParts = [
-        b.front_setback_m != null ? `F:${b.front_setback_m}m` : null,
-        b.side_setback_m != null ? `S:${b.side_setback_m}m` : null,
-        b.rear_setback_m != null ? `R:${b.rear_setback_m}m` : null,
-      ].filter(Boolean).join(" · ") || "—";
-      return `
-        <tr style="${b.in_da ? "" : "opacity:0.65;"}">
-          <td>
-            <strong style="color:var(--heading);">${escHtml(b.label)}</strong>
-            ${couTxt ? `<div style="font-size:0.69rem; color:var(--warn-fg);">${escHtml(couTxt)}</div>` : ""}
-            ${b.materials_colours ? `<div style="font-size:0.69rem; color:var(--muted);">${escHtml(b.materials_colours)}</div>` : ""}
-          </td>
-          <td style="white-space:nowrap;"><span class="badge ${stCls}" style="font-size:0.67rem;">${escHtml(stLbl)}</span></td>
-          <td style="text-align:center;">${b.bedrooms > 0 ? `${b.bedrooms} BR` : "—"}</td>
-          <td style="white-space:nowrap;">${b.length_m}×${b.width_m} m${b.storeys > 1 ? ` (${b.storeys}st)` : ""}</td>
-          <td style="white-space:nowrap; font-weight:700;">${b.gfa_m2} m²${b.in_da ? "" : " <span style='font-weight:400; font-size:0.68rem;'>(excl)</span>"}</td>
-          <td style="white-space:nowrap;">${b.building_height_m} m</td>
-          <td style="white-space:nowrap; font-size:0.74rem;">${sbParts}</td>
-          <td><button type="button" class="btn btn-outline btn-sm" data-edit-bldg-pin="${b.pinIdx}" style="padding:1px 7px; font-size:0.7rem;">✎ Edit</button></td>
-        </tr>
-      `;
-    })
-    .join("");
-
-  return `
-    <div class="card" style="border-left:4px solid var(--forest-700);">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-        <div>
-          <strong style="font-size:0.94rem; color:var(--heading);">📐 Live Site Building &amp; Setback Schedule (From Unified Base Map · ${bldgs.length} Building${bldgs.length === 1 ? "" : "s"})</strong>
-          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
-            ${roadBadge}
-            ${rfsBadge}
-            ${creekBadge}
-            ${metrics.driveway_length_m > 0 ? `<span class="badge badge-info">Driveway: ${metrics.driveway_length_m} m (${metrics.driveway_width_m} m wide)</span>` : ""}
-          </div>
-        </div>
-        ${contextMode === "base" ? `<button type="button" class="btn btn-accent btn-sm" data-quick-sync-see>↻ Push to SEE Step 1</button>` : ""}
-      </div>
-
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(128px, 1fr)); gap:7px; margin-bottom:10px;">
-        <div class="kpi" style="padding:7px 10px;"><div class="kpi-label">DA GFA (Excl. Existing)</div><div style="font-weight:800; font-size:0.98rem;">${metrics.total_da_gfa_m2} m²</div><div style="font-size:0.67rem; color:var(--muted);">${metrics.existing_excluded_gfa_m2 > 0 ? `Excl. ${metrics.existing_excluded_gfa_m2} m² existing` : "All placed in DA"}</div></div>
-        <div class="kpi" style="padding:7px 10px;"><div class="kpi-label">Max Height / Storeys</div><div style="font-weight:800; font-size:0.98rem;">${metrics.max_height_m ?? "—"} m</div><div style="font-size:0.67rem; color:var(--muted);">${metrics.max_storeys ?? 1} storey max</div></div>
-        <div class="kpi" style="padding:7px 10px;"><div class="kpi-label">Min Setbacks (F/S/R)</div><div style="font-weight:800; font-size:0.88rem;">${metrics.min_front_setback_m ?? "—"} / ${metrics.min_side_setback_m ?? "—"} / ${metrics.min_rear_setback_m ?? "—"} m</div><div style="font-size:0.67rem; color:var(--muted);">DA buildings to lot edges</div></div>
-        <div class="kpi" style="padding:7px 10px;"><div class="kpi-label">Req. Parking (Ch. 7)</div><div style="font-weight:800; font-size:0.98rem;">${metrics.required_parking_spaces} spaces</div><div style="font-size:0.67rem; color:var(--muted);">~${metrics.est_vehicle_movements_per_day} veh/day (TfNSW)</div></div>
-        <div class="kpi" style="padding:7px 10px;"><div class="kpi-label">Est. Disturbed Area</div><div style="font-weight:800; font-size:0.98rem;">${metrics.estimated_disturbed_m2 ?? "—"} m²</div><div style="font-size:0.67rem; color:var(--muted);">Proposed works + driveway</div></div>
-      </div>
-
-      <div class="table-scroll">
-        <table class="data-table" style="font-size:0.77rem;">
-          <thead><tr><th>Building &amp; Materials</th><th>DA Status</th><th>Beds</th><th>Footprint</th><th>GFA</th><th>Height</th><th>Setbacks (F · S · R)</th><th></th></tr></thead>
-          <tbody>${rowsHtml}</tbody>
-        </table>
-      </div>
-    </div>
-  `;
-}
-
-function renderSiteBuildingSchedules() {
-  if (!assessment) return;
-  const metrics = computeUnifiedSiteMetrics(assessment, spatial);
-  const targets = [
-    { id: "baseBuildingScheduleBox", mode: "base" },
-    { id: "seeBuildingScheduleBox", mode: "see" },
-  ];
-  for (const t of targets) {
-    const el = document.getElementById(t.id);
-    if (!el) continue;
-    el.innerHTML = renderBuildingScheduleCardHtml(metrics, t.mode);
-    el.querySelectorAll("[data-edit-bldg-pin]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const idx = Number(btn.dataset.editBldgPin);
-        const p = assessment?.field_pins?.[idx];
-        const ll = p ? getPinLatLng(p) : null;
-        if (t.mode !== "base") switchTab("panel-setup-base");
-        setTimeout(() => {
-          if (ll && wbMap) {
-            wbMap.invalidateSize();
-            wbMap.setView(ll, Math.max(wbMap.getZoom(), 18), { animate: true });
-          }
-          // Open popup on that pin via its card click handler
-          document.querySelector(`[data-edit-pin="${idx}"]`)?.click();
-        }, t.mode !== "base" ? 140 : 20);
-      });
-    });
-    el.querySelector("[data-quick-sync-see]")?.addEventListener("click", () => {
-      applySiteMetricsToSeeForm(true);
-      switchTab("panel-see-plan");
-    });
-  }
-}
-
-function applySiteMetricsToSeeForm(forceOverwrite = false) {
-  if (!assessment) return;
-  const metrics = computeUnifiedSiteMetrics(assessment, spatial);
-  if (!metrics.da_buildings.length) {
-    if (forceOverwrite) showToast("Place at least one Proposed or Change-of-Use building on the Shared Site Base Map first.", "warn", 3000);
-    return;
-  }
-  if (!forceOverwrite && assessment.see_map_synced_once) return;
-
-  const setEl = (id, val) => {
-    const el = document.getElementById(id);
-    if (el && val != null && val !== "") el.value = val;
-  };
-
-  setEl("seeGfa", Math.round(metrics.total_da_gfa_m2));
-  if (metrics.max_height_m != null) setEl("seeHeight", metrics.max_height_m);
-  if (metrics.max_storeys != null) setEl("seeStoreys", metrics.max_storeys);
-  if (metrics.min_front_setback_m != null) setEl("seeSetbackFront", metrics.min_front_setback_m);
-  if (metrics.min_side_setback_m != null) setEl("seeSetbackSide", metrics.min_side_setback_m);
-  if (metrics.min_rear_setback_m != null) setEl("seeSetbackRear", metrics.min_rear_setback_m);
-  if (metrics.road_info?.roadClass) setEl("seeRoadClass", metrics.road_info.roadClass);
-  if (metrics.required_parking_spaces > 0) setEl("seeParking", metrics.required_parking_spaces);
-  if (metrics.est_vehicle_movements_per_day > 0) setEl("seeTraffic", metrics.est_vehicle_movements_per_day);
-  if (metrics.estimated_disturbed_m2 != null) setEl("seeDisturbed", metrics.estimated_disturbed_m2);
-  if (metrics.materials_summary) setEl("seeMaterials", metrics.materials_summary);
-  if (metrics.existing_structures_summary) setEl("seeExisting", metrics.existing_structures_summary);
-  if (metrics.max_cabin_guests > 0) {
-    setEl("seeStaffGuests", `Max ${metrics.max_cabin_guests} overnight guests across ${metrics.da_buildings.filter((b) => b.feature_type === "tourist_cabin").length} farm-stay cabin(s)`);
-  }
-  const wfChk = document.getElementById("seeWaterfront40");
-  if (wfChk && metrics.works_within_40m_waterfront) wfChk.checked = true;
-
-  if (metrics.inferred_dev_types.length) {
-    const infSet = new Set(metrics.inferred_dev_types);
-    document.querySelectorAll(".see-devtype-chk").forEach((chk) => {
-      if (forceOverwrite) chk.checked = infSet.has(chk.value);
-      else if (infSet.has(chk.value)) chk.checked = true;
-    });
-    syncSeeDevTypePriorityFromCheckboxes();
-  }
-  if (metrics.inferred_custom_dev_types) {
-    setEl("seeCustomDevTypes", metrics.inferred_custom_dev_types);
-  }
-
-  assessment.see_map_synced_once = true;
-  syncStateFromForm();
-  if (forceOverwrite) {
-    showToast(
-      `Synced SEE from Base Map: ${metrics.total_da_gfa_m2} m² DA GFA, ${metrics.max_height_m} m max height, ${metrics.required_parking_spaces} parking spaces, ~${metrics.est_vehicle_movements_per_day} veh/day.`,
-      "pass",
-      3600,
-    );
-  }
-}
-
-function applySiteMetricsToOssmForm() {
-  if (!assessment) return;
-  const metrics = computeUnifiedSiteMetrics(assessment, spatial);
-  if (!metrics.ossm_sources_preview.length) {
-    showToast("Place habitable buildings (Dwelling, Cabins, Food Shed) on the Shared Site Base Map first.", "warn", 3000);
-    return;
-  }
-  assessment.wastewater_sources = metrics.ossm_sources_preview.map((s) => ({ ...s }));
-  assessment.grease_arrestor_required = Boolean(metrics.ossm_grease_required);
-  const gChk = document.getElementById("mGreaseReq");
-  if (gChk) gChk.checked = assessment.grease_arrestor_required;
-
-  const types = new Set(metrics.ossm_sources_preview.map((s) => s.source_type));
-  const catSel = document.getElementById("mDevCategory");
-  if (catSel) {
-    if (types.size > 1 && types.has("food_processing_commercial")) catSel.value = "mixed_farm_development";
-    else if (types.has("agritourism_cabin")) catSel.value = "agritourism_cabins";
-    else if (types.has("food_processing_commercial")) catSel.value = "food_processing_commercial";
-    else if (types.has("secondary_dwelling") || metrics.ossm_sources_preview.filter((s) => s.source_type === "dwelling").length >= 2) catSel.value = "dual_occupancy";
-    else catSel.value = "single_dwelling";
-  }
-
-  // Also apply MGA56 wastewater pin setbacks if ETA/Septic pins are placed
-  const pinSetbacks = computePinSetbacksMeters(assessment.field_pins || [], spatial);
-  if (pinSetbacks?.boundary_m != null) document.getElementById("fDistBound").value = pinSetbacks.boundary_m;
-  if (pinSetbacks?.watercourse_m != null) document.getElementById("fDistWater").value = pinSetbacks.watercourse_m;
-
-  renderSourcesEditor();
-  syncStateFromForm();
-  showToast(
-    `Synced ${metrics.ossm_sources_preview.length} wastewater source(s) from Base Map${metrics.ossm_grease_required ? " (+ Grease Arrestor ON)" : ""} — OSmodel recalculated.`,
-    "pass",
-    3400,
-  );
-}
-
-document.getElementById("btnSyncSeeFromMap")?.addEventListener("click", () => applySiteMetricsToSeeForm(true));
-document.getElementById("btnSyncOssmFromMap")?.addEventListener("click", applySiteMetricsToOssmForm);
+const {
+  renderSiteBuildingSchedules,
+  applySiteMetricsToSeeForm,
+  applySiteMetricsToOssmForm,
+} = createBuildingScheduleController({
+  getAssessment: () => assessment,
+  getSpatial: () => spatial,
+  getWbMap: () => wbMap,
+  getPinLatLng: (p) => getPinLatLng(p),
+  switchTab: (panelId) => switchTab(panelId),
+  syncSeeDevTypePriorityFromCheckboxes: () => syncSeeDevTypePriorityFromCheckboxes(),
+  renderSourcesEditor: () => renderSourcesEditor(),
+  syncStateFromForm: () => syncStateFromForm(),
+});
 
 // ============================================================================
 // STATEMENT OF ENVIRONMENTAL EFFECTS (SEE) BUILDER — LISMORE LEP 2012 & DCP
