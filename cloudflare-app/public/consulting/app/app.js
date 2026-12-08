@@ -110,6 +110,7 @@ let wbParcelBounds = null;
 let activeBasemap = localStorage.getItem("ftf_basemap") || "satellite";
 let activeMapReportFilter = "all";
 let drawMode = null; // { kind: "polyline"|"polygon"|"dimension", subtype: string, points: [lat, lng][] }
+let editingDrawingId = null;
 let measureModeActive = false;
 let measurePoints = [];
 let boundaryEditMode = false;
@@ -1713,10 +1714,15 @@ function updatePinModeUi() {
   const val = sel?.value || "";
 
   if (mapEl) {
+    const isPlacing = Boolean(val) || Boolean(drawMode) || measureModeActive || locatePropertyMode;
     mapEl.classList.toggle("pin-mode", (Boolean(val) || Boolean(drawMode)) && !measureModeActive && !boundaryEditMode);
     mapEl.classList.toggle("measure-mode", measureModeActive);
+    mapEl.classList.toggle("draw-passthrough", isPlacing && !boundaryEditMode);
   }
   if (banner) banner.classList.toggle("active", Boolean(val) || Boolean(drawMode) || measureModeActive || boundaryEditMode);
+  if (wbMap) {
+    requestAnimationFrame(() => wbMap?.invalidateSize({ animate: false, pan: false }));
+  }
   if (clrBtn) clrBtn.style.display = measureModeActive ? "inline-flex" : "none";
   if (bTools) bTools.style.display = boundaryEditMode ? "inline-flex" : "none";
   if (dTools) dTools.style.display = drawMode && drawMode.kind !== "dimension" ? "inline-flex" : "none";
@@ -2208,10 +2214,30 @@ function initWbMap() {
 
   L.control.scale({ metric: true, imperial: false, position: "bottomleft" }).addTo(wbMap);
 
+  // Keep Leaflet's projection synced whenever banners open/close or map expands/resizes
+  const mapDom = wbMap.getContainer();
+  if (typeof ResizeObserver !== "undefined" && mapDom) {
+    const ro = new ResizeObserver(() => {
+      wbMap?.invalidateSize({ animate: false, pan: false });
+    });
+    ro.observe(mapDom);
+  }
+
+  // Exact pixel-to-LatLng projection directly from live container bounds (eliminates banner/scroll shift drift!)
+  const getExactClickLatLng = (ev) => {
+    const oe = ev?.originalEvent;
+    if (oe && typeof oe.clientX === "number" && typeof oe.clientY === "number" && mapDom) {
+      const rect = mapDom.getBoundingClientRect();
+      const pt = L.point(oe.clientX - rect.left, oe.clientY - rect.top);
+      return wbMap.containerPointToLatLng(pt);
+    }
+    return ev.latlng;
+  };
+
   wbMap.on("mousemove", (ev) => {
     const el = document.getElementById("mapCursorCoords");
     if (!el) return;
-    const { lat, lng } = ev.latlng;
+    const { lat, lng } = getExactClickLatLng(ev);
     const [e, n] = wgs84ToMga56(lng, lat);
     el.textContent = `GDA2020 MGA56: E ${Math.round(e)}  N ${Math.round(n)}  |  WGS84: ${lat.toFixed(5)}, ${lng.toFixed(5)}  (Z${wbMap.getZoom()})`;
   });
@@ -2222,19 +2248,20 @@ function initWbMap() {
 
   wbMap.on("click", (ev) => {
     if (boundaryEditMode) return;
+    const exactLl = getExactClickLatLng(ev);
     if (locatePropertyMode) {
-      const { lat, lng } = ev.latlng;
+      const { lat, lng } = exactLl;
       setLocatePropertyMode(false);
       placeDraggablePropertyPin(lat, lng, { reverseGeocode: true, panToPin: false });
       return;
     }
     if (measureModeActive) {
-      measurePoints.push(ev.latlng);
+      measurePoints.push(exactLl);
       renderMeasureOverlay();
       return;
     }
     if (drawMode) {
-      drawMode.points.push([Number(ev.latlng.lat.toFixed(6)), Number(ev.latlng.lng.toFixed(6))]);
+      drawMode.points.push([Number(exactLl.lat.toFixed(6)), Number(exactLl.lng.toFixed(6))]);
       if (drawMode.kind === "dimension" && drawMode.points.length >= 2) {
         finishCurrentDrawing();
       } else {
@@ -2244,8 +2271,14 @@ function initWbMap() {
       return;
     }
     const ptype = document.getElementById("pinTypeSelect")?.value;
-    if (!ptype) return;
-    const { lat, lng } = ev.latlng;
+    if (!ptype) {
+      if (editingDrawingId) {
+        editingDrawingId = null;
+        renderDrawingsOnMap();
+      }
+      return;
+    }
+    const { lat, lng } = exactLl;
     const dropped = dropPinAtLatLng(ptype, lat, lng);
     showToast(`Pinned ${dropped.label} (MGA56 E${Math.round(dropped.easting)} N${Math.round(dropped.northing)})`, "info", 2200);
   });
@@ -2544,10 +2577,10 @@ function buildLayerCheckboxesHtml(selectedLayers, cls = "pp-layer-chk") {
     ["kpom", "KPoM"],
   ];
   return `
-    <div style="margin-top:6px; padding:5px 6px; border-radius:6px; background:#f8fafc; border:1px solid #cbd5e1;">
-      <div style="font-size:0.68rem; font-weight:700; color:#475569; margin-bottom:3px;">Show on Report Plans:</div>
-      <div style="display:flex; flex-wrap:wrap; gap:6px; font-size:0.7rem; color:#0f172a;">
-        ${opts.map(([k, lbl]) => `<label style="display:inline-flex; align-items:center; gap:2px; margin:0; font-weight:600;"><input type="checkbox" class="${cls}" value="${k}" ${active.has(k) ? "checked" : ""} style="width:auto; margin:0;" />${lbl}</label>`).join("")}
+    <div class="ftf-popup-subbox">
+      <div class="ftf-popup-subbox-title"><span>Show on Report Plans:</span></div>
+      <div class="ftf-popup-layers-grid">
+        ${opts.map(([k, lbl]) => `<label><input type="checkbox" class="${cls}" value="${k}" ${active.has(k) ? "checked" : ""} />${lbl}</label>`).join("")}
       </div>
     </div>
   `;
@@ -2573,29 +2606,29 @@ function buildPinEditorPopupHtml(pin, idx) {
       <label>Feature Type</label>
       <select class="pp-type">${typeOpts}</select>
       ${isRotatable ? `
-        <div style="margin-top:6px; padding:6px; border-radius:6px; background:#f1f5f9; border:1px solid #cbd5e1;">
-          <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.74rem; font-weight:700; color:#0f172a;">
+        <div class="ftf-popup-subbox">
+          <div class="ftf-popup-subbox-title">
             <span>${isBuilding ? "Building Orientation" : "Rotation along Contour"}</span>
             <span class="pp-rot-val">${rotVal}°</span>
           </div>
-          <input type="range" class="pp-rot" min="0" max="359" step="1" value="${rotVal}" style="width:100%; margin:4px 0;" />
+          <input type="range" class="pp-rot" min="0" max="359" step="1" value="${rotVal}" />
           <div style="display:flex; gap:4px; margin-top:3px;">
             <button type="button" class="btn btn-outline btn-sm pp-snap-contour" style="flex:1; padding:2px 6px; font-size:0.7rem;" title="Align parallel to nearest NSW elevation contour">🧭 Snap to Contour</button>
             <button type="button" class="btn btn-outline btn-sm pp-flip-180" style="padding:2px 6px; font-size:0.7rem;" title="Flip 180°">⇄ Flip 180°</button>
           </div>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-top:5px;">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:5px;">
             <div>
               <label style="font-size:0.68rem;">${pin.feature_type === "rfs_turning_circle" || pin.feature_type === "rfs_water_tank" ? "Diameter (m)" : "Length (m)"}</label>
-              <input type="number" class="pp-len" step="0.1" min="0.5" placeholder="${fp ? fp.lM.toFixed(1) : "Auto"}" value="${pin.length_m ? Number(pin.length_m) : ""}" style="width:100%; padding:2px 4px; font-size:0.74rem;" />
+              <input type="number" class="pp-len" step="0.1" min="0.5" placeholder="${fp ? fp.lM.toFixed(1) : "Auto"}" value="${pin.length_m ? Number(pin.length_m) : ""}" />
             </div>
             <div>
               <label style="font-size:0.68rem;">Width (m)</label>
-              <input type="number" class="pp-wid" step="0.1" min="0.5" placeholder="${fp ? fp.wM.toFixed(1) : "Auto"}" value="${pin.width_m ? Number(pin.width_m) : ""}" style="width:100%; padding:2px 4px; font-size:0.74rem;" />
+              <input type="number" class="pp-wid" step="0.1" min="0.5" placeholder="${fp ? fp.wM.toFixed(1) : "Auto"}" value="${pin.width_m ? Number(pin.width_m) : ""}" />
             </div>
           </div>
         </div>` : ""}
       ${buildLayerCheckboxesHtml(effLayers, "pp-layer-chk")}
-      <div style="margin-top:6px; font-size:0.7rem; color:#64748b; font-family:monospace;">
+      <div class="ftf-popup-meta">
         MGA56: E ${Math.round(pin.easting_mga56 || 0)} · N ${Math.round(pin.northing_mga56 || 0)}<br/>
         Lat/Lng: ${Number(pin.latitude || 0).toFixed(5)}, ${Number(pin.longitude || 0).toFixed(5)}
       </div>
@@ -3001,13 +3034,25 @@ function buildDrawingEditorPopupHtml(drw, idx) {
         <input type="number" class="dp-width" step="0.5" min="2" max="15" value="${Number(drw.width_m || 4.0)}" />
       ` : ""}
       ${buildLayerCheckboxesHtml(effLayers, "dp-layer-chk")}
-      <div style="margin-top:5px; font-size:0.72rem; color:#475569; font-family:monospace;">${metricText} · ${drw.coords?.length || 0} vertices</div>
-      <div style="display:flex; gap:6px; margin-top:8px;">
+      <div class="ftf-popup-meta">${metricText} · ${drw.coords?.length || 0} vertices</div>
+      <div style="display:flex; gap:5px; margin-top:8px; flex-wrap:wrap;">
         <button type="button" class="btn btn-primary btn-sm dp-save" style="flex:1;">Apply</button>
+        ${drw.kind !== "dimension" ? `<button type="button" class="btn btn-outline btn-sm dp-edit-pts" title="Show draggable corner handles to move/add/delete vertices">${editingDrawingId === drw.id ? "✓ Done Pts" : "✎ Move Pts"}</button>` : ""}
         <button type="button" class="btn btn-danger-outline btn-sm dp-del">Delete</button>
       </div>
     </div>
   `;
+}
+
+function updateDimensionLabelMetres(drw, newLenM) {
+  drw.length_m = newLenM;
+  const formatted = `${newLenM.toFixed(1)} m`;
+  const cur = String(drw.label || "").trim();
+  if (!cur || /^\d+(?:\.\d+)?\s*m$/i.test(cur)) {
+    drw.label = formatted;
+  } else if (/\d+(?:\.\d+)?\s*m\b/i.test(cur)) {
+    drw.label = cur.replace(/\d+(?:\.\d+)?\s*m\b/i, formatted);
+  }
 }
 
 function renderDrawingsOnMap() {
@@ -3072,6 +3117,42 @@ function renderDrawingsOnMap() {
         `<span style="color:#fef08a;">↔ ${escHtml(drw.label || `${Number(drw.length_m || 0).toFixed(1)} m`)}</span>`,
         "#facc15",
       );
+
+      // Always-draggable Start & End endpoint handles on pinned distance lines!
+      [0, pts.length - 1].forEach((ptIdx) => {
+        const endHandle = L.marker(pts[ptIdx], {
+          draggable: true,
+          zIndexOffset: 650,
+          icon: L.divIcon({
+            className: "leaflet-custom-pin",
+            html: `<div title="Drag to reposition ${ptIdx === 0 ? "start" : "end"} point of distance line" style="width:14px;height:14px;border-radius:50%;background:#facc15;border:2.5px solid #0f172a;cursor:grab;box-shadow:0 1px 5px rgba(0,0,0,0.7);"></div>`,
+            iconSize: [14, 14],
+            iconAnchor: [7, 7],
+          }),
+        }).addTo(wbDrawingsLayer);
+        endHandle.on("drag", () => {
+          const p = endHandle.getLatLng();
+          drw.coords[ptIdx] = [Number(p.lat.toFixed(6)), Number(p.lng.toFixed(6))];
+          layer.setLatLngs(drw.coords);
+          const newLen = computePolylineLengthM(drw.coords);
+          updateDimensionLabelMetres(drw, newLen);
+          if (!drw.label_pos && labelMarker) {
+            const mLat = (drw.coords[0][0] + drw.coords[drw.coords.length - 1][0]) / 2;
+            const mLng = (drw.coords[0][1] + drw.coords[drw.coords.length - 1][1]) / 2;
+            labelMarker.setLatLng([mLat, mLng]);
+            const el = labelMarker.getElement()?.querySelector("span");
+            if (el) el.textContent = `↔ ${drw.label}`;
+          }
+          const readout = document.getElementById("mapMeasureReadout");
+          if (readout) readout.textContent = `Adjusting distance: ${drw.label} (${newLen.toFixed(1)} m)`;
+        });
+        endHandle.on("dragend", () => {
+          renderDrawingsOnMap();
+          renderMapDrawingsList();
+          syncStateFromForm();
+          showToast(`Updated distance to ${Number(drw.length_m || 0).toFixed(1)} m.`, "pass", 1800);
+        });
+      });
     } else {
       layer = L.polyline(pts, {
         color: drw.subtype === "driveway" ? "#e2e8f0" : (spec.color || "#f97316"),
@@ -3112,8 +3193,19 @@ function renderDrawingsOnMap() {
           syncStateFromForm();
           showToast(`Updated "${cur.label}".`, "pass", 2000);
         });
+        root.querySelector(".dp-edit-pts")?.addEventListener("click", () => {
+          const cur = assessment.map_drawings[idx];
+          if (!cur) return;
+          editingDrawingId = editingDrawingId === cur.id ? null : cur.id;
+          target.closePopup();
+          renderDrawingsOnMap();
+          if (editingDrawingId) {
+            showToast(`Vertex edit active on "${cur.label}" — drag amber corners, drag + midpoints to add, right-click to delete.`, "info", 3200);
+          }
+        });
         root.querySelector(".dp-del")?.addEventListener("click", () => {
           const removed = assessment.map_drawings.splice(idx, 1)[0];
+          if (editingDrawingId === removed?.id) editingDrawingId = null;
           target.closePopup();
           renderDrawingsOnMap();
           renderMapDrawingsList();
@@ -3124,6 +3216,79 @@ function renderDrawingsOnMap() {
     };
     bindDrawingPopup(layer);
     bindDrawingPopup(labelMarker);
+
+    // Interactive vertex editing handles for selected polyline or polygon CAD shape
+    if (editingDrawingId && drw.id === editingDrawingId && drw.kind !== "dimension") {
+      const isPoly = drw.kind === "polygon";
+      const segCount = isPoly ? pts.length : pts.length - 1;
+      for (let s = 0; s < segCount; s++) {
+        const a = pts[s];
+        const b = pts[(s + 1) % pts.length];
+        const midM = L.marker([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], {
+          draggable: true,
+          zIndexOffset: 620,
+          icon: L.divIcon({
+            className: "leaflet-custom-pin",
+            html: `<div title="Drag to insert new corner" style="width:12px;height:12px;border-radius:50%;background:#fff;border:1.5px solid #d97706;color:#b45309;font-size:10px;font-weight:900;line-height:9px;text-align:center;cursor:copy;">+</div>`,
+            iconSize: [12, 12],
+            iconAnchor: [6, 6],
+          }),
+        }).addTo(wbDrawingsLayer);
+        midM.on("dragend", () => {
+          const p = midM.getLatLng();
+          drw.coords.splice(s + 1, 0, [Number(p.lat.toFixed(6)), Number(p.lng.toFixed(6))]);
+          if (isPoly) drw.area_m2 = computePolygonAreaM2(drw.coords);
+          else drw.length_m = computePolylineLengthM(drw.coords);
+          renderDrawingsOnMap();
+          renderMapDrawingsList();
+          syncStateFromForm();
+        });
+      }
+      pts.forEach((pt, vIdx) => {
+        const vM = L.marker(pt, {
+          draggable: true,
+          zIndexOffset: 660,
+          icon: L.divIcon({
+            className: "leaflet-custom-pin",
+            html: `<div title="Drag corner to adjust · Right-click to delete corner" style="width:13px;height:13px;border-radius:2px;background:#facc15;border:2px solid #0f172a;cursor:move;box-shadow:0 1px 4px rgba(0,0,0,0.6);"></div>`,
+            iconSize: [13, 13],
+            iconAnchor: [6.5, 6.5],
+          }),
+        }).addTo(wbDrawingsLayer);
+        vM.on("drag", () => {
+          const p = vM.getLatLng();
+          drw.coords[vIdx] = [Number(p.lat.toFixed(6)), Number(p.lng.toFixed(6))];
+          layer?.setLatLngs(drw.coords);
+          const readout = document.getElementById("mapMeasureReadout");
+          if (isPoly) {
+            drw.area_m2 = computePolygonAreaM2(drw.coords);
+            if (readout) readout.textContent = `Editing "${drw.label}": ${drw.area_m2 >= 10000 ? `${(drw.area_m2 / 10000).toFixed(2)} ha` : `${drw.area_m2} m²`}`;
+          } else {
+            drw.length_m = computePolylineLengthM(drw.coords);
+            if (readout) readout.textContent = `Editing "${drw.label}": ${drw.length_m.toFixed(1)} m`;
+          }
+        });
+        vM.on("dragend", () => {
+          renderDrawingsOnMap();
+          renderMapDrawingsList();
+          syncStateFromForm();
+        });
+        vM.on("contextmenu", (ev) => {
+          L.DomEvent.stopPropagation(ev);
+          const minPts = isPoly ? 3 : 2;
+          if (drw.coords.length <= minPts) {
+            showToast(`Must keep at least ${minPts} points.`, "warn", 2000);
+            return;
+          }
+          drw.coords.splice(vIdx, 1);
+          if (isPoly) drw.area_m2 = computePolygonAreaM2(drw.coords);
+          else drw.length_m = computePolylineLengthM(drw.coords);
+          renderDrawingsOnMap();
+          renderMapDrawingsList();
+          syncStateFromForm();
+        });
+      });
+    }
   });
 
   // Render live in-progress drawing sketch

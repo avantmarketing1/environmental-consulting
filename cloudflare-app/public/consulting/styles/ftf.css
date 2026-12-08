@@ -694,6 +694,13 @@ code {
   cursor: crosshair !important;
   outline: 2px solid var(--ochre-600);
 }
+/* Let crosshair clicks land with 1-pixel accuracy directly on top of buildings/pins/zones without stealing focus */
+.map-box.draw-passthrough .leaflet-marker-pane,
+.map-box.draw-passthrough .leaflet-overlay-pane,
+.map-box.draw-passthrough .leaflet-marker-pane *,
+.map-box.draw-passthrough .leaflet-overlay-pane * {
+  pointer-events: none !important;
+}
 .pin-mode-banner {
   display: none;
   align-items: center;
@@ -1128,41 +1135,99 @@ select optgroup {
 .ftf-map-pin-wrap.hide-lbl:hover .ftf-map-pin-label {
   display: block;
 }
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg, 0 10px 28px rgba(0, 0, 0, 0.25));
+}
+.leaflet-container a.leaflet-popup-close-button {
+  color: var(--muted);
+  font-size: 18px;
+  padding: 5px 7px 0 0;
+}
+.leaflet-container a.leaflet-popup-close-button:hover {
+  color: var(--heading);
+}
 .ftf-pin-popup {
-  min-width: 225px;
+  min-width: 240px;
   font-family: "Inter", -apple-system, sans-serif;
   font-size: 0.8rem;
+  color: var(--ink);
+}
+.ftf-pin-popup strong {
+  color: var(--heading);
 }
 .ftf-pin-popup label {
   display: block;
-  font-size: 0.7rem;
+  font-size: 0.71rem;
   font-weight: 700;
-  color: #52635c;
+  color: var(--muted);
   margin: 6px 0 2px;
 }
-.ftf-pin-popup input,
+.ftf-pin-popup input:not([type="checkbox"]):not([type="range"]),
 .ftf-pin-popup select {
   width: 100%;
-  padding: 5px 7px;
-  border: 1px solid #cbd5e1;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
   border-radius: 6px;
   font-size: 0.78rem;
-  background: #ffffff;
-  color: #0f172a;
+  background: var(--surface-input);
+  color: var(--ink);
   font-family: inherit;
 }
-[data-theme="dark"] .leaflet-popup-content-wrapper,
-[data-theme="dark"] .leaflet-popup-tip {
-  background: #121c18;
-  color: #e4ede8;
-  border: 1px solid #25362e;
+.ftf-pin-popup input[type="range"] {
+  width: 100%;
+  accent-color: var(--forest-700);
+  margin: 4px 0;
+  cursor: pointer;
 }
-[data-theme="dark"] .ftf-pin-popup label { color: #93a89e; }
-[data-theme="dark"] .ftf-pin-popup input,
-[data-theme="dark"] .ftf-pin-popup select {
-  background: #0e1613;
-  color: #e4ede8;
-  border-color: #25362e;
+.ftf-pin-popup input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+  accent-color: var(--forest-700);
+  cursor: pointer;
+}
+.ftf-popup-subbox {
+  margin-top: 7px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--ink);
+}
+.ftf-popup-subbox-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.73rem;
+  font-weight: 700;
+  color: var(--heading);
+  margin-bottom: 3px;
+}
+.ftf-popup-layers-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 0.72rem;
+  color: var(--ink);
+  margin-top: 4px;
+}
+.ftf-popup-layers-grid label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+.ftf-popup-meta {
+  margin-top: 6px;
+  font-size: 0.7rem;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .pin-manager-list {
   display: grid;
