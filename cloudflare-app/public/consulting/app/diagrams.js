@@ -65,6 +65,7 @@ export const BUILDING_DEFAULT_DIMS = {
 /** CAD Polyline, Polygon & Dimension Drawing Subtype Specifications */
 export const MAP_DRAWING_SPECS = {
   // Polylines
+  public_road: { kind: "polyline", label: "Public Road Frontage (7m)", color: "#fbbf24", casing: "#1e293b", widthM: 7.0, dash: "10,6", layers: ["common"] },
   driveway: { kind: "polyline", label: "Access Road / Driveway (4m)", color: "#e2e8f0", casing: "#334155", widthM: 4.0, dash: "8,4", layers: ["common"] },
   silt_fence: { kind: "polyline", label: "Silt Fence (SD 6-8)", color: "#f97316", casing: "#0f172a", widthM: 0, dash: "4,2", layers: ["secp"] },
   diversion_swale: { kind: "polyline", label: "Clean-Water Diversion Swale", color: "#38bdf8", casing: "#0f172a", widthM: 0, dash: "7,3", layers: ["ossm", "secp", "see"] },
@@ -1966,6 +1967,13 @@ export function renderGisSiteMapSvg(inp, spatial, options = {}) {
     wcBufSvg += `<path d="${d}" fill="none" stroke="#60a5fa" stroke-width="${buf40StrokePx.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" opacity="0.34" />`;
     wcLineSvg += `<path d="${d}" fill="none" stroke="#1d4ed8" stroke-width="1.8" stroke-linecap="round" />`;
   }
+  for (const rf of spatial.roads_geojson || []) {
+    const lines = coordsOf(rf.geometry);
+    if (!lines.length) continue;
+    const d = linePath(lines);
+    wcLineSvg += `<path d="${d}" fill="none" stroke="rgba(15,23,42,0.85)" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round" />`;
+    wcLineSvg += `<path d="${d}" fill="none" stroke="#fbbf24" stroke-width="1.6" stroke-dasharray="6,4" stroke-linecap="round" />`;
+  }
 
   // Detail Area Extent Indicator Box (high-contrast white-over-dark dashed border so it pops on aerial trees)
   const pinVp = computePinMapViewport(inp, spatial);
@@ -2361,6 +2369,15 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
       wcBufSvg += `<path d="${d}" fill="none" stroke="#38bdf8" stroke-width="${buf40Px.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" opacity="${isAerial ? "0.20" : "0.26"}" />`;
       wcLineSvg += `<path d="${d}" fill="none" stroke="${isAerial ? "#38bdf8" : "#1d4ed8"}" stroke-width="2.1" stroke-linecap="round" />`;
     }
+    for (const rf of spatial.roads_geojson || []) {
+      const lines = coordsOf(rf.geometry);
+      if (!lines.length) continue;
+      const d = linePath(lines);
+      const roadPxW = Math.max(5.5, 6.5 * scale);
+      wcLineSvg += `<path d="${d}" fill="none" stroke="rgba(15,23,42,0.88)" stroke-width="${(roadPxW + 1.8).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" />`;
+      wcLineSvg += `<path d="${d}" fill="none" stroke="rgba(148,163,184,0.72)" stroke-width="${roadPxW.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" />`;
+      wcLineSvg += `<path d="${d}" fill="none" stroke="#facc15" stroke-width="1.3" stroke-dasharray="7,4" />`;
+    }
   }
 
   // Determine active report layer filter (e.g. "ossm", "see", "secp", "vmp", "kpom" or custom includeLayers array)
@@ -2437,7 +2454,13 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
     } else if (drw.kind === "polyline") {
       const pathD = pxPts.map(([x, y], idx) => `${idx === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
       const strokeCol = drw.color || dSpec.color || "#e2e8f0";
-      if (drw.subtype === "driveway") {
+      if (drw.subtype === "public_road") {
+        // Render to-scale public road carriageway ribbon + golden dashed centreline
+        const roadPxW = Math.max(6.5, (Number(drw.width_m || dSpec.widthM || 7.0)) * scale);
+        customLinesSvg += `<path d="${pathD}" fill="none" stroke="rgba(15,23,42,0.9)" stroke-width="${(roadPxW + 2.2).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" />`;
+        customLinesSvg += `<path d="${pathD}" fill="none" stroke="rgba(148,163,184,0.78)" stroke-width="${roadPxW.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" />`;
+        customLinesSvg += `<path d="${pathD}" fill="none" stroke="#facc15" stroke-width="1.4" stroke-dasharray="8,5" />`;
+      } else if (drw.subtype === "driveway") {
         // Render to-scale 4.0 m PBP 2019 carriageway width ribbon + dashed centerline
         const roadPxW = Math.max(5.5, (Number(drw.width_m || dSpec.widthM || 4.0)) * scale);
         customLinesSvg += `<path d="${pathD}" fill="none" stroke="rgba(15,23,42,0.8)" stroke-width="${(roadPxW + 2).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" />`;
@@ -2689,22 +2712,35 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
       // Free-text map annotation pill (rendered cleanly in annotations pass without leader dot)
       node.footRadiusPx = 4;
     } else if (["dwelling", "secondary_dwelling", "tourist_cabin", "farm_shed", "commercial_kitchen"].includes(ft)) {
-      // Actual to-scale rotated architectural building footprint rectangle with roof ridge line!
+      // Actual to-scale rotated architectural building footprint rectangle with roof ridge line & DA status styling!
       const defDims = BUILDING_DEFAULT_DIMS[ft] || { lM: 12, wM: 8 };
       const bLenM = Number(pin.length_m || defDims.lM);
       const bWidM = Number(pin.width_m || defDims.wM);
       const bwPx = Math.max(isZoomedDetail ? 12 : 7, bLenM * scale);
       const bhPx = Math.max(isZoomedDetail ? 8 : 5, bWidM * scale);
+      const daStatus = pin.da_status || "proposed";
+      const fillCol = daStatus === "change_of_use"
+        ? (isAerial ? "rgba(245,158,11,0.34)" : "rgba(245,158,11,0.22)")
+        : daStatus === "existing_retained"
+          ? (isAerial ? "rgba(148,163,184,0.22)" : "rgba(148,163,184,0.18)")
+          : (isAerial ? "rgba(34,197,94,0.28)" : "rgba(15,23,42,0.14)");
+      const strokeCol = daStatus === "change_of_use"
+        ? "#fbbf24"
+        : daStatus === "existing_retained"
+          ? "#cbd5e1"
+          : (isAerial ? "#ffffff" : "#0f172a");
+      const dashStr = daStatus === "change_of_use" ? ' stroke-dasharray="4,2"' : daStatus === "existing_retained" ? ' stroke-dasharray="2.5,2.5"' : "";
       cadLineworkSvg += `
         <g transform="translate(${px.toFixed(1)}, ${py.toFixed(1)}) rotate(${rot.toFixed(1)})">
-          <rect x="${(-bwPx / 2).toFixed(1)}" y="${(-bhPx / 2).toFixed(1)}" width="${bwPx.toFixed(1)}" height="${bhPx.toFixed(1)}" fill="${isAerial ? "rgba(255,255,255,0.22)" : "rgba(15,23,42,0.12)"}" stroke="rgba(15,23,42,0.85)" stroke-width="2.8" />
-          <rect x="${(-bwPx / 2).toFixed(1)}" y="${(-bhPx / 2).toFixed(1)}" width="${bwPx.toFixed(1)}" height="${bhPx.toFixed(1)}" fill="none" stroke="${isAerial ? "#ffffff" : "#0f172a"}" stroke-width="1.5" />
-          <line x1="${(-bwPx / 2 + 1.5).toFixed(1)}" y1="0" x2="${(bwPx / 2 - 1.5).toFixed(1)}" y2="0" stroke="${isAerial ? "rgba(255,255,255,0.75)" : "rgba(15,23,42,0.55)"}" stroke-width="0.9" stroke-dasharray="3,2" />
+          <rect x="${(-bwPx / 2).toFixed(1)}" y="${(-bhPx / 2).toFixed(1)}" width="${bwPx.toFixed(1)}" height="${bhPx.toFixed(1)}" fill="${fillCol}" stroke="rgba(15,23,42,0.85)" stroke-width="2.8" />
+          <rect x="${(-bwPx / 2).toFixed(1)}" y="${(-bhPx / 2).toFixed(1)}" width="${bwPx.toFixed(1)}" height="${bhPx.toFixed(1)}" fill="none" stroke="${strokeCol}" stroke-width="1.6"${dashStr} />
+          <line x1="${(-bwPx / 2 + 1.5).toFixed(1)}" y1="0" x2="${(bwPx / 2 - 1.5).toFixed(1)}" y2="0" stroke="${strokeCol}" stroke-opacity="0.72" stroke-width="0.9" stroke-dasharray="3,2" />
         </g>
       `;
       node.footRadiusPx = Math.max(bwPx, bhPx) / 2 + 2;
-      if (isZoomedDetail || pin.length_m || pin.width_m) {
-        node.detailSpecSuffix = ` (${bLenM.toFixed(0)}×${bWidM.toFixed(0)}m)`;
+      const statusTag = daStatus === "change_of_use" ? " [CoU]" : daStatus === "existing_retained" ? " [EX]" : "";
+      if (isZoomedDetail || pin.length_m || pin.width_m || statusTag) {
+        node.detailSpecSuffix = `${statusTag} (${bLenM.toFixed(0)}×${bWidM.toFixed(0)}m)`;
       }
     } else {
       const r = Math.max(5.5, 3.0 * scale);

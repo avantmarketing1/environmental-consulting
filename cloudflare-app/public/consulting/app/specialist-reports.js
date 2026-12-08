@@ -12,7 +12,7 @@ import {
   renderSecpRusleChartSvg,
   renderVmpKpiTimelineSvg,
   renderVmpStratumCrossSectionSvg,
-} from "./diagrams.js?v=37";
+} from "./diagrams.js?v=38";
 
 let ctx = null;
 const compiledSpec = { secp: null, vmp: null, kpom: null, rfi: null };
@@ -719,18 +719,70 @@ export function initSpecialistReports(contextBridge) {
   document.getElementById("btnSyncSecpFromHub")?.addEventListener("click", () => {
     const a = ctx.getAssessment();
     ensureSpecialistState(a);
+    const metrics = ctx.getSiteMetrics ? ctx.getSiteMetrics() : null;
     const worstEmerson = Math.max(
       1,
       ...(a.boreholes || []).flatMap((b) => (b.horizons || []).map((h) => Number(h.dispersive_class || 1))),
     );
-    a.secp_state.disturbed_area_m2 = Number(document.getElementById("seeDisturbed")?.value || a.secp_state.disturbed_area_m2 || 600);
+    a.secp_state.disturbed_area_m2 =
+      metrics?.estimated_disturbed_m2 ??
+      Number(document.getElementById("seeDisturbed")?.value || a.secp_state.disturbed_area_m2 || 600);
     a.secp_state.slope_pct = Number(a.site_eval?.slope_pct || 7);
     a.secp_state.morand_code = a.morand_code || "co";
     a.secp_state.emerson_dispersive_class = worstEmerson;
-    a.secp_state.distance_to_waterway_m = ctx.getSpatial()?.nearest_watercourse_m ?? a.site_eval?.dist_gully_m ?? 60;
+    a.secp_state.distance_to_waterway_m =
+      metrics?.nearest_waterway_to_works_m ??
+      ctx.getSpatial()?.nearest_watercourse_m ??
+      a.site_eval?.dist_gully_m ??
+      60;
     hydrateSpecialistTabsFromState();
     ctx.markDirty();
-    ctx.showToast("Synced disturbed area, slope, Morand soil & Emerson class from SEE/OSSM.", "pass");
+    ctx.showToast(
+      `Synced SECP from Map & Soils: ${a.secp_state.disturbed_area_m2} m² disturbed (proposed works only), ${a.secp_state.distance_to_waterway_m} m to waterway.`,
+      "pass",
+      3200,
+    );
+  });
+
+  document.getElementById("btnSyncVmpFromMap")?.addEventListener("click", () => {
+    const a = ctx.getAssessment();
+    ensureSpecialistState(a);
+    const metrics = ctx.getSiteMetrics ? ctx.getSiteMetrics() : null;
+    if (!metrics) return;
+    let updated = [];
+    if (metrics.vmp_zones_preview?.length) {
+      a.vmp_state.zones = metrics.vmp_zones_preview.map((z) => ({ ...z }));
+      updated.push(`${metrics.vmp_zones_preview.length} VMP/Bio-Buffer zone(s)`);
+    }
+    if (metrics.has_apz_zone) {
+      a.vmp_state.bushfire_apz_present = true;
+      updated.push("RFS APZ exclusion guardrail ON");
+    }
+    if (metrics.exclusion_fence_m > 0) {
+      a.vmp_state.stock_exclusion_fencing_m = metrics.exclusion_fence_m;
+      updated.push(`${metrics.exclusion_fence_m} m exclusion fencing`);
+    }
+    if (!updated.length) {
+      ctx.showToast("Draw a VMP Restoration Zone, Bio-Buffer, or APZ polygon on the Map Studio first.", "warn", 3000);
+      return;
+    }
+    hydrateSpecialistTabsFromState();
+    ctx.markDirty();
+    ctx.showToast(`Synced VMP from Map: ${updated.join(" · ")}.`, "pass", 3000);
+  });
+
+  document.getElementById("btnSyncKpomFromMap")?.addEventListener("click", () => {
+    const a = ctx.getAssessment();
+    ensureSpecialistState(a);
+    const metrics = ctx.getSiteMetrics ? ctx.getSiteMetrics() : null;
+    if (!metrics?.kpom_trees_preview?.length) {
+      ctx.showToast("Drop Koala Food Tree (PKFT) pins on the KPoM Map Studio first.", "warn", 3000);
+      return;
+    }
+    a.kpom_state.trees = metrics.kpom_trees_preview.map((t) => ({ ...t }));
+    hydrateSpecialistTabsFromState();
+    ctx.markDirty();
+    ctx.showToast(`Imported ${a.kpom_state.trees.length} surveyed PKFT pin(s) with MGA56 coordinates from Map Studio.`, "pass", 3000);
   });
 
   document.getElementById("btnAddVmpZone")?.addEventListener("click", () => {

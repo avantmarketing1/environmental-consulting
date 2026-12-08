@@ -35,6 +35,7 @@ export interface SpatialPreCheckPayload {
   neighbour_parcels_geojson: GeoJsonFeature[];
   watercourses_geojson: GeoJsonFeature[];
   contours_geojson: GeoJsonFeature[];
+  roads_geojson?: GeoJsonFeature[];
   land_zoning: string[];
   min_lot_size: string[];
   height_of_building: string[];
@@ -88,6 +89,8 @@ const HYDRO_LINE_URL =
   "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Water_Theme/MapServer/5/query";
 const CONTOUR_URL =
   "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Elevation_and_Depth_Theme/MapServer/2/query";
+const ROAD_SEGMENT_URL =
+  "https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Transport_Theme/MapServer/5/query";
 const EPI_BASE =
   "https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/Planning/EPI_Primary_Planning_Layers/MapServer";
 const HAZARD_BASE =
@@ -863,6 +866,7 @@ function createEmptyPrecheckPayload(
     neighbour_parcels_geojson: [],
     watercourses_geojson: [],
     contours_geojson: [],
+    roads_geojson: [],
     land_zoning: [],
     min_lot_size: [],
     height_of_building: [],
@@ -1063,6 +1067,7 @@ async function completePrecheckFromParcel(
     neighboursRes,
     waterRes,
     contoursRes,
+    roadsRes,
     zoningRes,
     lotSizeRes,
     heritageRes,
@@ -1093,6 +1098,11 @@ async function completePrecheckFromParcel(
     queryGeoJson(CADASTRE_LOT_URL, { ...spatialParams, outFields: "lotnumber,planlabel,lotidstring" }),
     queryGeoJson(HYDRO_LINE_URL, { ...spatialParams, outFields: "hydroname,perenniality,classsubtype" }),
     queryGeoJson(CONTOUR_URL, { ...spatialParams, outFields: "elevation" }),
+    queryGeoJson(ROAD_SEGMENT_URL, {
+      ...spatialParams,
+      where: "classsubtype IN (1, 2, 3) OR roadnamebase IS NOT NULL",
+      outFields: "roadnamebase,roadnametype,functionhierarchy,surface,classsubtype",
+    }),
     queryOverlayAttrsForParcel(`${EPI_BASE}/2`, parcelEsriPoly, bbox),
     queryOverlayAttrsForParcel(`${EPI_BASE}/4`, parcelEsriPoly, bbox),
     queryOverlayAttrsForParcel(`${EPI_BASE}/0`, parcelEsriPoly, bbox),
@@ -1160,6 +1170,33 @@ async function completePrecheckFromParcel(
     // Clip multi-kilometre NSW contour lines to local parcel bbox BEFORE ~1.2 m Douglas-Peucker simplification
     result.contours_geojson = clipAndCompactLineFeatures(contoursRes.value, clipBox, lon, lat, 160, 0.000012);
     result.contours_version = 2;
+  }
+  if (roadsRes.status === "fulfilled") {
+    const publicRoads = roadsRes.value
+      .filter((f) => {
+        const p = f.properties || {};
+        const sub = Number(p.classsubtype || 0);
+        const nm = String(p.roadnamebase || "").trim();
+        return Boolean(nm) || (sub >= 1 && sub <= 3);
+      })
+      .map((f) => {
+        const p = f.properties || {};
+        const base = String(p.roadnamebase || "").trim();
+        const rtype = String(p.roadnametype || "").trim();
+        const fullName = [base, rtype].filter(Boolean).join(" ").replace(/\b\w/g, (ch) => ch.toUpperCase()).replace(/\B\w+/g, (w) => w.toLowerCase());
+        const fh = Number(p.functionhierarchy || 6);
+        const surf = Number(p.surface || 0);
+        return {
+          ...f,
+          properties: {
+            road_name: fullName || "Public Road",
+            function_hierarchy: fh,
+            road_class: fh >= 1 && fh <= 4 ? "regional_rms" : "local",
+            surface: surf === 1 ? "Sealed" : surf === 2 ? "Unsealed" : "Verify",
+          },
+        };
+      });
+    result.roads_geojson = clipAndCompactLineFeatures(publicRoads, clipBox, lon, lat, 40, 0.000012);
   }
   if (zoningRes.status === "fulfilled") {
     result.land_zoning = uniqueLabels(zoningRes.value, ["SYM_CODE", "LAY_CLASS"]);

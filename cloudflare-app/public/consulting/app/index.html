@@ -420,6 +420,7 @@
                 </div>
                 <div class="map-overlay-toggles" style="margin-bottom:0;">
                   <label><input type="checkbox" id="chkLayerCadastre" checked /> Cadastre</label>
+                  <label><input type="checkbox" id="chkLayerRoads" checked /> Public Roads</label>
                   <label><input type="checkbox" id="chkLayerContours" checked /> Contours</label>
                   <label><input type="checkbox" id="chkLayerWater" checked /> Creeks &amp; Buffers</label>
                   <label><input type="checkbox" id="chkLayerFootprints" checked /> Footprints</label>
@@ -431,6 +432,7 @@
               <div class="map-toolbar-row" style="margin-bottom:6px; gap:8px; flex-wrap:wrap; align-items:center;">
                 <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;" id="mapCadToolsRow">
                   <select id="drawLineTypeSelect" aria-label="CAD line type" style="padding:3px 6px; font-size:0.74rem; border-radius:6px; border:1px solid var(--border); background:var(--surface-input); color:var(--ink);">
+                    <option value="public_road">Public Road Frontage (7m)</option>
                     <option value="driveway">Driveway / RFS Access (4m)</option>
                     <option value="silt_fence">Silt Fence (SD 6-8)</option>
                     <option value="diversion_swale">Clean-Water Swale</option>
@@ -568,6 +570,8 @@
             </div>
           </div>
 
+          <div id="baseBuildingScheduleBox" style="margin-top:14px;"></div>
+
           <div class="ws-step-footer">
             <button type="button" class="btn btn-outline btn-sm" data-goto="panel-setup-scope">← 2. DA Scope &amp; Reports</button>
             <button type="button" class="btn btn-accent" id="btnStartFirstReport">Start First Active Report Workflow →</button>
@@ -650,10 +654,15 @@
           <div class="wizard-step-intro">
             <div>
               <h3>SEE Step 1 of 6 — Built Form, Setbacks &amp; Traffic</h3>
-              <p>Define your proposal title, combined building dimensions (GFA, height, storeys), boundary setbacks, parking, and operations.</p>
+              <p>Automatically reads your placed buildings, DA status, bedrooms, heights, materials &amp; public road setbacks from the Shared Site Base Map — edit any field below or click Sync anytime.</p>
             </div>
-            <button type="button" class="btn btn-outline btn-sm" data-goto="panel-setup-scope">✎ Edit DA Components</button>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button type="button" id="btnSyncSeeFromMap" class="btn btn-accent btn-sm" title="Recalculate GFA, Height, Storeys, Setbacks, Parking, Traffic, Materials & DA Types directly from your Unified Base Map">↻ Sync from Base Map</button>
+              <button type="button" class="btn btn-outline btn-sm" data-goto="panel-setup-base">🗺 Edit Base Map</button>
+            </div>
           </div>
+
+          <div id="seeBuildingScheduleBox" style="margin-bottom:14px;"></div>
 
           <div class="grid-2">
             <div class="card">
@@ -1020,6 +1029,7 @@
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
                   <strong style="font-size:0.85rem; color:var(--heading);">Multi-Use / Commercial Wastewater Sources</strong>
                   <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                    <button type="button" id="btnSyncOssmFromMap" class="btn btn-accent btn-sm" title="Auto-populate hydraulic load sources, bedrooms, grease arrestor & setbacks from your Unified Base Map">↻ Sync from Map</button>
                     <button type="button" class="btn btn-outline btn-sm" data-add-src="dwelling">+ Dwelling</button>
                     <button type="button" class="btn btn-outline btn-sm" data-add-src="secondary_dwelling">+ Secondary</button>
                     <button type="button" class="btn btn-outline btn-sm" data-add-src="agritourism_cabin">+ Cabins</button>
@@ -1530,9 +1540,12 @@
             </label>
           </div>
           <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
               <h3 style="margin:0;">Management Zones &amp; Stem Density</h3>
-              <button id="btnAddVmpZone" type="button" class="btn btn-outline btn-sm">+ Add Management Zone</button>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button id="btnSyncVmpFromMap" type="button" class="btn btn-accent btn-sm" title="Import drawn VMP/Bio-Buffer zone polygon areas & Bushfire APZ guardrail from your Map Studio">↻ Sync Zones &amp; APZ from Map</button>
+                <button id="btnAddVmpZone" type="button" class="btn btn-outline btn-sm">+ Add Management Zone</button>
+              </div>
             </div>
             <div id="vmpZonesBox"></div>
           </div>
@@ -1686,9 +1699,12 @@
           </datalist>
 
           <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
               <h3 style="margin:0;">Preferred Koala Food Tree (PKFT) Survey Table</h3>
-              <button id="btnAddKpomTree" type="button" class="btn btn-outline btn-sm">+ Add Surveyed Tree</button>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button id="btnSyncKpomFromMap" type="button" class="btn btn-accent btn-sm" title="Import dropped Koala Food Tree (PKFT) pins & MGA56 coordinates from your KPoM Map Studio">↻ Sync PKFT Pins from Map</button>
+                <button id="btnAddKpomTree" type="button" class="btn btn-outline btn-sm">+ Add Surveyed Tree</button>
+              </div>
             </div>
             <div id="kpomTreesBox"></div>
           </div>
@@ -2075,6 +2091,6 @@
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/consulting/app/app.js?v=42"></script>
+  <script type="module" src="/consulting/app/app.js?v=43"></script>
 </body>
 </html>

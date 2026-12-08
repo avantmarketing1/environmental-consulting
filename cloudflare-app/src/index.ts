@@ -236,6 +236,7 @@ function compactSpatialForD1(spatial: unknown): string | null {
   }
   s.neighbour_parcels_geojson = thinFeatures(s.neighbour_parcels_geojson, 25, 36);
   s.watercourses_geojson = thinFeatures(s.watercourses_geojson, 45, 70);
+  s.roads_geojson = thinFeatures(s.roads_geojson, 35, 60);
   s.contours_geojson = thinFeatures(s.contours_geojson, 150, 70);
 
   let json = JSON.stringify(s);

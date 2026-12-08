@@ -34,7 +34,7 @@ import {
   renderSprayCrossSectionSvg,
   renderTreatmentTrainSvg,
   renderWastewaterDetailPlanSvg,
-} from "./diagrams.js?v=37";
+} from "./diagrams.js?v=38";
 import {
   deleteOfflineDraft,
   deleteOfflinePhoto,
@@ -56,7 +56,7 @@ import {
   refreshAllSpecialistPreviews,
   renderSeeLiveComplianceMatrix,
   syncSpecialistTabsToState,
-} from "./specialist-reports.js?v=31";
+} from "./specialist-reports.js?v=32";
 import {
   buildMapContextForAi,
   buildQuestionnairePayloadForAi,
@@ -64,7 +64,14 @@ import {
   ensureQuestionnaireState,
   initQuestionnaires,
   updateAllQuestionnaireBadges,
-} from "./questionnaires.js?v=1";
+} from "./questionnaires.js?v=2";
+import {
+  BUILDING_PIN_TYPES,
+  CHANGE_OF_USE_LABELS,
+  DA_STATUS_LABELS,
+  computeUnifiedSiteMetrics,
+  resolveBuildingMeta,
+} from "./site-sync.js?v=1";
 import {
   closeAiReviewModal,
   closeSavedClarificationsModal,
@@ -101,6 +108,7 @@ let wbMap = null;
 let wbBaseLayer = null;
 let wbBaseRefLayer = null;
 let wbCadastreLayer = null;
+let wbRoadsLayer = null;
 let wbContoursLayer = null;
 let wbWaterLayer = null;
 let wbDrawingsLayer = null;
@@ -446,10 +454,10 @@ const MEDIA_STEP_SLOTS = {
 
 const MAP_SCOPE_META = {
   base: {
-    title: "Shared Site Base Map (Boundary, Buildings & Driveway)",
-    subtitle: "Inherited cleanly by every report map. Place your core buildings & main driveway once here.",
+    title: "Shared Site Base Map (Boundary, Public Road, Buildings & Driveway)",
+    subtitle: "Inherited cleanly by every report map. Show or draw the public road frontage and place your buildings & driveway once here to auto-fill setbacks, GFA, parking & OSSM loads.",
     palette: ["", "dwelling", "secondary_dwelling", "tourist_cabin", "farm_shed", "commercial_kitchen", "water_tank"],
-    lines: ["driveway"],
+    lines: ["public_road", "driveway"],
     zones: ["custom_zone"],
     allowDim: false,
     allowCapture: false,
@@ -458,7 +466,7 @@ const MAP_SCOPE_META = {
     title: "SEE Map Studio — Bushfire (RFS), APZ, Setbacks & DA Plans",
     subtitle: "Inherits your Shared Site Base automatically. Drop RFS tanks, APZ, setback distances & capture custom SEE plan sheets (SEE-GIS-03, 04...).",
     palette: ["", "rfs_water_tank", "rfs_turning_circle", "bio_buffer", "tree", "custom_label", "custom", "dwelling", "tourist_cabin", "farm_shed", "commercial_kitchen"],
-    lines: ["driveway", "stormwater_pipe", "diversion_swale"],
+    lines: ["public_road", "driveway", "stormwater_pipe", "diversion_swale"],
     zones: ["apz_zone", "bio_buffer_zone", "custom_zone"],
     allowDim: true,
     allowCapture: true,
@@ -1507,6 +1515,7 @@ function recalculateAndRender() {
   `;
 
   // Live Borehole Profile + Sizing/Water-Balance Chart + CAD SVG + Export Embedded Drawings Preview + Readiness Bars
+  renderSiteBuildingSchedules();
   const liveBhBox = document.getElementById("liveBoreholeSvgBox");
   if (liveBhBox) liveBhBox.innerHTML = renderBoreholeProfileSvg(assessment, lastModel, lastAudit);
   const liveSizingBox = document.getElementById("liveSizingSvgBox");
@@ -2704,13 +2713,14 @@ function syncMapOverlayVisibility() {
     if (!on && wbMap.hasLayer(layer)) wbMap.removeLayer(layer);
   };
   toggleLayer("chkLayerCadastre", wbCadastreLayer);
+  toggleLayer("chkLayerRoads", wbRoadsLayer);
   toggleLayer("chkLayerContours", wbContoursLayer);
   toggleLayer("chkLayerWater", wbWaterLayer);
   toggleLayer("chkLayerFootprints", wbFootprintsLayer);
   renderMapPins();
 }
 
-["chkLayerCadastre", "chkLayerContours", "chkLayerWater", "chkLayerFootprints", "chkLayerLabels"].forEach((id) => {
+["chkLayerCadastre", "chkLayerRoads", "chkLayerContours", "chkLayerWater", "chkLayerFootprints", "chkLayerLabels"].forEach((id) => {
   document.getElementById(id)?.addEventListener("change", syncMapOverlayVisibility);
 });
 
@@ -2751,6 +2761,7 @@ function initWbMap() {
   wbMap = L.map("wbMap", { maxZoom: 22 }).setView([-28.58, 153.18], 13);
   setBasemap(activeBasemap);
   wbCadastreLayer = L.layerGroup().addTo(wbMap);
+  wbRoadsLayer = L.layerGroup().addTo(wbMap);
   wbContoursLayer = L.layerGroup().addTo(wbMap);
   wbWaterLayer = L.layerGroup().addTo(wbMap);
   wbDrawingsLayer = L.layerGroup().addTo(wbMap);
@@ -3043,17 +3054,22 @@ function renderFootprintsOnMap(opts = {}) {
     } else if (BUILDING_TYPES.has(p.feature_type)) {
       const fp = getFootprintDimsForPin(p);
       if (fp) {
+        const bMeta = resolveBuildingMeta(p);
+        const bStroke = bMeta.da_status === "change_of_use" ? "#fbbf24" : bMeta.da_status === "existing_retained" ? "#cbd5e1" : "#ffffff";
+        const bFill = bMeta.da_status === "change_of_use" ? "#b45309" : bMeta.da_status === "existing_retained" ? "#64748b" : "#15803d";
+        const bDash = bMeta.da_status === "change_of_use" ? "6,3" : bMeta.da_status === "existing_retained" ? "3,3" : undefined;
         L.polygon(buildRotatedFootprintLatLngs(lat, lng, fp.lM, fp.wM, rot), {
-          color: "#ffffff",
-          weight: 2.2,
-          fillColor: "#334155",
-          fillOpacity: 0.46,
+          color: bStroke,
+          weight: 2.3,
+          dashArray: bDash,
+          fillColor: bFill,
+          fillOpacity: bMeta.da_status === "existing_retained" ? 0.3 : 0.48,
           interactive: false,
         }).addTo(wbFootprintsLayer);
         // Roof ridge centerline along building length
         L.polyline(
           [rotateLocalToLatLng(lat, lng, -fp.lM / 2, 0, rot), rotateLocalToLatLng(lat, lng, fp.lM / 2, 0, rot)],
-          { color: "#cbd5e1", weight: 1.2, dashArray: "5,3", interactive: false },
+          { color: bStroke, weight: 1.2, dashArray: "5,3", interactive: false },
         ).addTo(wbFootprintsLayer);
         handleOffsetM = fp.lM / 2 + 4.0;
       }
@@ -3144,23 +3160,56 @@ function buildPinEditorPopupHtml(pin, idx) {
     .join("");
   const fp = getFootprintDimsForPin(pin);
   const rotVal = Math.round(((Number(pin.rotation_deg || 0) % 360) + 360) % 360);
-  const isBuilding = ["dwelling", "secondary_dwelling", "tourist_cabin", "farm_shed", "commercial_kitchen"].includes(pin.feature_type);
+  const isBuilding = BUILDING_PIN_TYPES.has(pin.feature_type);
+  const isHabitable = ["dwelling", "secondary_dwelling", "tourist_cabin"].includes(pin.feature_type);
   const isRotatable = Boolean(fp) || isBuilding || ["eta_bed", "reserve_laa", "reed_bed"].includes(pin.feature_type);
   const effLayers = getEffectiveLayersForItem(pin);
+  const bMeta = isBuilding ? resolveBuildingMeta(pin) : null;
+  const couOpts = Object.entries(CHANGE_OF_USE_LABELS)
+    .filter(([k]) => k !== "")
+    .map(([k, lbl]) => `<option value="${k}" ${bMeta?.change_of_use_type === k ? "selected" : ""}>${escHtml(lbl)}</option>`)
+    .join("");
   return `
-    <div class="ftf-pin-popup" data-pin-popup-idx="${idx}">
+    <div class="ftf-pin-popup" data-pin-popup-idx="${idx}" style="max-height:72vh; overflow-y:auto;">
       <div style="display:flex; align-items:center; gap:7px; margin-bottom:4px;">
         ${renderPinMarkerSvg(pin.feature_type, 24)}
-        <strong style="font-size:0.86rem;">Edit Map Pin</strong>
+        <strong style="font-size:0.86rem;">${isBuilding ? "Edit Building &amp; DA Specs" : "Edit Map Pin"}</strong>
       </div>
       <label>Pin Label</label>
       <input type="text" class="pp-label" value="${escHtml(pin.label)}" />
       <label>Feature Type</label>
       <select class="pp-type">${typeOpts}</select>
+      ${isBuilding && bMeta ? `
+        <div class="ftf-popup-subbox">
+          <div class="ftf-popup-subbox-title">
+            <span>Building DA Status &amp; Specs</span>
+            <span class="pp-gfa-readout" style="color:var(--forest-700);">${bMeta.gfa_m2} m² GFA</span>
+          </div>
+          <label style="font-size:0.68rem;">DA Status</label>
+          <select class="pp-da-status">
+            <option value="proposed" ${bMeta.da_status === "proposed" ? "selected" : ""}>Proposed New Building (In DA)</option>
+            <option value="change_of_use" ${bMeta.da_status === "change_of_use" ? "selected" : ""}>Existing — Change of Use (In DA)</option>
+            <option value="existing_retained" ${bMeta.da_status === "existing_retained" ? "selected" : ""}>Existing Retained (Not in DA)</option>
+          </select>
+          <div class="pp-cou-wrap" style="display:${bMeta.da_status === "change_of_use" ? "block" : "none"}; margin-top:4px;">
+            <label style="font-size:0.68rem;">Change of Use Type</label>
+            <select class="pp-cou-type">${couOpts}</select>
+            <input type="text" class="pp-cou-custom" placeholder="Custom CoU detail (optional)" value="${escHtml(bMeta.change_of_use_custom)}" style="margin-top:4px;" />
+          </div>
+          <div style="display:grid; grid-template-columns:${isHabitable ? "1fr 1fr 1fr" : "1fr 1fr"}; gap:5px; margin-top:5px;">
+            ${isHabitable ? `<div><label style="font-size:0.66rem;">Bedrooms</label><input type="number" class="pp-beds" min="0" max="10" value="${bMeta.bedrooms}" /></div>` : ""}
+            <div><label style="font-size:0.66rem;">Height (m)</label><input type="number" class="pp-height" step="0.1" min="2" max="15" value="${bMeta.building_height_m}" /></div>
+            <div><label style="font-size:0.66rem;">Storeys</label><input type="number" class="pp-storeys" min="1" max="4" value="${bMeta.storeys}" /></div>
+          </div>
+          <div style="margin-top:5px;">
+            <label style="font-size:0.66rem;">External Materials &amp; Colours</label>
+            <input type="text" class="pp-materials" placeholder="e.g. Colorbond Monument roof, timber cladding" value="${escHtml(bMeta.materials_colours)}" />
+          </div>
+        </div>` : ""}
       ${isRotatable ? `
         <div class="ftf-popup-subbox">
           <div class="ftf-popup-subbox-title">
-            <span>${isBuilding ? "Building Orientation" : "Rotation along Contour"}</span>
+            <span>${isBuilding ? "Footprint &amp; Orientation" : "Rotation along Contour"}</span>
             <span class="pp-rot-val">${rotVal}°</span>
           </div>
           <input type="range" class="pp-rot" min="0" max="359" step="1" value="${rotVal}" />
@@ -3236,7 +3285,7 @@ function renderMapPins() {
       }),
     }).addTo(wbPinsLayer);
 
-    marker.bindPopup(() => buildPinEditorPopupHtml(assessment.field_pins[idx], idx), { maxWidth: 280 });
+    marker.bindPopup(() => buildPinEditorPopupHtml(assessment.field_pins[idx], idx), { maxWidth: 300 });
     marker.on("popupopen", (ev) => {
       selectedRotPinIdx = idx;
       renderFootprintsOnMap();
@@ -3244,6 +3293,22 @@ function renderMapPins() {
       if (!root) return;
       const rotSlider = root.querySelector(".pp-rot");
       const rotReadout = root.querySelector(".pp-rot-val");
+      const statusSel = root.querySelector(".pp-da-status");
+      const couWrap = root.querySelector(".pp-cou-wrap");
+      const updateGfaPreview = () => {
+        const gfaEl = root.querySelector(".pp-gfa-readout");
+        if (!gfaEl) return;
+        const l = Number(root.querySelector(".pp-len")?.value || getFootprintDimsForPin(assessment.field_pins[idx])?.lM || 10);
+        const w = Number(root.querySelector(".pp-wid")?.value || getFootprintDimsForPin(assessment.field_pins[idx])?.wM || 7);
+        const st = Math.max(1, Number(root.querySelector(".pp-storeys")?.value || 1));
+        gfaEl.textContent = `${Math.round(l * w * st * 10) / 10} m² GFA`;
+      };
+      statusSel?.addEventListener("change", () => {
+        if (couWrap) couWrap.style.display = statusSel.value === "change_of_use" ? "block" : "none";
+      });
+      root.querySelector(".pp-len")?.addEventListener("input", updateGfaPreview);
+      root.querySelector(".pp-wid")?.addEventListener("input", updateGfaPreview);
+      root.querySelector(".pp-storeys")?.addEventListener("input", updateGfaPreview);
       const applyLiveRot = (deg) => {
         const curPin = assessment.field_pins[idx];
         if (!curPin) return;
@@ -3268,13 +3333,28 @@ function renderMapPins() {
         if (nextRot != null) curPin.rotation_deg = Number(nextRot);
         curPin.length_m = nextLen ? Number(nextLen) : null;
         curPin.width_m = nextWid ? Number(nextWid) : null;
+        if (statusSel) {
+          curPin.da_status = statusSel.value;
+          curPin.change_of_use_type = root.querySelector(".pp-cou-type")?.value || "";
+          curPin.change_of_use_custom = root.querySelector(".pp-cou-custom")?.value.trim() || "";
+          const bedsEl = root.querySelector(".pp-beds");
+          if (bedsEl) curPin.bedrooms = Number(bedsEl.value || 0);
+          const hEl = root.querySelector(".pp-height");
+          if (hEl && hEl.value) curPin.building_height_m = Number(hEl.value);
+          const stEl = root.querySelector(".pp-storeys");
+          if (stEl && stEl.value) curPin.storeys = Math.max(1, Number(stEl.value));
+          curPin.materials_colours = root.querySelector(".pp-materials")?.value.trim() || "";
+        }
         curPin.layers = checkedLayers.length ? checkedLayers : ["common"];
         curPin.layers_customized = true;
         marker.closePopup();
         recomputePinLocalCoords();
         renderMapPins();
+        if (BUILDING_PIN_TYPES.has(curPin.feature_type)) {
+          applySiteMetricsToSeeForm(false);
+        }
         syncStateFromForm();
-        showToast(`Updated pin "${curPin.label}".`, "pass", 2000);
+        showToast(`Updated "${curPin.label}".`, "pass", 2000);
       });
       rotSlider?.addEventListener("input", (e) => applyLiveRot(e.target.value));
       root.querySelector(".pp-snap-contour")?.addEventListener("click", () => {
@@ -3566,7 +3646,7 @@ function finishCurrentDrawing() {
     : existingCount === 0
       ? spec.label
       : `${spec.label} ${existingCount + 1}`;
-  const drwLayers = (drawMode.subtype === "driveway" && activeMapScope === "base") || activeMapScope === "base"
+  const drwLayers = (drawMode.subtype === "public_road" || (drawMode.subtype === "driveway" && activeMapScope === "base") || activeMapScope === "base")
     ? ["common"]
     : [activeMapScope];
   const item = {
@@ -4315,6 +4395,7 @@ function fitMapToParcelIfVisible() {
 function renderSpatialOnMap(opts = {}) {
   initWbMap();
   wbCadastreLayer.clearLayers();
+  if (wbRoadsLayer) wbRoadsLayer.clearLayers();
   wbContoursLayer.clearLayers();
   wbWaterLayer.clearLayers();
   wbParcelBounds = null;
@@ -4366,6 +4447,20 @@ function renderSpatialOnMap(opts = {}) {
       style: { color: "#0ea5e9", weight: 2.5, opacity: 0.95 },
       interactive: false,
     }).addTo(wbWaterLayer);
+  }
+  if (spatial.roads_geojson?.length && wbRoadsLayer) {
+    L.geoJSON(spatial.roads_geojson, {
+      style: { color: "#0f172a", weight: 7, opacity: 0.85, lineCap: "round" },
+      interactive: false,
+    }).addTo(wbRoadsLayer);
+    L.geoJSON(spatial.roads_geojson, {
+      style: { color: "#fbbf24", weight: 2.4, dashArray: "8,5", opacity: 0.95 },
+      onEachFeature: (feat, layer) => {
+        const p = feat.properties || {};
+        const lbl = `${p.road_name || "Public Road"}${p.surface ? ` (${p.surface})` : ""}${p.road_class === "regional_rms" ? " · Regional/TfNSW" : " · Local"}`;
+        layer.bindTooltip(lbl, { sticky: true });
+      },
+    }).addTo(wbRoadsLayer);
   }
   if (spatial.parcel_geojson) {
     const subj = L.geoJSON(spatial.parcel_geojson, {
@@ -6223,7 +6318,7 @@ document.getElementById("btnAiDraft")?.addEventListener("click", async () => {
 
   btn.disabled = true;
   try {
-    const mapContext = buildMapContextForAi(assessment);
+    const mapContext = buildMapContextForAi(assessment, computeUnifiedSiteMetrics(assessment, spatial));
     const questionnaire = buildQuestionnairePayloadForAi(assessment, "ossm");
     const docSummary = getSharedProjectContextSummary("ossm");
     const rev = await runAiPreDraftReviewAndConfirm({
@@ -6300,6 +6395,231 @@ document.getElementById("btnAiClearNarratives")?.addEventListener("click", () =>
   document.getElementById("aiDraftStatus").textContent = "Cleared custom narratives — report will use standard deterministic template prose.";
   syncStateFromForm();
 });
+
+// ============================================================================
+// PARAMETRIC UNIFIED SITE SCHEDULE & CROSS-REPORT MAP SYNC (SEE / OSSM / ALL)
+// ============================================================================
+function renderBuildingScheduleCardHtml(metrics, contextMode = "see") {
+  const bldgs = metrics.buildings || [];
+  const ri = metrics.road_info || {};
+  const roadBadge = ri.hasRoad
+    ? `<span class="badge badge-pass">🛣 Public Road: ${escHtml(ri.roadName || "Drawn Frontage")}${ri.surface ? ` (${escHtml(ri.surface)})` : ""} · ${ri.roadClass === "regional_rms" ? "Regional 28m" : "Local 15m"}</span>`
+    : `<span class="badge badge-warn" title="Fetch Live NSW GIS or draw a Public Road polyline on the Base Map to classify Front vs Side/Rear boundaries">○ No Public Road detected — draw Public Road on Base Map for Front/Rear setbacks</span>`;
+
+  if (!bldgs.length) {
+    return `
+      <div class="card" style="border-left:4px solid var(--forest-700);">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <strong style="font-size:0.9rem; color:var(--heading);">📐 Unified Site Building Schedule (0 Buildings Placed)</strong>
+            <div style="font-size:0.78rem; color:var(--muted); margin-top:2px;">Drop building pins (Dwelling, Cabins, Food Shed, Farm Shed) on the <strong>Shared Site Base Map</strong> and click each building to set Proposed / Change of Use / Existing, bedrooms, height &amp; materials — SEE, OSSM &amp; SECP will auto-calculate setbacks, DA GFA, parking, traffic &amp; hydraulic loads.</div>
+          </div>
+          ${roadBadge}
+        </div>
+      </div>
+    `;
+  }
+
+  const rfsBadge = metrics.rfs_70m_all_covered === true
+    ? `<span class="badge badge-pass">✓ RFS 70m Hose Reach OK</span>`
+    : metrics.rfs_70m_all_covered === false
+      ? `<span class="badge badge-warn" title="Outside 70m of nearest RFS water tank: ${escHtml(metrics.rfs_70m_failures.join(', '))}">⚠ RFS >70m: ${escHtml(metrics.rfs_70m_failures.join(", "))}</span>`
+      : "";
+  const creekBadge = metrics.works_within_40m_waterfront
+    ? `<span class="badge badge-warn">⚠ Works ${metrics.nearest_waterway_to_works_m}m from Creek (&lt;40m WMA s.91)</span>`
+    : metrics.nearest_waterway_to_works_m != null
+      ? `<span class="badge badge-pass">✓ Creek ${metrics.nearest_waterway_to_works_m}m (&gt;40m)</span>`
+      : "";
+
+  const rowsHtml = bldgs
+    .map((b) => {
+      const stCls = b.da_status === "proposed" ? "badge-pass" : b.da_status === "change_of_use" ? "badge-warn" : "badge-info";
+      const stLbl = DA_STATUS_LABELS[b.da_status] || b.da_status;
+      const couTxt = b.da_status === "change_of_use" ? (b.change_of_use_custom || CHANGE_OF_USE_LABELS[b.change_of_use_type] || "") : "";
+      const sbParts = [
+        b.front_setback_m != null ? `F:${b.front_setback_m}m` : null,
+        b.side_setback_m != null ? `S:${b.side_setback_m}m` : null,
+        b.rear_setback_m != null ? `R:${b.rear_setback_m}m` : null,
+      ].filter(Boolean).join(" · ") || "—";
+      return `
+        <tr style="${b.in_da ? "" : "opacity:0.65;"}">
+          <td>
+            <strong style="color:var(--heading);">${escHtml(b.label)}</strong>
+            ${couTxt ? `<div style="font-size:0.69rem; color:var(--warn-fg);">${escHtml(couTxt)}</div>` : ""}
+            ${b.materials_colours ? `<div style="font-size:0.69rem; color:var(--muted);">${escHtml(b.materials_colours)}</div>` : ""}
+          </td>
+          <td style="white-space:nowrap;"><span class="badge ${stCls}" style="font-size:0.67rem;">${escHtml(stLbl)}</span></td>
+          <td style="text-align:center;">${b.bedrooms > 0 ? `${b.bedrooms} BR` : "—"}</td>
+          <td style="white-space:nowrap;">${b.length_m}×${b.width_m} m${b.storeys > 1 ? ` (${b.storeys}st)` : ""}</td>
+          <td style="white-space:nowrap; font-weight:700;">${b.gfa_m2} m²${b.in_da ? "" : " <span style='font-weight:400; font-size:0.68rem;'>(excl)</span>"}</td>
+          <td style="white-space:nowrap;">${b.building_height_m} m</td>
+          <td style="white-space:nowrap; font-size:0.74rem;">${sbParts}</td>
+          <td><button type="button" class="btn btn-outline btn-sm" data-edit-bldg-pin="${b.pinIdx}" style="padding:1px 7px; font-size:0.7rem;">✎ Edit</button></td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  return `
+    <div class="card" style="border-left:4px solid var(--forest-700);">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+        <div>
+          <strong style="font-size:0.94rem; color:var(--heading);">📐 Live Site Building &amp; Setback Schedule (From Unified Base Map · ${bldgs.length} Building${bldgs.length === 1 ? "" : "s"})</strong>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
+            ${roadBadge}
+            ${rfsBadge}
+            ${creekBadge}
+            ${metrics.driveway_length_m > 0 ? `<span class="badge badge-info">Driveway: ${metrics.driveway_length_m} m (${metrics.driveway_width_m} m wide)</span>` : ""}
+          </div>
+        </div>
+        ${contextMode === "base" ? `<button type="button" class="btn btn-accent btn-sm" data-quick-sync-see>↻ Push to SEE Step 1</button>` : ""}
+      </div>
+
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(128px, 1fr)); gap:7px; margin-bottom:10px;">
+        <div class="kpi" style="padding:7px 10px;"><div class="kpi-label">DA GFA (Excl. Existing)</div><div style="font-weight:800; font-size:0.98rem;">${metrics.total_da_gfa_m2} m²</div><div style="font-size:0.67rem; color:var(--muted);">${metrics.existing_excluded_gfa_m2 > 0 ? `Excl. ${metrics.existing_excluded_gfa_m2} m² existing` : "All placed in DA"}</div></div>
+        <div class="kpi" style="padding:7px 10px;"><div class="kpi-label">Max Height / Storeys</div><div style="font-weight:800; font-size:0.98rem;">${metrics.max_height_m ?? "—"} m</div><div style="font-size:0.67rem; color:var(--muted);">${metrics.max_storeys ?? 1} storey max</div></div>
+        <div class="kpi" style="padding:7px 10px;"><div class="kpi-label">Min Setbacks (F/S/R)</div><div style="font-weight:800; font-size:0.88rem;">${metrics.min_front_setback_m ?? "—"} / ${metrics.min_side_setback_m ?? "—"} / ${metrics.min_rear_setback_m ?? "—"} m</div><div style="font-size:0.67rem; color:var(--muted);">DA buildings to lot edges</div></div>
+        <div class="kpi" style="padding:7px 10px;"><div class="kpi-label">Req. Parking (Ch. 7)</div><div style="font-weight:800; font-size:0.98rem;">${metrics.required_parking_spaces} spaces</div><div style="font-size:0.67rem; color:var(--muted);">~${metrics.est_vehicle_movements_per_day} veh/day (TfNSW)</div></div>
+        <div class="kpi" style="padding:7px 10px;"><div class="kpi-label">Est. Disturbed Area</div><div style="font-weight:800; font-size:0.98rem;">${metrics.estimated_disturbed_m2 ?? "—"} m²</div><div style="font-size:0.67rem; color:var(--muted);">Proposed works + driveway</div></div>
+      </div>
+
+      <div class="table-scroll">
+        <table class="data-table" style="font-size:0.77rem;">
+          <thead><tr><th>Building &amp; Materials</th><th>DA Status</th><th>Beds</th><th>Footprint</th><th>GFA</th><th>Height</th><th>Setbacks (F · S · R)</th><th></th></tr></thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function renderSiteBuildingSchedules() {
+  if (!assessment) return;
+  const metrics = computeUnifiedSiteMetrics(assessment, spatial);
+  const targets = [
+    { id: "baseBuildingScheduleBox", mode: "base" },
+    { id: "seeBuildingScheduleBox", mode: "see" },
+  ];
+  for (const t of targets) {
+    const el = document.getElementById(t.id);
+    if (!el) continue;
+    el.innerHTML = renderBuildingScheduleCardHtml(metrics, t.mode);
+    el.querySelectorAll("[data-edit-bldg-pin]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.dataset.editBldgPin);
+        const p = assessment?.field_pins?.[idx];
+        const ll = p ? getPinLatLng(p) : null;
+        if (t.mode !== "base") switchTab("panel-setup-base");
+        setTimeout(() => {
+          if (ll && wbMap) {
+            wbMap.invalidateSize();
+            wbMap.setView(ll, Math.max(wbMap.getZoom(), 18), { animate: true });
+          }
+          // Open popup on that pin via its card click handler
+          document.querySelector(`[data-edit-pin="${idx}"]`)?.click();
+        }, t.mode !== "base" ? 140 : 20);
+      });
+    });
+    el.querySelector("[data-quick-sync-see]")?.addEventListener("click", () => {
+      applySiteMetricsToSeeForm(true);
+      switchTab("panel-see-plan");
+    });
+  }
+}
+
+function applySiteMetricsToSeeForm(forceOverwrite = false) {
+  if (!assessment) return;
+  const metrics = computeUnifiedSiteMetrics(assessment, spatial);
+  if (!metrics.da_buildings.length) {
+    if (forceOverwrite) showToast("Place at least one Proposed or Change-of-Use building on the Shared Site Base Map first.", "warn", 3000);
+    return;
+  }
+  if (!forceOverwrite && assessment.see_map_synced_once) return;
+
+  const setEl = (id, val) => {
+    const el = document.getElementById(id);
+    if (el && val != null && val !== "") el.value = val;
+  };
+
+  setEl("seeGfa", Math.round(metrics.total_da_gfa_m2));
+  if (metrics.max_height_m != null) setEl("seeHeight", metrics.max_height_m);
+  if (metrics.max_storeys != null) setEl("seeStoreys", metrics.max_storeys);
+  if (metrics.min_front_setback_m != null) setEl("seeSetbackFront", metrics.min_front_setback_m);
+  if (metrics.min_side_setback_m != null) setEl("seeSetbackSide", metrics.min_side_setback_m);
+  if (metrics.min_rear_setback_m != null) setEl("seeSetbackRear", metrics.min_rear_setback_m);
+  if (metrics.road_info?.roadClass) setEl("seeRoadClass", metrics.road_info.roadClass);
+  if (metrics.required_parking_spaces > 0) setEl("seeParking", metrics.required_parking_spaces);
+  if (metrics.est_vehicle_movements_per_day > 0) setEl("seeTraffic", metrics.est_vehicle_movements_per_day);
+  if (metrics.estimated_disturbed_m2 != null) setEl("seeDisturbed", metrics.estimated_disturbed_m2);
+  if (metrics.materials_summary) setEl("seeMaterials", metrics.materials_summary);
+  if (metrics.existing_structures_summary) setEl("seeExisting", metrics.existing_structures_summary);
+  if (metrics.max_cabin_guests > 0) {
+    setEl("seeStaffGuests", `Max ${metrics.max_cabin_guests} overnight guests across ${metrics.da_buildings.filter((b) => b.feature_type === "tourist_cabin").length} farm-stay cabin(s)`);
+  }
+  const wfChk = document.getElementById("seeWaterfront40");
+  if (wfChk && metrics.works_within_40m_waterfront) wfChk.checked = true;
+
+  if (metrics.inferred_dev_types.length) {
+    const infSet = new Set(metrics.inferred_dev_types);
+    document.querySelectorAll(".see-devtype-chk").forEach((chk) => {
+      if (forceOverwrite) chk.checked = infSet.has(chk.value);
+      else if (infSet.has(chk.value)) chk.checked = true;
+    });
+    syncSeeDevTypePriorityFromCheckboxes();
+  }
+  if (metrics.inferred_custom_dev_types) {
+    setEl("seeCustomDevTypes", metrics.inferred_custom_dev_types);
+  }
+
+  assessment.see_map_synced_once = true;
+  syncStateFromForm();
+  if (forceOverwrite) {
+    showToast(
+      `Synced SEE from Base Map: ${metrics.total_da_gfa_m2} m² DA GFA, ${metrics.max_height_m} m max height, ${metrics.required_parking_spaces} parking spaces, ~${metrics.est_vehicle_movements_per_day} veh/day.`,
+      "pass",
+      3600,
+    );
+  }
+}
+
+function applySiteMetricsToOssmForm() {
+  if (!assessment) return;
+  const metrics = computeUnifiedSiteMetrics(assessment, spatial);
+  if (!metrics.ossm_sources_preview.length) {
+    showToast("Place habitable buildings (Dwelling, Cabins, Food Shed) on the Shared Site Base Map first.", "warn", 3000);
+    return;
+  }
+  assessment.wastewater_sources = metrics.ossm_sources_preview.map((s) => ({ ...s }));
+  assessment.grease_arrestor_required = Boolean(metrics.ossm_grease_required);
+  const gChk = document.getElementById("mGreaseReq");
+  if (gChk) gChk.checked = assessment.grease_arrestor_required;
+
+  const types = new Set(metrics.ossm_sources_preview.map((s) => s.source_type));
+  const catSel = document.getElementById("mDevCategory");
+  if (catSel) {
+    if (types.size > 1 && types.has("food_processing_commercial")) catSel.value = "mixed_farm_development";
+    else if (types.has("agritourism_cabin")) catSel.value = "agritourism_cabins";
+    else if (types.has("food_processing_commercial")) catSel.value = "food_processing_commercial";
+    else if (types.has("secondary_dwelling") || metrics.ossm_sources_preview.filter((s) => s.source_type === "dwelling").length >= 2) catSel.value = "dual_occupancy";
+    else catSel.value = "single_dwelling";
+  }
+
+  // Also apply MGA56 wastewater pin setbacks if ETA/Septic pins are placed
+  const pinSetbacks = computePinSetbacksMeters(assessment.field_pins || [], spatial);
+  if (pinSetbacks?.boundary_m != null) document.getElementById("fDistBound").value = pinSetbacks.boundary_m;
+  if (pinSetbacks?.watercourse_m != null) document.getElementById("fDistWater").value = pinSetbacks.watercourse_m;
+
+  renderSourcesEditor();
+  syncStateFromForm();
+  showToast(
+    `Synced ${metrics.ossm_sources_preview.length} wastewater source(s) from Base Map${metrics.ossm_grease_required ? " (+ Grease Arrestor ON)" : ""} — OSmodel recalculated.`,
+    "pass",
+    3400,
+  );
+}
+
+document.getElementById("btnSyncSeeFromMap")?.addEventListener("click", () => applySiteMetricsToSeeForm(true));
+document.getElementById("btnSyncOssmFromMap")?.addEventListener("click", applySiteMetricsToOssmForm);
 
 // ============================================================================
 // STATEMENT OF ENVIRONMENTAL EFFECTS (SEE) BUILDER — LISMORE LEP 2012 & DCP
@@ -6525,7 +6845,7 @@ document.getElementById("btnAiDraftSee")?.addEventListener("click", async () => 
 
   btn.disabled = true;
   try {
-    const mapContext = buildMapContextForAi(assessment);
+    const mapContext = buildMapContextForAi(assessment, computeUnifiedSiteMetrics(assessment, spatial));
     const questionnaire = buildQuestionnairePayloadForAi(assessment, "see");
     const docSummary = getSharedProjectContextSummary("see");
     const rev = await runAiPreDraftReviewAndConfirm({
@@ -6731,7 +7051,7 @@ async function boot() {
       "photoFileInput", "photoCaptionInput", "pinTypeSelect",
       "aiDraftInstructions", "seeAiInstructions",
       "dashJobSearch", "dashJobStatusFilter",
-      "chkLayerCadastre", "chkLayerContours", "chkLayerWater", "chkLayerFootprints", "chkLayerLabels", "chkShowAllReportItems",
+      "chkLayerCadastre", "chkLayerRoads", "chkLayerContours", "chkLayerWater", "chkLayerFootprints", "chkLayerLabels", "chkShowAllReportItems",
       "drawLineTypeSelect", "drawZoneTypeSelect", "dpAreaOverrideInput",
       "pvReportType", "pvDrawingCode", "pvTitle",
       "ragQuestionInput", "ragCategorySelect", "ragIncludeSiteCtx",
@@ -6834,7 +7154,8 @@ async function boot() {
     reloadJobFiles: (jid) => loadJobFiles(jid),
     getAiHeaders,
     getSharedContext: getSharedProjectContextSummary,
-    getMapContext: () => buildMapContextForAi(assessment),
+    getSiteMetrics: () => computeUnifiedSiteMetrics(assessment, spatial),
+    getMapContext: () => buildMapContextForAi(assessment, computeUnifiedSiteMetrics(assessment, spatial)),
     getQuestionnaire: (kind) => buildQuestionnairePayloadForAi(assessment, kind),
     runPreDraftReview: (opts) =>
       runAiPreDraftReviewAndConfirm({

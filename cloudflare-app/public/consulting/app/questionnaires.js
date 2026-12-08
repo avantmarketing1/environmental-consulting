@@ -462,11 +462,18 @@ export function buildQuestionnairePayloadForAi(assessment, reportKey) {
  * Builds a concise, deterministic summary of ALL Map Studio pins, drawn CAD lines/polygons,
  * pinned distances, and multi-tank RFS SWS totals so Gemini sees every spatial detail on the map!
  */
-export function buildMapContextForAi(assessment) {
+export function buildMapContextForAi(assessment, siteMetrics = null) {
   if (!assessment) return null;
   const pins = (assessment.field_pins || []).map((p) => ({
     label: p.label,
     type: p.feature_type,
+    da_status: p.da_status ?? null,
+    change_of_use_type: p.change_of_use_type || null,
+    change_of_use_custom: p.change_of_use_custom || null,
+    bedrooms: p.bedrooms ?? null,
+    storeys: p.storeys ?? null,
+    building_height_m: p.building_height_m ?? null,
+    materials_colours: p.materials_colours || null,
     length_m: p.length_m ?? null,
     width_m: p.width_m ?? null,
     rotation_deg: p.rotation_deg ?? 0,
@@ -491,7 +498,7 @@ export function buildMapContextForAi(assessment) {
     title: pv.title,
   }));
   if (!pins.length && !drawings.length && !customSheets.length) return null;
-  return {
+  const ctxObj = {
     placed_pins_count: pins.length,
     rfs_water_tank_pins: rfsTanks.map((t) => t.label),
     rfs_turning_circle_pins: rfsTurning.map((t) => t.label),
@@ -499,6 +506,40 @@ export function buildMapContextForAi(assessment) {
     drawn_cad_features: drawings,
     saved_custom_plan_sheets: customSheets,
   };
+  if (siteMetrics) {
+    ctxObj.parametric_site_summary = {
+      public_road_frontage: siteMetrics.road_info,
+      total_da_gfa_m2: siteMetrics.total_da_gfa_m2,
+      existing_excluded_gfa_m2: siteMetrics.existing_excluded_gfa_m2,
+      max_height_m: siteMetrics.max_height_m,
+      max_storeys: siteMetrics.max_storeys,
+      min_front_setback_m: siteMetrics.min_front_setback_m,
+      min_side_setback_m: siteMetrics.min_side_setback_m,
+      min_rear_setback_m: siteMetrics.min_rear_setback_m,
+      required_parking_spaces_dcp_ch7: siteMetrics.required_parking_spaces,
+      est_vehicle_movements_per_day: siteMetrics.est_vehicle_movements_per_day,
+      driveway_length_m: siteMetrics.driveway_length_m,
+      rfs_70m_all_buildings_covered: siteMetrics.rfs_70m_all_covered,
+      rfs_70m_outside_buildings: siteMetrics.rfs_70m_failures,
+      nearest_waterway_to_works_m: siteMetrics.nearest_waterway_to_works_m,
+      works_within_40m_waterfront: siteMetrics.works_within_40m_waterfront,
+      buildings_schedule: (siteMetrics.buildings || []).map((b) => ({
+        label: b.label,
+        da_status: b.da_status,
+        change_of_use: b.change_of_use_custom || b.change_of_use_type || null,
+        bedrooms: b.bedrooms,
+        gfa_m2: b.gfa_m2,
+        height_m: b.building_height_m,
+        storeys: b.storeys,
+        materials: b.materials_colours || null,
+        front_setback_m: b.front_setback_m,
+        side_setback_m: b.side_setback_m,
+        rear_setback_m: b.rear_setback_m,
+        rfs_hose_reach_m: b.rfs_hose_reach_m,
+      })),
+    };
+  }
+  return ctxObj;
 }
 
 let activeReportKey = null;
