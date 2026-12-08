@@ -1,7 +1,7 @@
 /**
  * Shared Architectural / Engineering Pin Feature Registry, CAD Drawing Specs & Layer Filters.
  */
-import { escHtml as esc } from "./dom-utils.js?v=f93a8915";
+import { escHtml as esc } from "./dom-utils.js?v=59645714";
 
 
 /**

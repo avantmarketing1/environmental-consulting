@@ -7,8 +7,8 @@
  * payloads for SEE, OSSM, SECP/SWMP, VMP, and KPoM.
  */
 
-import { wgs84ToMga56 } from "./lismore-engine.js?v=f93a8915";
-import { BUILDING_DEFAULT_DIMS } from "./diagrams.js?v=f93a8915";
+import { wgs84ToMga56 } from "./lismore-engine.js?v=59645714";
+import { BUILDING_DEFAULT_DIMS } from "./diagrams.js?v=59645714";
 
 export const BUILDING_PIN_TYPES = new Set([
   "dwelling",
@@ -670,9 +670,24 @@ export function computeUnifiedSiteMetrics(assessment, spatial) {
     : null;
 
   // Driveway, RFS Turning, 70 m Hose Reach, 40 m Waterfront
+  // NOTE: Keep individual driveways separate — RFS PBP 2019 >200 m passing-bay trigger applies ONLY to a single continuous access >200 m!
   const driveways = drawings.filter((d) => d?.subtype === "driveway");
-  const drivewayLengthM = Math.round(driveways.reduce((s, d) => s + Number(d.length_m || 0), 0));
-  const drivewayWidthM = driveways.length ? Number(driveways[0].width_m || 4.0) : 4.0;
+  const drivewayItems = driveways.map((d, idx) => {
+    const lenM = Math.round(Number(d.length_m || 0) * 10) / 10;
+    const widM = Number(d.width_m || 4.0);
+    return {
+      label: d.label || `Driveway ${idx + 1}`,
+      length_m: lenM,
+      width_m: widM,
+      exceeds_200m: lenM > 200,
+    };
+  });
+  const drivewayCount = drivewayItems.length;
+  const drivewayTotalLengthM = Math.round(drivewayItems.reduce((s, d) => s + d.length_m, 0));
+  const maxSingleDrivewayLengthM = drivewayItems.length ? Math.round(Math.max(...drivewayItems.map((d) => d.length_m))) : 0;
+  const anyDrivewayExceeds200m = drivewayItems.some((d) => d.exceeds_200m);
+  const drivewayLengthM = drivewayTotalLengthM; // combined length used only for disturbed-area estimate
+  const drivewayWidthM = drivewayItems.length ? drivewayItems[0].width_m : 4.0;
   const hasRfsTurning = pins.some((p) => p?.feature_type === "rfs_turning_circle");
   const rfs70mAllCovered = daBuildings.length > 0 && rfsTankCoords.length > 0
     ? daBuildings.every((b) => b.within_rfs_70m === true)
@@ -806,7 +821,13 @@ export function computeUnifiedSiteMetrics(assessment, spatial) {
     inferred_custom_dev_types: inferredCustomTypes.join("; ") || null,
     materials_summary: materialsSummary,
     existing_structures_summary: existingStructuresSummary,
-    driveway_length_m: drivewayLengthM,
+    driveway_length_m: drivewayTotalLengthM,
+    driveway_total_length_m: drivewayTotalLengthM,
+    driveway_count: drivewayCount,
+    driveways: drivewayItems,
+    max_single_driveway_length_m: maxSingleDrivewayLengthM,
+    any_driveway_exceeds_200m: anyDrivewayExceeds200m,
+    has_multiple_driveways: drivewayCount > 1,
     driveway_width_m: drivewayWidthM,
     has_rfs_turning_circle: hasRfsTurning,
     rfs_70m_all_covered: rfs70mAllCovered,

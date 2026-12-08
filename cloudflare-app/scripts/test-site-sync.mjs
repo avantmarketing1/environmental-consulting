@@ -230,4 +230,20 @@ assert.ok(mm.min_front_setback_m > 25 && mm.min_front_setback_m < 45, `MultiPoly
 assert.ok(mm.min_side_setback_m > 40 && mm.min_side_setback_m < 60, `MultiPolygon side setback wrong: ${mm.min_side_setback_m}`);
 assert.ok(mm.min_rear_setback_m > 430 && mm.min_rear_setback_m < 480, `MultiPolygon rear setback wrong: ${mm.min_rear_setback_m}`);
 
-console.log("[PASS] Parametric Unified Site-Sync metrics, setbacks, rural road frontage, MultiPolygon, DA GFA, RFS 70m & OSSM hydraulic sync verified!");
+// 8. Two separate driveways (115 m + 98 m = 213 m combined) must NOT trigger RFS >200 m passing bay!
+const dualDwAssessment = {
+  ...ruralAssessment,
+  map_drawings: [
+    ...ruralAssessment.map_drawings,
+    { kind: "polyline", subtype: "driveway", label: "Dwelling Entrance", width_m: 4, length_m: 115, coords: [[-28.8050, 153.2002], [-28.8040, 153.2002]] },
+    { kind: "polyline", subtype: "driveway", label: "Cabin / Farm-Gate Entrance", width_m: 4, length_m: 98, coords: [[-28.8050, 153.2006], [-28.8042, 153.2006]] },
+  ],
+};
+const dm = computeUnifiedSiteMetrics(dualDwAssessment, ruralSpatial);
+assert.equal(dm.driveway_count, 2);
+assert.equal(dm.has_multiple_driveways, true);
+assert.equal(dm.driveway_total_length_m, 213);
+assert.equal(dm.max_single_driveway_length_m, 115);
+assert.equal(dm.any_driveway_exceeds_200m, false, "Two separate driveways <200 m each must NOT trigger >200 m passing bay!");
+
+console.log("[PASS] Parametric Unified Site-Sync metrics, setbacks, rural road frontage, MultiPolygon, multi-driveway PBP check, DA GFA, RFS 70m & OSSM hydraulic sync verified!");

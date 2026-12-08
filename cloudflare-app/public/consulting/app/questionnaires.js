@@ -5,7 +5,7 @@
  * so every non-compliance / variation gets a concrete, clause-cited performance-based merit argument.
  */
 
-import { escHtml as escQ } from "./dom-utils.js?v=f93a8915";
+import { escHtml as escQ } from "./dom-utils.js?v=59645714";
 
 export const REPORT_QUESTIONNAIRES = {
   see: {
@@ -512,7 +512,12 @@ export function buildMapContextForAi(assessment, siteMetrics = null) {
       min_rear_setback_m: siteMetrics.min_rear_setback_m,
       required_parking_spaces_dcp_ch7: siteMetrics.required_parking_spaces,
       est_vehicle_movements_per_day: siteMetrics.est_vehicle_movements_per_day,
-      driveway_length_m: siteMetrics.driveway_length_m,
+      driveway_count: siteMetrics.driveway_count,
+      multiple_separate_driveways: siteMetrics.has_multiple_driveways,
+      driveways_individual: siteMetrics.driveways,
+      max_single_driveway_length_m: siteMetrics.max_single_driveway_length_m,
+      combined_all_driveways_length_m: siteMetrics.driveway_total_length_m,
+      pbp_200m_passing_bay_triggered: siteMetrics.any_driveway_exceeds_200m,
       rfs_70m_all_buildings_covered: siteMetrics.rfs_70m_all_covered,
       rfs_70m_outside_buildings: siteMetrics.rfs_70m_failures,
       nearest_waterway_to_works_m: siteMetrics.nearest_waterway_to_works_m,

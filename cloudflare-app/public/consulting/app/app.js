@@ -5,7 +5,7 @@ import {
   renderCadLayoutSvg,
   runLismoreModelJS,
   wgs84ToMga56,
-} from "./lismore-engine.js?v=f93a8915";
+} from "./lismore-engine.js?v=59645714";
 import {
   BUILDING_DEFAULT_DIMS,
   DEFAULT_PIN_LAYERS,
@@ -34,7 +34,7 @@ import {
   renderSprayCrossSectionSvg,
   renderTreatmentTrainSvg,
   renderWastewaterDetailPlanSvg,
-} from "./diagrams.js?v=f93a8915";
+} from "./diagrams.js?v=59645714";
 import {
   deleteOfflineDraft,
   deleteOfflinePhoto,
@@ -48,7 +48,7 @@ import {
   rekeyOfflinePhotos,
   saveOfflineDraft,
   saveOfflinePhoto,
-} from "./offline-store.js?v=f93a8915";
+} from "./offline-store.js?v=59645714";
 import {
   ensureSpecialistState,
   hydrateSpecialistTabsFromState,
@@ -56,7 +56,7 @@ import {
   refreshAllSpecialistPreviews,
   renderSeeLiveComplianceMatrix,
   syncSpecialistTabsToState,
-} from "./specialist-reports.js?v=f93a8915";
+} from "./specialist-reports.js?v=59645714";
 import {
   buildMapContextForAi,
   buildQuestionnairePayloadForAi,
@@ -64,14 +64,14 @@ import {
   ensureQuestionnaireState,
   initQuestionnaires,
   updateAllQuestionnaireBadges,
-} from "./questionnaires.js?v=f93a8915";
+} from "./questionnaires.js?v=59645714";
 import {
   BUILDING_PIN_TYPES,
   CHANGE_OF_USE_LABELS,
   DA_STATUS_LABELS,
   computeUnifiedSiteMetrics,
   resolveBuildingMeta,
-} from "./site-sync.js?v=f93a8915";
+} from "./site-sync.js?v=59645714";
 import {
   closeAiReviewModal,
   closeSavedClarificationsModal,
@@ -79,7 +79,7 @@ import {
   openSavedClarificationsModal,
   runAiPreDraftReviewAndConfirm,
   updateAllClarificationBadges,
-} from "./ai-review.js?v=f93a8915";
+} from "./ai-review.js?v=59645714";
 import {
   closeDrawingLightbox,
   downloadBlob,
@@ -90,11 +90,11 @@ import {
   rasterizeSvgToPngArrayBuffer,
   showConfirmDialog,
   showToast,
-} from "./dom-utils.js?v=f93a8915";
-import { callPyWorker, getPyWorker, logExport } from "./pyodide-client.js?v=f93a8915";
-import { createBlankAssessment } from "./default-assessment.js?v=f93a8915";
-import { createMediaStudioController } from "./media-studio.js?v=f93a8915";
-import { createBuildingScheduleController } from "./building-schedule.js?v=f93a8915";
+} from "./dom-utils.js?v=59645714";
+import { callPyWorker, getPyWorker, logExport } from "./pyodide-client.js?v=59645714";
+import { createBlankAssessment } from "./default-assessment.js?v=59645714";
+import { createMediaStudioController } from "./media-studio.js?v=59645714";
+import { createBuildingScheduleController } from "./building-schedule.js?v=59645714";
 
 // ============================================================================
 // STATE & OFFLINE LOCAL MIRROR

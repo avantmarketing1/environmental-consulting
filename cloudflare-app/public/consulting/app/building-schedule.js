@@ -2,13 +2,13 @@
  * Parametric Unified Site Building Schedule & Cross-Report Sync UI Controller (SEE / OSSM / Base Map).
  */
 
-import { escHtml, showToast } from "./dom-utils.js?v=f93a8915";
-import { computePinSetbacksMeters } from "./lismore-engine.js?v=f93a8915";
+import { escHtml, showToast } from "./dom-utils.js?v=59645714";
+import { computePinSetbacksMeters } from "./lismore-engine.js?v=59645714";
 import {
   CHANGE_OF_USE_LABELS,
   DA_STATUS_LABELS,
   computeUnifiedSiteMetrics,
-} from "./site-sync.js?v=f93a8915";
+} from "./site-sync.js?v=59645714";
 
 export function renderBuildingScheduleCardHtml(metrics, contextMode = "see") {
   const bldgs = metrics.buildings || [];
@@ -84,7 +84,7 @@ export function renderBuildingScheduleCardHtml(metrics, contextMode = "see") {
             ${roadBadge}
             ${rfsBadge}
             ${creekBadge}
-            ${metrics.driveway_length_m > 0 ? `<span class="badge badge-info">Driveway: ${metrics.driveway_length_m} m (${metrics.driveway_width_m} m wide)</span>` : ""}
+            ${metrics.driveway_count > 1 ? `<span class="badge badge-info">🚗 ${metrics.driveway_count} Separate Driveways (Max: ${metrics.max_single_driveway_length_m} m${metrics.any_driveway_exceeds_200m ? " · >200m passing bay" : " · all ≤200m ✓"})</span>` : metrics.driveway_length_m > 0 ? `<span class="badge badge-info">Driveway: ${metrics.driveway_length_m} m (${metrics.driveway_width_m} m wide)</span>` : ""}
           </div>
         </div>
         ${contextMode === "base" ? `<button type="button" class="btn btn-accent btn-sm" data-quick-sync-see>↻ Push to SEE Step 1</button>` : ""}
