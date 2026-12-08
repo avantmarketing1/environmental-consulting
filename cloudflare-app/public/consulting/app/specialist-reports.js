@@ -12,7 +12,7 @@ import {
   renderSecpRusleChartSvg,
   renderVmpKpiTimelineSvg,
   renderVmpStratumCrossSectionSvg,
-} from "./diagrams.js?v=36";
+} from "./diagrams.js?v=37";
 
 let ctx = null;
 const compiledSpec = { secp: null, vmp: null, kpom: null, rfi: null };

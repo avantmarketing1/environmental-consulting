@@ -34,7 +34,7 @@ import {
   renderSprayCrossSectionSvg,
   renderTreatmentTrainSvg,
   renderWastewaterDetailPlanSvg,
-} from "./diagrams.js?v=36";
+} from "./diagrams.js?v=37";
 import {
   deleteOfflineDraft,
   deleteOfflinePhoto,
@@ -56,7 +56,7 @@ import {
   refreshAllSpecialistPreviews,
   renderSeeLiveComplianceMatrix,
   syncSpecialistTabsToState,
-} from "./specialist-reports.js?v=30";
+} from "./specialist-reports.js?v=31";
 import {
   buildMapContextForAi,
   buildQuestionnairePayloadForAi,
@@ -115,6 +115,7 @@ let activeBasemap = localStorage.getItem("ftf_basemap") || "satellite";
 let activeMapReportFilter = "all";
 let drawMode = null; // { kind: "polyline"|"polygon"|"dimension", subtype: string, points: [lat, lng][] }
 let editingDrawingId = null;
+let editingPlanViewIdx = null;
 let measureModeActive = false;
 let measurePoints = [];
 let boundaryEditMode = false;
@@ -253,6 +254,7 @@ document.addEventListener("keydown", (e) => {
     }
     const pvPanel = document.getElementById("planViewCapturePanel");
     if (pvPanel) pvPanel.style.display = "none";
+    editingPlanViewIdx = null;
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
@@ -696,11 +698,49 @@ function populateSelects() {
     .join("");
 }
 
+const PURE_WASTEWATER_PIN_TYPES = new Set([
+  "septic_tank",
+  "awts",
+  "composting_toilet",
+  "distribution_box",
+  "grease_arrestor",
+  "reed_bed",
+  "pump_well",
+  "eta_bed",
+  "reserve_laa",
+  "borehole",
+]);
+
+function tidyLegacyPinLayers(forceResetAll = false) {
+  let changed = 0;
+  for (const p of assessment?.field_pins || []) {
+    if (!p) continue;
+    if (forceResetAll) {
+      const def = [...(DEFAULT_PIN_LAYERS[p.feature_type] || ["common"])];
+      if (JSON.stringify(p.layers || []) !== JSON.stringify(def)) changed++;
+      p.layers = def;
+      delete p.layers_customized;
+    } else if (
+      PURE_WASTEWATER_PIN_TYPES.has(p.feature_type) &&
+      !p.layers_customized &&
+      Array.isArray(p.layers) &&
+      p.layers.includes("see") &&
+      p.layers.includes("ossm") &&
+      p.layers.length === 2
+    ) {
+      p.layers = ["ossm"];
+      changed++;
+    }
+  }
+  return changed;
+}
+
 function hydrateFormFromState() {
   const a = assessment;
   a.field_pins = Array.isArray(a.field_pins) ? a.field_pins : [];
   a.map_drawings = Array.isArray(a.map_drawings) ? a.map_drawings : [];
   a.custom_plan_views = Array.isArray(a.custom_plan_views) ? a.custom_plan_views : [];
+  tidyLegacyPinLayers(false);
   ensureQuestionnaireState(a);
   ensureAiClarificationsState(a);
   updateAllQuestionnaireBadges(a);
@@ -836,11 +876,25 @@ function hydrateFormFromState() {
     setC("seeCattleDip", s.near_legacy_cattle_dip);
     setC("seeWaterfront40", s.works_within_40m_waterfront);
     setC("seeNewCrossover", s.new_or_upgraded_driveway_crossover);
+    setC("chkSeeIncludeAutoPinMap", s.include_auto_pin_map !== false);
+    const scn = s.custom_narratives || {};
+    setV("seeNarExec", scn.executive_summary || "");
+    setV("seeNarSite", scn.site_and_locality_context || "");
+    setV("seeNarProp", scn.proposal_details_narrative || "");
+    setV("seeNarZone", scn.statutory_zone_justification || "");
+    setV("seeNarImp", scn.environmental_impacts_and_mitigation || "");
+    setV("seeNarSuit", scn.site_suitability_and_public_interest || "");
   } else {
     document.querySelectorAll(".see-devtype-chk").forEach((chk) => { chk.checked = false; });
     syncSeeCheckboxesFromPrimarySelect();
     const customEl = document.getElementById("seeCustomDevTypes");
     if (customEl) customEl.value = "";
+    const incAutoEl = document.getElementById("chkSeeIncludeAutoPinMap");
+    if (incAutoEl) incAutoEl.checked = true;
+    ["seeNarExec", "seeNarSite", "seeNarProp", "seeNarZone", "seeNarImp", "seeNarSuit"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = "";
+    });
   }
 
   ensureSpecialistState(a);
@@ -1101,15 +1155,39 @@ function renderReadinessBars() {
   if (seeBar) {
     const seeSummary = (document.getElementById("seeSummary")?.value || "").trim();
     const linkOssm = document.getElementById("seeLinkOssm")?.checked !== false;
+    const includeAutoPin = document.getElementById("chkSeeIncludeAutoPinMap")?.checked !== false;
+    const seeCustomViews = (assessment.custom_plan_views || []).filter((pv) => String(pv.report_type || "").toLowerCase() === "see");
+    const mapCodes = ["SEE-GIS-01"];
+    if (includeAutoPin && pinCount > 0) mapCodes.push("SEE-GIS-02");
+    seeCustomViews.forEach((pv) => mapCodes.push(pv.drawing_code || "SEE-CUSTOM"));
+    const seeQEntries = Object.values(assessment.questionnaires?.see || {}).filter((x) => x && x.status);
+    const seeQaCount = (assessment.ai_clarifications?.see || []).length;
+    const hasCustomProse = ["seeNarExec", "seeNarSite", "seeNarProp", "seeNarZone", "seeNarImp", "seeNarSuit"]
+      .some((id) => (document.getElementById(id)?.value || "").trim().length > 0);
+    const proseBadge = document.getElementById("seeProseStatusBadge");
+    if (proseBadge) {
+      proseBadge.textContent = hasCustomProse ? "✓ Custom Gemini Prose Loaded" : "Standard Template";
+      proseBadge.className = `badge ${hasCustomProse ? "badge-pass" : "badge-info"}`;
+    }
     seeBar.innerHTML =
       `<strong style="color:var(--heading); margin-right:4px;">DA Readiness:</strong>` +
       chip(hasGis ? "ok" : "warn", hasGis ? "✓ Live LEP / Hazard GIS" : "⚠ Fetch Live GIS", "panel-hub") +
       chip(photoCnt > 0 ? "ok" : "warn", photoCnt > 0 ? `✓ ${photoCnt} Site Photo${photoCnt === 1 ? "" : "s"}` : "⚠ Add Site Photos", "panel-field") +
       chip(seeSummary.length > 10 ? "ok" : "warn", seeSummary.length > 10 ? "✓ Proposal Summary" : "⚠ Add Proposal Summary", "panel-see-plan") +
-      chip(linkOssm ? "ok" : "warn", linkOssm ? "✓ Linked OSSM Cl. 6.9" : "○ OSSM Unlinked", "panel-see-plan");
+      chip(linkOssm ? "ok" : "warn", linkOssm ? "✓ Linked OSSM Cl. 6.9" : "○ OSSM Unlinked", "panel-see-plan") +
+      chip("ok", `🗺 ${mapCodes.length} SEE Map${mapCodes.length === 1 ? "" : "s"} (${mapCodes.join(", ")})`, "panel-hub") +
+      `<button type="button" class="readiness-chip ${seeQEntries.length >= 6 ? "ok" : "warn"}" data-readiness-action="see-q">${seeQEntries.length > 0 ? `✓ DA Questionnaire (${seeQEntries.length}/12)` : "○ DA Questionnaire (0/12)"}</button>` +
+      (seeQaCount > 0 ? `<button type="button" class="readiness-chip ok" data-readiness-action="see-qa">💬 ${seeQaCount} Saved AI Q&amp;A</button>` : "") +
+      `<span class="readiness-chip ${hasCustomProse ? "ok" : "warn"}" style="cursor:default;">${hasCustomProse ? "✓ Gemini Prose Ready" : "○ Standard Prose"}</span>`;
     seeBar.querySelectorAll("[data-jump-panel]").forEach((b) =>
       b.addEventListener("click", () => switchTab(b.dataset.jumpPanel)),
     );
+    seeBar.querySelector('[data-readiness-action="see-q"]')?.addEventListener("click", () => {
+      document.querySelector('[data-open-questionnaire="see"]')?.click();
+    });
+    seeBar.querySelector('[data-readiness-action="see-qa"]')?.addEventListener("click", () => {
+      document.querySelector('[data-open-saved-qa="see"]')?.click();
+    });
   }
 }
 
@@ -1278,11 +1356,22 @@ async function buildWholeLotGisSvgWithBackdrop(drawingCode, submissionLabel) {
   });
 }
 
+function inferReportFilterFromCode(drawingCode) {
+  const dc = String(drawingCode || "").toUpperCase();
+  if (dc.startsWith("OSSM")) return "ossm";
+  if (dc.startsWith("SEE")) return "see";
+  if (dc.startsWith("SECP")) return "secp";
+  if (dc.startsWith("VMP")) return "vmp";
+  if (dc.startsWith("KPOM")) return "kpom";
+  return "all";
+}
+
 async function buildPinDetailSvgWithBackdrop(drawingCode, submissionLabel) {
   const mode = getPinMapBackdropMode();
-  const vp = computePinMapViewport(assessment, spatial);
+  const reportFilter = inferReportFilterFromCode(drawingCode);
+  const vp = computePinMapViewport(assessment, spatial, { reportFilter });
   if (!vp) {
-    return renderGisPinDetailMapSvg(assessment, spatial, { drawingCode, submissionLabel, model: lastModel, backdropMode: "vector" });
+    return renderGisPinDetailMapSvg(assessment, spatial, { drawingCode, submissionLabel, reportFilter, model: lastModel, backdropMode: "vector" });
   }
   let aerial = null;
   if (mode === "aerial") {
@@ -1291,6 +1380,7 @@ async function buildPinDetailSvgWithBackdrop(drawingCode, submissionLabel) {
   return renderGisPinDetailMapSvg(assessment, spatial, {
     drawingCode,
     submissionLabel,
+    reportFilter,
     model: lastModel,
     backdropMode: aerial ? "aerial" : "vector",
     aerialDataUrl: aerial?.dataUrl || null,
@@ -1395,14 +1485,15 @@ function renderEmbeddedDrawingsPreview() {
   if (elSeePinMap) elSeePinMap.innerHTML = vectorSeePinSvg;
 
   if (getPinMapBackdropMode() === "aerial") {
-    const hasPinsVp = Boolean(computePinMapViewport(assessment, spatial));
+    const hasOssmPinsVp = Boolean(computePinMapViewport(assessment, spatial, { reportFilter: "ossm" }));
+    const hasSeePinsVp = Boolean(computePinMapViewport(assessment, spatial, { reportFilter: "see" }));
     const hasWwVp = Boolean(computeWastewaterDetailViewport(assessment, spatial));
     Promise.all([
       spatial?.parcel_geojson ? buildWholeLotGisSvgWithBackdrop("OSSM-GIS-01", "S68 SUBMISSION") : Promise.resolve(null),
       spatial?.parcel_geojson ? buildWholeLotGisSvgWithBackdrop("SEE-GIS-01", "DA SUBMISSION") : Promise.resolve(null),
-      hasPinsVp ? buildPinDetailSvgWithBackdrop("OSSM-GIS-02", "S68 SUBMISSION") : Promise.resolve(null),
+      hasOssmPinsVp ? buildPinDetailSvgWithBackdrop("OSSM-GIS-02", "S68 SUBMISSION") : Promise.resolve(null),
       hasWwVp ? buildWastewaterDetailSvgWithBackdrop("OSSM-GIS-03", "S68 SUBMISSION") : Promise.resolve(null),
-      hasPinsVp ? buildPinDetailSvgWithBackdrop("SEE-GIS-02", "DA SUBMISSION") : Promise.resolve(null),
+      hasSeePinsVp ? buildPinDetailSvgWithBackdrop("SEE-GIS-02", "DA SUBMISSION") : Promise.resolve(null),
     ]).then(([ossmWholeSvg, seeWholeSvg, ossmAerialSvg, wwDetailAerialSvg, seeAerialSvg]) => {
       if (seq !== pinMapPreviewSeq) return;
       if (elGis && ossmWholeSvg) elGis.innerHTML = ossmWholeSvg;
@@ -1412,6 +1503,8 @@ function renderEmbeddedDrawingsPreview() {
       if (elSeePinMap && seeAerialSvg) elSeePinMap.innerHTML = seeAerialSvg;
     }).catch(() => {});
   }
+
+  renderAllReportCustomPlanPreviews(seq);
 
   const hasGrease = (lastModel.grease_arrestor_min_l || 0) > 0;
   if (elGrWrap) elGrWrap.style.display = hasGrease ? "block" : "none";
@@ -2740,6 +2833,7 @@ function renderMapPins() {
         curPin.length_m = nextLen ? Number(nextLen) : null;
         curPin.width_m = nextWid ? Number(nextWid) : null;
         curPin.layers = checkedLayers.length ? checkedLayers : ["common"];
+        curPin.layers_customized = true;
         marker.closePopup();
         recomputePinLocalCoords();
         renderMapPins();
@@ -2836,28 +2930,42 @@ function renderMapPins() {
     return;
   }
 
+  const visibleCount = pins.filter((p) => itemMatchesReportFilter(p, activeMapReportFilter)).length;
+  const filterNote = activeMapReportFilter === "all" ? `${pins.length}` : `${visibleCount} of ${pins.length} shown (${activeMapReportFilter.toUpperCase()} layer)`;
   listEl.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-      <strong style="color:var(--heading);">Placed Site Pins (${pins.length}) — drag cards to set plan legend order, click to edit:</strong>
-      <button type="button" id="btnClearAllPins" class="btn btn-danger-outline btn-sm" style="padding:2px 8px; font-size:0.72rem;">Clear All Pins</button>
+      <strong style="color:var(--heading);">Placed Site Pins (${filterNote}) — drag cards to set plan legend order, click to edit:</strong>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button type="button" id="btnResetPinLayers" class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:0.72rem;" title="Reset all pins back to clean default report layers (keeps wastewater pins on OSSM only)">🧹 Reset Pin Layers</button>
+        <button type="button" id="btnClearAllPins" class="btn btn-danger-outline btn-sm" style="padding:2px 8px; font-size:0.72rem;">Clear All Pins</button>
+      </div>
     </div>
     <div class="pin-manager-list" id="pinManagerList">
-      ${pins.map((p, idx) => `
-        <div class="pin-card" draggable="true" data-pin-idx="${idx}">
+      ${pins.map((p, idx) => {
+        const effLayers = getEffectiveLayersForItem(p);
+        const isShown = itemMatchesReportFilter(p, activeMapReportFilter);
+        const layerTags = effLayers.map((l) => {
+          const lbl = l === "common" ? "ALL" : l.toUpperCase();
+          return `<span class="pin-layer-tag layer-${escHtml(l)}">${escHtml(lbl)}</span>`;
+        }).join("");
+        return `
+        <div class="pin-card${isShown ? "" : " pin-card-dimmed"}" draggable="true" data-pin-idx="${idx}">
           <div class="pin-card-main" data-zoom-pin="${idx}" title="Drag to reorder legend · Click to pan &amp; open editor">
             <span class="pin-drag-handle" aria-hidden="true">⋮⋮</span>
             ${renderPinMarkerSvg(p.feature_type, 24)}
             <div style="min-width:0;">
               <div class="pin-card-title">${escHtml(p.label)}</div>
               <div class="pin-card-coords">E ${Math.round(p.easting_mga56 || 0)} · N ${Math.round(p.northing_mga56 || 0)}</div>
+              <div class="pin-layer-tags">${layerTags}</div>
             </div>
           </div>
           <div class="pin-card-actions">
-            <button type="button" class="pin-icon-btn" data-edit-pin="${idx}" title="Rename, change type or rotate">✎</button>
+            <button type="button" class="pin-icon-btn" data-edit-pin="${idx}" title="Rename, change type, layers or rotate">✎</button>
             <button type="button" class="pin-icon-btn danger" data-rm-pin="${idx}" title="Delete pin">✕</button>
           </div>
         </div>
-      `).join("")}
+      `;
+      }).join("")}
     </div>
     ${setbackBanner}
   `;
@@ -2923,6 +3031,13 @@ function renderMapPins() {
       syncStateFromForm();
       showToast(`Removed pin "${removed?.label || "Pin"}".`, "warn", 2000);
     });
+  });
+
+  document.getElementById("btnResetPinLayers")?.addEventListener("click", () => {
+    const n = tidyLegacyPinLayers(true);
+    renderMapPins();
+    syncStateFromForm();
+    showToast(n > 0 ? `Tidied report layers on ${n} pin${n === 1 ? "" : "s"} (wastewater pins now OSSM-only).` : "All pins already use clean default report layers.", "pass", 2800);
   });
 
   document.getElementById("btnClearAllPins")?.addEventListener("click", async () => {
@@ -3393,24 +3508,41 @@ function syncPlanViewLayerDefaults(rep) {
   if (codeInp) codeInp.value = nextDrawingCodeForReport(r);
 }
 
-function openPlanViewCapturePanel() {
+function openPlanViewCapturePanel(editIdx = null) {
   if (!wbMap) return;
   const panel = document.getElementById("planViewCapturePanel");
   if (!panel) return;
+  editingPlanViewIdx = Number.isInteger(editIdx) ? editIdx : null;
   const repSel = document.getElementById("pvReportType");
-  if (repSel && activeMapReportFilter !== "all") repSel.value = activeMapReportFilter;
-  const curRep = repSel?.value || "ossm";
-  syncPlanViewLayerDefaults(curRep);
+  const codeInp = document.getElementById("pvDrawingCode");
   const titleInp = document.getElementById("pvTitle");
-  if (titleInp) {
-    const defaultTitles = {
-      ossm: "Wastewater System Detail Plan",
-      see: "Proposed Site & RFS Bushfire Access Plan",
-      secp: "Erosion & Sediment Control Detail Plan",
-      vmp: "Vegetation Restoration & Buffer Plan",
-      kpom: "Koala Habitat & Offset Plan",
-    };
-    titleInp.value = defaultTitles[curRep] || "Custom Site Plan";
+  const saveBtn = document.getElementById("btnSavePlanView");
+
+  if (editingPlanViewIdx != null && assessment?.custom_plan_views?.[editingPlanViewIdx]) {
+    const pv = assessment.custom_plan_views[editingPlanViewIdx];
+    if (repSel) repSel.value = pv.report_type || "see";
+    if (codeInp) codeInp.value = pv.drawing_code || "";
+    if (titleInp) titleInp.value = pv.title || "";
+    const activeL = new Set(pv.include_layers || ["common", pv.report_type || "see"]);
+    document.querySelectorAll("#planViewCapturePanel .pv-layer-chk").forEach((chk) => {
+      chk.checked = activeL.has(chk.value);
+    });
+    if (saveBtn) saveBtn.textContent = "💾 Update Plan Sheet (Keeps Bounds)";
+  } else {
+    if (repSel && activeMapReportFilter !== "all") repSel.value = activeMapReportFilter;
+    const curRep = repSel?.value || "ossm";
+    syncPlanViewLayerDefaults(curRep);
+    if (titleInp) {
+      const defaultTitles = {
+        ossm: "Wastewater System Detail Plan",
+        see: "Proposed Site & RFS Bushfire Access Plan",
+        secp: "Erosion & Sediment Control Detail Plan",
+        vmp: "Vegetation Restoration & Buffer Plan",
+        kpom: "Koala Habitat & Offset Plan",
+      };
+      titleInp.value = defaultTitles[curRep] || "Custom Site Plan";
+    }
+    if (saveBtn) saveBtn.textContent = "💾 Save Custom Plan Sheet";
   }
   panel.style.display = "block";
 }
@@ -3424,6 +3556,24 @@ function saveCapturedPlanView() {
   const includeLayers = Array.from(document.querySelectorAll("#planViewCapturePanel .pv-layer-chk:checked")).map((c) => c.value);
 
   assessment.custom_plan_views = assessment.custom_plan_views || [];
+  if (editingPlanViewIdx != null && assessment.custom_plan_views[editingPlanViewIdx]) {
+    const existing = assessment.custom_plan_views[editingPlanViewIdx];
+    existing.report_type = reportType;
+    existing.drawing_code = drawingCode;
+    existing.title = title;
+    existing.include_layers = includeLayers.length ? includeLayers : ["common", reportType];
+    existing.show_contours = document.getElementById("chkLayerContours")?.checked !== false;
+    existing.show_watercourses = document.getElementById("chkLayerWater")?.checked !== false;
+    existing.show_cadastre = document.getElementById("chkLayerCadastre")?.checked !== false;
+    editingPlanViewIdx = null;
+    const panel = document.getElementById("planViewCapturePanel");
+    if (panel) panel.style.display = "none";
+    renderCustomPlanSheetsList();
+    syncStateFromForm();
+    showToast(`Updated custom plan sheet "${drawingCode}: ${title}".`, "pass", 2800);
+    return;
+  }
+
   assessment.custom_plan_views.push({
     id: `pv_${Date.now().toString(36)}`,
     report_type: reportType,
@@ -3470,9 +3620,11 @@ function renderCustomPlanSheetsList() {
               <span style="font-size:0.78rem; color:var(--ink);">${escHtml(pv.title)}</span>
               <span style="font-size:0.7rem; color:var(--muted);">Layers: ${escHtml((pv.include_layers || []).map((l) => l.toUpperCase()).join(", "))}</span>
             </div>
-            <div style="display:flex; gap:5px;">
-              <button type="button" class="btn btn-outline btn-sm" data-pv-preview="${idx}" style="padding:2px 8px; font-size:0.72rem;">👁 Preview Plan</button>
-              <button type="button" class="btn btn-outline btn-sm" data-pv-zoom="${idx}" style="padding:2px 8px; font-size:0.72rem;">⌖ Zoom Map</button>
+            <div style="display:flex; gap:5px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline btn-sm" data-pv-preview="${idx}" style="padding:2px 8px; font-size:0.72rem;">👁 Preview</button>
+              <button type="button" class="btn btn-outline btn-sm" data-pv-zoom="${idx}" style="padding:2px 8px; font-size:0.72rem;">⌖ Zoom</button>
+              <button type="button" class="btn btn-outline btn-sm" data-pv-reframe="${idx}" style="padding:2px 8px; font-size:0.72rem;" title="Update this sheet's framing bounds to the current map view">↻ Re-frame</button>
+              <button type="button" class="btn btn-outline btn-sm" data-pv-edit="${idx}" style="padding:2px 8px; font-size:0.72rem;" title="Edit title, drawing code, report or layers">✎ Edit</button>
               <button type="button" class="btn btn-danger-outline btn-sm" data-pv-del="${idx}" style="padding:2px 7px; font-size:0.72rem;">✕</button>
             </div>
           </div>
@@ -3492,7 +3644,7 @@ function renderCustomPlanSheetsList() {
         openSvgLightbox(`${pv.drawing_code} — ${pv.title}`, svg);
       } finally {
         btn.disabled = false;
-        btn.textContent = "👁 Preview Plan";
+        btn.textContent = "👁 Preview";
       }
     });
   });
@@ -3506,6 +3658,29 @@ function renderCustomPlanSheetsList() {
     });
   });
 
+  el.querySelectorAll("[data-pv-reframe]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const pv = assessment.custom_plan_views[Number(btn.dataset.pvReframe)];
+      if (!pv || !wbMap) return;
+      const b = wbMap.getBounds();
+      pv.bounds = {
+        south: Number(b.getSouth().toFixed(6)),
+        west: Number(b.getWest().toFixed(6)),
+        north: Number(b.getNorth().toFixed(6)),
+        east: Number(b.getEast().toFixed(6)),
+      };
+      renderCustomPlanSheetsList();
+      syncStateFromForm();
+      showToast(`Re-framed "${pv.drawing_code}" to current map view.`, "pass", 2400);
+    });
+  });
+
+  el.querySelectorAll("[data-pv-edit]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      openPlanViewCapturePanel(Number(btn.dataset.pvEdit));
+    });
+  });
+
   el.querySelectorAll("[data-pv-del]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const removed = assessment.custom_plan_views.splice(Number(btn.dataset.pvDel), 1)[0];
@@ -3514,6 +3689,122 @@ function renderCustomPlanSheetsList() {
       showToast(`Deleted custom plan sheet "${removed?.drawing_code || "Plan"}".`, "warn", 2000);
     });
   });
+}
+
+function renderAllReportCustomPlanPreviews(seq) {
+  const allViews = assessment?.custom_plan_views || [];
+  const isAerial = getPinMapBackdropMode() === "aerial";
+
+  // Update SEE auto-pin-map toggle visual state & dynamic summary heading
+  const incAuto = document.getElementById("chkSeeIncludeAutoPinMap")?.checked !== false;
+  const seePinWrap = document.getElementById("prevSeePinMapWrap");
+  const seeExclBadge = document.getElementById("seePinMapExcludedBadge");
+  if (seePinWrap) seePinWrap.classList.toggle("map-sheet-excluded", !incAuto);
+  if (seeExclBadge) seeExclBadge.style.display = incAuto ? "none" : "inline-flex";
+
+  const seeViews = allViews.filter((pv) => String(pv.report_type || "").toLowerCase() === "see");
+  const seeCodes = ["SEE-GIS-01"];
+  if (incAuto) seeCodes.push("SEE-GIS-02");
+  seeViews.forEach((pv) => seeCodes.push(pv.drawing_code || "SEE-CUSTOM"));
+
+  const seeSummaryEl = document.getElementById("seeMapsPreviewSummary");
+  if (seeSummaryEl) {
+    seeSummaryEl.textContent = `Preview Embedded GIS Maps Included in Compiled SEE .DOCX (${seeCodes.join(", ")})`;
+  }
+  const seeCountBadge = document.getElementById("prevSeeCustomPlansCount");
+  if (seeCountBadge) seeCountBadge.textContent = `${seeViews.length} custom sheet${seeViews.length === 1 ? "" : "s"}`;
+
+  // Update SEE Tab 2 (Live LEP/DCP & Maps) queued maps summary pills
+  const seeMatrixBox = document.getElementById("seeMatrixMapsSummary");
+  if (seeMatrixBox) {
+    const pills = [
+      `<span class="badge badge-pass">✓ SEE-GIS-01 · Whole-Lot Location</span>`,
+      incAuto
+        ? `<span class="badge badge-pass">✓ SEE-GIS-02 · Auto Features Overview</span>`
+        : `<span class="badge badge-warn">○ SEE-GIS-02 · Excluded (Custom Sheets Active)</span>`,
+      ...seeViews.map((pv) => `<span class="badge badge-pass">✓ ${escHtml(pv.drawing_code)} · ${escHtml(pv.title)}</span>`),
+    ];
+    seeMatrixBox.innerHTML = pills.join("");
+  }
+
+  const slots = [
+    { kind: "see", wrapId: "prevSeeCustomPlansWrap", gridId: "prevSeeCustomPlans" },
+    { kind: "ossm", wrapId: "prevOssmCustomPlansWrap", gridId: "prevOssmCustomPlans" },
+    { kind: "secp", wrapId: "prevSecpCustomPlansWrap", gridId: "prevSecpCustomPlans" },
+    { kind: "vmp", wrapId: "prevVmpCustomPlansWrap", gridId: "prevVmpCustomPlans" },
+    { kind: "kpom", wrapId: "prevKpomCustomPlansWrap", gridId: "prevKpomCustomPlans" },
+  ];
+
+  for (const slot of slots) {
+    const wrap = document.getElementById(slot.wrapId);
+    const grid = document.getElementById(slot.gridId);
+    if (!wrap || !grid) continue;
+    const matched = allViews
+      .map((pv, globalIdx) => ({ pv, globalIdx }))
+      .filter(({ pv }) => String(pv.report_type || "").toLowerCase() === slot.kind);
+    if (!matched.length) {
+      wrap.style.display = "none";
+      grid.innerHTML = "";
+      continue;
+    }
+    wrap.style.display = "block";
+    grid.innerHTML = matched
+      .map(({ pv, globalIdx }) => {
+        const frameId = `prevCustomSheet_${slot.kind}_${globalIdx}`;
+        const layersTxt = (pv.include_layers || []).map((l) => l.toUpperCase()).join(", ");
+        return `
+          <div>
+            <div class="custom-sheet-card-hdr">
+              <div class="kpi-label" style="margin:0;">${escHtml(pv.drawing_code)} — ${escHtml(pv.title)} <span style="font-weight:500; opacity:0.8;">(${escHtml(layersTxt)})</span></div>
+              <div style="display:flex; gap:4px;">
+                <button type="button" class="btn btn-outline btn-sm" data-prev-pv-goto="${globalIdx}" style="padding:1px 6px; font-size:0.68rem;" title="Jump to this view in Map Studio">⌖ Studio</button>
+                <button type="button" class="btn btn-danger-outline btn-sm" data-prev-pv-del="${globalIdx}" style="padding:1px 6px; font-size:0.68rem;" title="Remove custom plan sheet">✕</button>
+              </div>
+            </div>
+            <div class="drawing-frame" id="${frameId}" data-zoom-title="${escHtml(`${pv.drawing_code} — ${pv.title}`)}"></div>
+          </div>
+        `;
+      })
+      .join("");
+
+    // Render crisp vector immediately, then upgrade to aerial backdrop if enabled
+    matched.forEach(({ pv, globalIdx }) => {
+      const frame = document.getElementById(`prevCustomSheet_${slot.kind}_${globalIdx}`);
+      if (!frame) return;
+      frame.innerHTML = renderCustomPlanViewSvg(assessment, spatial, pv, { model: lastModel, backdropMode: "vector" });
+      if (isAerial) {
+        buildCustomPlanViewSvgWithBackdrop(pv)
+          .then((aerialSvg) => {
+            if (seq !== pinMapPreviewSeq) return;
+            const liveFrame = document.getElementById(`prevCustomSheet_${slot.kind}_${globalIdx}`);
+            if (liveFrame && aerialSvg) liveFrame.innerHTML = aerialSvg;
+          })
+          .catch(() => {});
+      }
+    });
+
+    grid.querySelectorAll("[data-prev-pv-goto]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pv = assessment?.custom_plan_views?.[Number(btn.dataset.prevPvGoto)];
+        switchTab("panel-hub");
+        setTimeout(() => {
+          if (pv?.bounds && wbMap) {
+            wbMap.invalidateSize();
+            wbMap.fitBounds([[pv.bounds.south, pv.bounds.west], [pv.bounds.north, pv.bounds.east]]);
+          }
+        }, 120);
+      });
+    });
+
+    grid.querySelectorAll("[data-prev-pv-del]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const removed = assessment.custom_plan_views.splice(Number(btn.dataset.prevPvDel), 1)[0];
+        renderCustomPlanSheetsList();
+        syncStateFromForm();
+        showToast(`Removed custom plan sheet "${removed?.drawing_code || "Plan"}".`, "warn", 2000);
+      });
+    });
+  }
 }
 
 // Wire CAD Drawing Tools, Report Layer Filter Bar & Custom Plan Sheet Composer buttons
@@ -3543,12 +3834,15 @@ document.getElementById("btnDrawDim")?.addEventListener("click", () => {
 });
 document.getElementById("btnUndoDrawPoint")?.addEventListener("click", undoLastDrawPoint);
 document.getElementById("btnFinishDrawShape")?.addEventListener("click", finishCurrentDrawing);
-document.getElementById("btnCapturePlanView")?.addEventListener("click", openPlanViewCapturePanel);
+document.getElementById("btnCapturePlanView")?.addEventListener("click", () => openPlanViewCapturePanel(null));
 document.getElementById("btnCancelPlanView")?.addEventListener("click", () => {
+  editingPlanViewIdx = null;
   const panel = document.getElementById("planViewCapturePanel");
   if (panel) panel.style.display = "none";
 });
-document.getElementById("pvReportType")?.addEventListener("change", (e) => syncPlanViewLayerDefaults(e.target.value));
+document.getElementById("pvReportType")?.addEventListener("change", (e) => {
+  if (editingPlanViewIdx == null) syncPlanViewLayerDefaults(e.target.value);
+});
 document.getElementById("btnSavePlanView")?.addEventListener("click", saveCapturedPlanView);
 
 function fitMapToParcelIfVisible() {
@@ -5592,6 +5886,7 @@ function buildSeeInputFromForm() {
     custom_development_types: customDevTypes,
     rfs_sws_tank_count: rfsTanksInfo.count || null,
     rfs_sws_tank_summary: rfsTanksInfo.summary || null,
+    include_auto_pin_map: document.getElementById("chkSeeIncludeAutoPinMap")?.checked !== false,
     proposal_title: (document.getElementById("seeTitle")?.value || "").trim() || assessment.development_description,
     proposal_summary: (document.getElementById("seeSummary")?.value || "").trim(),
     estimated_cost_aud: Number(document.getElementById("seeCost")?.value || 350000),
@@ -5735,13 +6030,38 @@ document.getElementById("btnAiDraftSee")?.addEventListener("click", async () => 
     document.getElementById("seeNarZone").value = cn.statutory_zone_justification || "";
     document.getElementById("seeNarImp").value = cn.environmental_impacts_and_mitigation || "";
     document.getElementById("seeNarSuit").value = cn.site_suitability_and_public_interest || "";
-    st.textContent = `SEE narrative drafted via ${data.model_used}${data.rag_used ? " + Legislation RAG" : ""} ✓ — Review/edit below, then click Compile Lismore SEE (.DOCX).`;
+    syncStateFromForm();
+    st.textContent = `SEE narrative drafted via ${data.model_used}${data.rag_used ? " + Legislation RAG" : ""} ✓ — Saved locally; review/edit below, then click Compile Lismore SEE (.DOCX).`;
     renderRagCitations("seeRagCitations", data.rag_citations, data.rag_used, data.rag_fallback_reason);
   } catch (err) {
     st.textContent = `Gemini SEE Draft Error: ${err.message}`;
   } finally {
     btn.disabled = false;
   }
+});
+
+document.getElementById("btnSeeClearNarratives")?.addEventListener("click", () => {
+  ["seeNarExec", "seeNarSite", "seeNarProp", "seeNarZone", "seeNarImp", "seeNarSuit"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  });
+  const st = document.getElementById("seeAiStatus");
+  if (st) st.textContent = "Cleared custom SEE narratives — compiled report will use standard deterministic template prose.";
+  syncStateFromForm();
+  showToast("Reset SEE narratives to standard template.", "info", 2200);
+});
+
+document.getElementById("btnTidySeePinLayers")?.addEventListener("click", () => {
+  const n = tidyLegacyPinLayers(true);
+  renderMapPins();
+  syncStateFromForm();
+  showToast(
+    n > 0
+      ? `Decluttered SEE-GIS-02: moved ${n} pin${n === 1 ? "" : "s"} to clean default report layers (wastewater pins now OSSM-only).`
+      : "SEE-GIS-02 layers are already tidy (wastewater pins are OSSM-only).",
+    "pass",
+    3000,
+  );
 });
 
 document.getElementById("btnCompileSee")?.addEventListener("click", async () => {
@@ -5753,8 +6073,10 @@ document.getElementById("btnCompileSee")?.addEventListener("click", async () => 
   btn.disabled = true;
   if (prog) prog.classList.add("active");
   try {
-    logEl.textContent = `[${new Date().toLocaleTimeString()}] Rasterizing GDA2020 GIS Site Location Map (SEE-GIS-01)${computePinMapViewport(assessment, spatial) ? " & Site Features Plan (SEE-GIS-02)" : ""}...`;
-    const hasSeePins = Boolean(computePinMapViewport(assessment, spatial));
+    const includeAutoPin = document.getElementById("chkSeeIncludeAutoPinMap")?.checked !== false;
+    const hasSeePins = includeAutoPin && Boolean(computePinMapViewport(assessment, spatial, { reportFilter: "see" }));
+    const seeCustomCount = (assessment.custom_plan_views || []).filter((pv) => String(pv.report_type || "").toLowerCase() === "see").length;
+    logEl.textContent = `[${new Date().toLocaleTimeString()}] Rasterizing SEE-GIS-01${hasSeePins ? ", SEE-GIS-02" : ""}${seeCustomCount ? ` & ${seeCustomCount} custom SEE plan sheet(s)` : ""}...`;
     const [seeWholeSvg, seePinSvg] = await Promise.all([
       buildWholeLotGisSvgWithBackdrop("SEE-GIS-01", "DA SUBMISSION"),
       hasSeePins ? buildPinDetailSvgWithBackdrop("SEE-GIS-02", "DA SUBMISSION") : Promise.resolve(null),
@@ -5888,6 +6210,7 @@ async function boot() {
   // Saved AI Follow-Up Q&A Clarifications Editor buttons & modal
   const persistClarifications = () => {
     updateAllClarificationBadges(assessment);
+    renderReadinessBars();
     markDirty();
     saveOfflineDraft({ draftKey: getDraftKey(activeJobId, assessment), activeJobId, assessment, spatial, dirty: true }).catch(() => {});
   };
@@ -5905,6 +6228,14 @@ async function boot() {
   });
   document.getElementById("savedQaModal")?.addEventListener("click", (e) => {
     if (e.target?.id === "savedQaModal") closeSavedClarificationsModal();
+  });
+
+  // Warn before closing/reloading tab if unsaved changes haven't been pushed to D1
+  window.addEventListener("beforeunload", (e) => {
+    if (isDirty) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
   });
 
   // Restore saved IndexedDB multi-job draft (falling back to localStorage) or start cleanly with a blank Lismore project
@@ -5979,6 +6310,7 @@ async function boot() {
     getAssessment: () => assessment,
     onChange: () => {
       updateAllQuestionnaireBadges(assessment);
+      renderReadinessBars();
       markDirty();
       saveOfflineDraft({ draftKey: getDraftKey(activeJobId, assessment), activeJobId, assessment, spatial, dirty: true }).catch(() => {});
     },

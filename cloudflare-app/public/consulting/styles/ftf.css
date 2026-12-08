@@ -1656,3 +1656,58 @@ select optgroup {
   font-size: 0.74rem;
   color: var(--muted);
 }
+
+/* Report Layer Pills on Pin/Drawing Cards & Custom Map Sheet Preview Grid */
+.pin-layer-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 2px;
+}
+.pin-layer-tag {
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.pin-layer-tag.layer-ossm { background: rgba(14, 116, 144, 0.14); color: #0e7490; border-color: rgba(14, 116, 144, 0.35); }
+.pin-layer-tag.layer-see  { background: rgba(21, 128, 61, 0.14);  color: #15803d; border-color: rgba(21, 128, 61, 0.35); }
+.pin-layer-tag.layer-secp { background: rgba(234, 88, 12, 0.14);  color: #c2410c; border-color: rgba(234, 88, 12, 0.35); }
+.pin-layer-tag.layer-vmp  { background: rgba(101, 163, 13, 0.15); color: #4d7c0f; border-color: rgba(101, 163, 13, 0.35); }
+.pin-layer-tag.layer-kpom { background: rgba(147, 51, 234, 0.14); color: #7e22ce; border-color: rgba(147, 51, 234, 0.35); }
+[data-theme="dark"] .pin-layer-tag.layer-ossm { color: #67e8f9; background: rgba(14, 116, 144, 0.25); }
+[data-theme="dark"] .pin-layer-tag.layer-see  { color: #86efac; background: rgba(21, 128, 61, 0.25); }
+[data-theme="dark"] .pin-layer-tag.layer-secp { color: #fdba74; background: rgba(234, 88, 12, 0.25); }
+[data-theme="dark"] .pin-layer-tag.layer-vmp  { color: #bef264; background: rgba(101, 163, 13, 0.25); }
+[data-theme="dark"] .pin-layer-tag.layer-kpom { color: #d8b4fe; background: rgba(147, 51, 234, 0.25); }
+
+.pin-card.pin-card-dimmed {
+  opacity: 0.45;
+  filter: grayscale(0.4);
+}
+.map-sheet-excluded {
+  opacity: 0.45;
+  position: relative;
+}
+.map-sheet-excluded .drawing-frame {
+  filter: grayscale(0.65);
+}
+.custom-sheets-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+.custom-sheet-card-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}

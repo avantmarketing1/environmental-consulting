@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="/consulting/styles/ftf.css?v=29" />
+  <link rel="stylesheet" href="/consulting/styles/ftf.css?v=30" />
   <script>
     // Apply saved theme immediately before paint to prevent light/dark flash
     (function () {
@@ -926,6 +926,13 @@
                   <div class="drawing-frame" id="prevLaaXsec" data-zoom-title="Disposal Field Cross-Section"></div>
                 </div>
               </div>
+              <div id="prevOssmCustomPlansWrap" style="display:none; margin-top:14px; padding-top:12px; border-top:1px dashed var(--border);">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+                  <strong style="font-size:0.84rem; color:var(--heading);">📸 Saved Custom OSSM Plan Sheets (Auto-Embedded into OSSM .DOCX)</strong>
+                  <button type="button" class="btn btn-outline btn-sm" data-goto="panel-hub" style="padding:2px 8px; font-size:0.72rem;">🗺 Manage in Map Studio</button>
+                </div>
+                <div id="prevOssmCustomPlans" class="custom-sheets-preview-grid"></div>
+              </div>
             </div>
           </details>
         </div>
@@ -1103,6 +1110,19 @@
           </div>
           <div id="seeLiveMatrixBox" class="table-scroll"></div>
         </div>
+        <div class="card" style="margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+            <div>
+              <h3 style="margin:0; font-size:1rem;">Embedded SEE Map Sheets Queued for This DA</h3>
+              <p style="margin:2px 0 0; font-size:0.79rem; color:var(--muted);">Review all GIS &amp; Custom Plan Sheets (e.g. <code>SEE-GIS-01</code>, <code>SEE-GIS-02</code>, <code>SEE-GIS-03</code>, <code>SEE-GIS-04</code>) that will be compiled into your SEE .DOCX.</p>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline btn-sm" data-goto="panel-hub">🗺 Capture / Edit Maps in Studio</button>
+              <button type="button" class="btn btn-primary btn-sm" data-goto="panel-see-export">👁 Open Full Map Previews →</button>
+            </div>
+          </div>
+          <div id="seeMatrixMapsSummary" style="display:flex; gap:8px; flex-wrap:wrap; font-size:0.8rem;"></div>
+        </div>
         <div class="ws-step-footer">
           <button type="button" class="btn btn-outline btn-sm" data-goto="panel-see-plan">← 1. Proposal &amp; Controls</button>
           <button type="button" class="btn btn-primary" data-goto="panel-see-export">Next: 3. Draft &amp; Export SEE (.DOCX) →</button>
@@ -1137,9 +1157,11 @@
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
               <h3 style="margin:0; font-size:1.05rem;">✨ Customise SEE Narrative with Gemini (Reads Shared Vault + Map Pins/CAD + Questionnaire + GIS + OSSM)</h3>
               <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <span id="seeProseStatusBadge" class="badge badge-info">Standard Template</span>
                 <button type="button" class="btn btn-outline btn-sm" data-open-questionnaire="see">🧭 Start DA Questionnaire <span id="qBadgeSee" class="badge badge-info" style="margin-left:4px;">0/12</span></button>
                 <button type="button" class="btn btn-outline btn-sm" data-open-saved-qa="see" title="View, edit or delete saved AI follow-up answers">💬 Saved AI Q&amp;A <span id="aiQaBadgeSee" class="badge badge-info" style="margin-left:4px;">0</span></button>
                 <button id="btnAiDraftSee" type="button" class="btn btn-primary btn-sm">Draft Bespoke SEE with Gemini</button>
+                <button id="btnSeeClearNarratives" type="button" class="btn btn-outline btn-sm" title="Clear custom Gemini prose and fall back to standard SEE clauses">Reset Standard</button>
               </div>
             </div>
             <div class="field" style="margin-bottom:8px;">
@@ -1159,9 +1181,25 @@
           </div>
 
           <details open style="margin-top:16px; border:1px solid var(--border); border-radius:10px; padding:12px 16px; background:var(--surface-alt);">
-            <summary style="cursor:pointer; font-weight:700; color:var(--heading); font-size:0.93rem;">
+            <summary id="seeMapsPreviewSummary" style="cursor:pointer; font-weight:700; color:var(--heading); font-size:0.93rem;">
               Preview Embedded GIS Maps Included in Compiled SEE .DOCX (SEE-GIS-01 &amp; SEE-GIS-02)
             </summary>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:10px; padding:7px 10px; border-radius:8px; background:var(--surface); border:1px solid var(--border); font-size:0.78rem;">
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <label style="display:inline-flex; align-items:center; gap:6px; margin:0; font-weight:700; color:var(--heading); cursor:pointer;" title="Untick if you prefer using your own custom zoomed sheets (SEE-GIS-03, SEE-GIS-04...) instead of the automatic overview">
+                  <input type="checkbox" id="chkSeeIncludeAutoPinMap" checked style="width:auto;" />
+                  Include Auto-Generated Overview (SEE-GIS-02) in .DOCX
+                </label>
+                <button type="button" id="btnTidySeePinLayers" class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:0.72rem;" title="Move wastewater-only pins (septic, reed beds, ETA beds) to the OSSM layer so SEE-GIS-02 stays uncluttered">🧹 Declutter SEE-GIS-02 Layers</button>
+              </div>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <div class="map-basemap-bar" data-pin-backdrop-group role="group" aria-label="SEE site features map backdrop style">
+                  <button type="button" class="basemap-btn active" data-pin-backdrop="vector">Vector GIS</button>
+                  <button type="button" class="basemap-btn" data-pin-backdrop="aerial">Aerial Backdrop</button>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm" data-goto="panel-hub" style="padding:3px 9px; font-size:0.72rem;">🗺 Edit / Capture Maps</button>
+              </div>
+            </div>
             <div class="grid-2" style="gap:14px; margin-top:12px;">
               <div>
                 <div class="kpi-label" style="margin-bottom:4px;">Section 2 — Whole-Lot Site Location Map (SEE-GIS-01)</div>
@@ -1169,14 +1207,17 @@
               </div>
               <div id="prevSeePinMapWrap">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
-                  <div class="kpi-label">Section 2.1 — Site Features &amp; GPS Plan (SEE-GIS-02)</div>
-                  <div class="map-basemap-bar" data-pin-backdrop-group role="group" aria-label="SEE site features map backdrop style">
-                    <button type="button" class="basemap-btn active" data-pin-backdrop="vector">Vector GIS</button>
-                    <button type="button" class="basemap-btn" data-pin-backdrop="aerial">Aerial Backdrop</button>
-                  </div>
+                  <div class="kpi-label">Section 2.1 — Auto Site Features Overview (SEE-GIS-02) <span id="seePinMapExcludedBadge" class="badge badge-warn" style="display:none; margin-left:4px;">Excluded from .DOCX</span></div>
                 </div>
                 <div class="drawing-frame" id="prevSeePinMap" data-zoom-title="SEE Site Features & Works Plan (SEE-GIS-02)"></div>
               </div>
+            </div>
+            <div id="prevSeeCustomPlansWrap" style="display:none; margin-top:14px; padding-top:12px; border-top:1px dashed var(--border);">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+                <strong style="font-size:0.86rem; color:var(--heading);">📸 Saved Custom SEE Plan Sheets (Included in Compiled SEE .DOCX — Click Any Plan to Zoom)</strong>
+                <span id="prevSeeCustomPlansCount" class="badge badge-pass">0 sheets</span>
+              </div>
+              <div id="prevSeeCustomPlans" class="custom-sheets-preview-grid"></div>
             </div>
           </details>
         </div>
@@ -1257,6 +1298,10 @@
             <div class="card" style="grid-column:1/-1;">
               <div class="kpi-label" style="margin-bottom:6px;">Figure 3 — GDA2020 Site Topography &amp; Drainage Corridor Map (SECP-GIS-01 · Drop Silt Fence/Basin Pins in Hub!)</div>
               <div class="drawing-frame" id="prevSecpGisMap" data-zoom-title="SECP GIS Topography & Drainage Map (SECP-GIS-01)"></div>
+            </div>
+            <div id="prevSecpCustomPlansWrap" class="card" style="grid-column:1/-1; display:none;">
+              <div class="kpi-label" style="margin-bottom:6px;">📸 Saved Custom SECP Plan Sheets (Auto-Embedded into SECP .DOCX)</div>
+              <div id="prevSecpCustomPlans" class="custom-sheets-preview-grid"></div>
             </div>
           </div>
           <div class="ws-step-footer">
@@ -1366,6 +1411,10 @@
             <div class="card" style="grid-column:1/-1;">
               <div class="kpi-label" style="margin-bottom:6px;">Figure 3 — GDA2020 Whole-Parcel Vegetation Corridor Map (VMP-GIS-01 · Drop VMP/Bio-Buffer/Photopoint Pins in Hub!)</div>
               <div class="drawing-frame" id="prevVmpGisMap" data-zoom-title="VMP Site Corridor Map (VMP-GIS-01)"></div>
+            </div>
+            <div id="prevVmpCustomPlansWrap" class="card" style="grid-column:1/-1; display:none;">
+              <div class="kpi-label" style="margin-bottom:6px;">📸 Saved Custom VMP Plan Sheets (Auto-Embedded into VMP .DOCX)</div>
+              <div id="prevVmpCustomPlans" class="custom-sheets-preview-grid"></div>
             </div>
           </div>
           <div class="ws-step-footer">
@@ -1493,6 +1542,10 @@
             <div class="card" style="grid-column:1/-1;">
               <div class="kpi-label" style="margin-bottom:6px;">Figure 3 — GDA2020 Site Koala Habitat Map (KPOM-GIS-01 · Drop PKFT Pins in Hub!)</div>
               <div class="drawing-frame" id="prevKpomGisMap" data-zoom-title="KPoM Site Habitat Map (KPOM-GIS-01)"></div>
+            </div>
+            <div id="prevKpomCustomPlansWrap" class="card" style="grid-column:1/-1; display:none;">
+              <div class="kpi-label" style="margin-bottom:6px;">📸 Saved Custom KPoM Plan Sheets (Auto-Embedded into KPoM .DOCX)</div>
+              <div id="prevKpomCustomPlans" class="custom-sheets-preview-grid"></div>
             </div>
           </div>
           <div class="ws-step-footer">
@@ -1763,6 +1816,6 @@
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/consulting/app/app.js?v=40"></script>
+  <script type="module" src="/consulting/app/app.js?v=41"></script>
 </body>
 </html>

@@ -1465,8 +1465,13 @@ export function computePinMapViewport(inp, spatial, options = {}) {
   const mapY = options.mapY ?? 44;
   const mapW = options.mapW ?? 582;
   const mapH = options.mapH ?? 408;
-  const validPins = extractValidPins(inp);
-  if (!validPins.length) return null;
+  const allValidPins = extractValidPins(inp);
+  if (!allValidPins.length) return null;
+  const rf = options.reportFilter || null;
+  const filteredValid = rf && rf !== "all"
+    ? allValidPins.filter((item) => itemMatchesReportFilter(item.pin, rf))
+    : allValidPins;
+  const validPins = filteredValid.length ? filteredValid : allValidPins;
 
   let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
   for (const p of validPins) {
@@ -2865,17 +2870,33 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
   }
   calloutTargets.sort((a, b) => a.priority - b.priority);
 
-  const overlapsAny = (box) =>
-    placedBoxes.some((b) => !(box.x2 + 3 < b.x1 || box.x1 - 3 > b.x2 || box.y2 + 2 < b.y1 || box.y1 - 2 > b.y2));
+  const symbolBoxes = pinNodes
+    .filter((n) => n.pin.feature_type !== "custom_label")
+    .map((n) => {
+      const rr = Math.max(8, Math.min(26, n.footRadiusPx || 9));
+      return { x1: n.px - rr, y1: n.py - rr, x2: n.px + rr, y2: n.py + rr };
+    });
 
-  const candAngles = [-135, -45, 145, 35, -160, -20, 160, 20, -90, 90, 180, 0];
+  const overlapArea = (a, b, padX = 3, padY = 2) => {
+    const ox = Math.min(a.x2 + padX, b.x2) - Math.max(a.x1 - padX, b.x1);
+    const oy = Math.min(a.y2 + padY, b.y2) - Math.max(a.y1 - padY, b.y1);
+    return ox > 0 && oy > 0 ? ox * oy : 0;
+  };
+  const overlapsLabels = (box) => placedBoxes.some((b) => overlapArea(box, b, 3, 2) > 0);
+  const overlapsSymbols = (box) => symbolBoxes.some((b) => overlapArea(box, b, 2, 2) > 0);
+
+  const candAngles = [-135, -45, 135, 45, -157.5, -22.5, 157.5, 22.5, -112.5, -67.5, 112.5, 67.5, -90, 90, 180, 0];
   for (const t of calloutTargets) {
     const maxLen = isZoomedDetail ? 28 : 22;
     const labelText = t.label.length > maxLen ? `${t.label.slice(0, maxLen - 1)}…` : t.label;
-    const bw = labelText.length * 4.35 + 10;
+    const bw = labelText.length * 4.3 + 10;
     const bh = 13.5;
     let chosen = null;
-    for (const distMult of [1.0, 1.45, 2.0]) {
+    let bestFallback = null;
+    let bestPenalty = Infinity;
+
+    // Pass 1: avoid BOTH existing labels AND pin footprints
+    for (const distMult of [1.0, 1.35, 1.75, 2.25, 2.85]) {
       const dist = Math.max(18, t.r + 12) * distMult;
       for (const deg of candAngles) {
         const rad = (deg * Math.PI) / 180;
@@ -2885,17 +2906,51 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
         const by1 = cy - bh / 2;
         const box = { x1: bx1, y1: by1, x2: bx1 + bw, y2: by1 + bh, cx, cy };
         if (box.x1 < mapX + 5 || box.x2 > mapX + mapW - 5 || box.y1 < mapY + 5 || box.y2 > mapY + mapH - 5) continue;
-        if (!overlapsAny(box)) {
+        const hitLbl = overlapsLabels(box);
+        const hitSym = overlapsSymbols(box);
+        if (!hitLbl && !hitSym) {
           chosen = box;
           break;
+        }
+        // Track best fallback (strongly penalise label-on-label overlap, lightly penalise symbol overlap & distance)
+        const lblPen = placedBoxes.reduce((s, b) => s + overlapArea(box, b, 3, 2), 0) * 12;
+        const symPen = symbolBoxes.reduce((s, b) => s + overlapArea(box, b, 1, 1), 0) * 1.5;
+        const totalPen = lblPen + symPen + dist * 0.25;
+        if (totalPen < bestPenalty) {
+          bestPenalty = totalPen;
+          bestFallback = box;
         }
       }
       if (chosen) break;
     }
+    // Pass 2: if still not found, try wider ring avoiding labels at least
     if (!chosen) {
-      const cx = Math.max(mapX + bw / 2 + 5, Math.min(mapX + mapW - bw / 2 - 5, t.px));
-      const cy = Math.max(mapY + bh / 2 + 5, Math.min(mapY + mapH - bh / 2 - 5, t.py - t.r - 12));
-      chosen = { x1: cx - bw / 2, y1: cy - bh / 2, x2: cx + bw / 2, y2: cy + bh / 2, cx, cy };
+      for (const distMult of [3.5, 4.3]) {
+        const dist = Math.max(18, t.r + 12) * distMult;
+        for (const deg of candAngles) {
+          const rad = (deg * Math.PI) / 180;
+          const cx = t.px + Math.cos(rad) * dist;
+          const cy = t.py + Math.sin(rad) * dist;
+          const bx1 = cx - bw / 2;
+          const by1 = cy - bh / 2;
+          const box = { x1: bx1, y1: by1, x2: bx1 + bw, y2: by1 + bh, cx, cy };
+          if (box.x1 < mapX + 5 || box.x2 > mapX + mapW - 5 || box.y1 < mapY + 5 || box.y2 > mapY + mapH - 5) continue;
+          if (!overlapsLabels(box)) {
+            chosen = box;
+            break;
+          }
+        }
+        if (chosen) break;
+      }
+    }
+    if (!chosen) {
+      if (bestFallback) {
+        chosen = bestFallback;
+      } else {
+        const cx = Math.max(mapX + bw / 2 + 5, Math.min(mapX + mapW - bw / 2 - 5, t.px));
+        const cy = Math.max(mapY + bh / 2 + 5, Math.min(mapY + mapH - bh / 2 - 5, t.py - t.r - 12));
+        chosen = { x1: cx - bw / 2, y1: cy - bh / 2, x2: cx + bw / 2, y2: cy + bh / 2, cx, cy };
+      }
     }
     placedBoxes.push(chosen);
     cadAnnotationsSvg += `
@@ -3170,8 +3225,19 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
 /** 6b. To-Scale CAD Site Infrastructure & Wastewater Layout Plan (Drawing OSSM-GIS-02 / SEE-GIS-02) */
 export function renderGisPinDetailMapSvg(inp, spatial, options = {}) {
   const drawingCode = options.drawingCode || "OSSM-GIS-02";
+  const inferredReport = drawingCode.startsWith("OSSM")
+    ? "ossm"
+    : drawingCode.startsWith("SEE")
+      ? "see"
+      : drawingCode.startsWith("SECP")
+        ? "secp"
+        : drawingCode.startsWith("VMP")
+          ? "vmp"
+          : drawingCode.startsWith("KPOM")
+            ? "kpom"
+            : "all";
   const W = 820, H = 560;
-  const vp = computePinMapViewport(inp, spatial);
+  const vp = computePinMapViewport(inp, spatial, { reportFilter: options.reportFilter || inferredReport });
   if (!vp) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="background:#f8fafc; border:1px solid #cbd5e1; font-family:Inter,sans-serif;">
       <text x="${W / 2}" y="${H / 2 - 10}" text-anchor="middle" font-size="13.5" font-weight="800" fill="#143628">
