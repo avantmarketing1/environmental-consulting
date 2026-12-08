@@ -5,7 +5,7 @@
  * so every non-compliance / variation gets a concrete, clause-cited performance-based merit argument.
  */
 
-import { escHtml as escQ } from "./dom-utils.js?v=601dcd16";
+import { escHtml as escQ } from "./dom-utils.js?v=f93a8915";
 
 export const REPORT_QUESTIONNAIRES = {
   see: {

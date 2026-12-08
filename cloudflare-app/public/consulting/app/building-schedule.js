@@ -2,19 +2,19 @@
  * Parametric Unified Site Building Schedule & Cross-Report Sync UI Controller (SEE / OSSM / Base Map).
  */
 
-import { escHtml, showToast } from "./dom-utils.js?v=601dcd16";
-import { computePinSetbacksMeters } from "./lismore-engine.js?v=601dcd16";
+import { escHtml, showToast } from "./dom-utils.js?v=f93a8915";
+import { computePinSetbacksMeters } from "./lismore-engine.js?v=f93a8915";
 import {
   CHANGE_OF_USE_LABELS,
   DA_STATUS_LABELS,
   computeUnifiedSiteMetrics,
-} from "./site-sync.js?v=601dcd16";
+} from "./site-sync.js?v=f93a8915";
 
 export function renderBuildingScheduleCardHtml(metrics, contextMode = "see") {
   const bldgs = metrics.buildings || [];
   const ri = metrics.road_info || {};
   const roadBadge = ri.hasRoad
-    ? `<span class="badge badge-pass">🛣 Public Road: ${escHtml(ri.roadName || "Drawn Frontage")}${ri.surface ? ` (${escHtml(ri.surface)})` : ""} · ${ri.roadClass === "regional_rms" ? "Regional 28m" : "Local 15m"}</span>`
+    ? `<span class="badge badge-pass">🛣 Public Road${ri.roadSource === "drawn" ? " (Drawn)" : ""}: ${escHtml(ri.roadName || "Drawn Frontage")}${ri.surface ? ` (${escHtml(ri.surface)})` : ""} · ${ri.roadClass === "regional_rms" ? "Regional 28m" : "Local 15m"}</span>`
     : `<span class="badge badge-warn" title="Fetch Live NSW GIS or draw a Public Road polyline on the Base Map to classify Front vs Side/Rear boundaries">○ No Public Road detected — draw Public Road on Base Map for Front/Rear setbacks</span>`;
 
   if (!bldgs.length) {
@@ -120,7 +120,17 @@ export function createBuildingScheduleController(hooks) {
       }
       return;
     }
-    if (!forceOverwrite && assessment.see_map_synced_once) return;
+    if (!forceOverwrite && assessment.see_map_synced_once) {
+      // Even after initial sync, always fill any blank setbacks from live map geometry
+      const fillBlank = (id, val) => {
+        const el = document.getElementById(id);
+        if (el && (el.value === "" || el.value == null) && val != null && val !== "") el.value = val;
+      };
+      fillBlank("seeSetbackFront", metrics.min_front_setback_m);
+      fillBlank("seeSetbackSide", metrics.min_side_setback_m);
+      fillBlank("seeSetbackRear", metrics.min_rear_setback_m);
+      return;
+    }
 
     const setEl = (id, val) => {
       const el = document.getElementById(id);
@@ -245,6 +255,31 @@ export function createBuildingScheduleController(hooks) {
     }
   }
 
+  function syncMapSetbacksToSeeForm(showNotice = false) {
+    const assessment = hooks.getAssessment();
+    const spatial = hooks.getSpatial();
+    if (!assessment) return;
+    const metrics = computeUnifiedSiteMetrics(assessment, spatial);
+    if (!metrics.da_buildings.length) return;
+    const setEl = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.value = val != null && val !== "" ? val : "";
+    };
+    setEl("seeSetbackFront", metrics.min_front_setback_m);
+    setEl("seeSetbackSide", metrics.min_side_setback_m);
+    setEl("seeSetbackRear", metrics.min_rear_setback_m);
+    if (metrics.road_info?.roadClass) setEl("seeRoadClass", metrics.road_info.roadClass);
+    if (metrics.estimated_disturbed_m2 != null) setEl("seeDisturbed", metrics.estimated_disturbed_m2);
+    hooks.syncStateFromForm();
+    if (showNotice) {
+      showToast(
+        `SEE setbacks updated from Base Map — Front: ${metrics.min_front_setback_m ?? "—"} m · Side: ${metrics.min_side_setback_m ?? "—"} m · Rear: ${metrics.min_rear_setback_m ?? "—"} m.`,
+        "pass",
+        3400,
+      );
+    }
+  }
+
   document.getElementById("btnSyncSeeFromMap")?.addEventListener("click", () => applySiteMetricsToSeeForm(true));
   document.getElementById("btnSyncOssmFromMap")?.addEventListener("click", applySiteMetricsToOssmForm);
 
@@ -252,5 +287,6 @@ export function createBuildingScheduleController(hooks) {
     renderSiteBuildingSchedules,
     applySiteMetricsToSeeForm,
     applySiteMetricsToOssmForm,
+    syncMapSetbacksToSeeForm,
   };
 }

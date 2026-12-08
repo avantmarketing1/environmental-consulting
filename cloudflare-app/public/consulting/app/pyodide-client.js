@@ -13,7 +13,7 @@ export function logExport(text) {
 
 export function getPyWorker() {
   if (!pyWorker) {
-    pyWorker = new Worker("/consulting/app/pyodide-worker.js?v=601dcd16");
+    pyWorker = new Worker("/consulting/app/pyodide-worker.js?v=f93a8915");
     pyWorker.onmessage = (e) => {
       const msg = e.data;
       if (msg.type === "status") {

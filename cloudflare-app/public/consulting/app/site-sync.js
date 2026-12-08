@@ -7,8 +7,8 @@
  * payloads for SEE, OSSM, SECP/SWMP, VMP, and KPoM.
  */
 
-import { wgs84ToMga56 } from "./lismore-engine.js?v=601dcd16";
-import { BUILDING_DEFAULT_DIMS } from "./diagrams.js?v=601dcd16";
+import { wgs84ToMga56 } from "./lismore-engine.js?v=f93a8915";
+import { BUILDING_DEFAULT_DIMS } from "./diagrams.js?v=f93a8915";
 
 export const BUILDING_PIN_TYPES = new Set([
   "dwelling",
@@ -33,16 +33,21 @@ export const DA_STATUS_LABELS = {
   existing_retained: "Existing (Not in DA)",
 };
 
-function pointToSegDist(px, py, ax, ay, bx, by) {
+function pointToSegInfo(px, py, ax, ay, bx, by) {
   const dx = bx - ax;
   const dy = by - ay;
   const lenSq = dx * dx + dy * dy;
-  if (lenSq <= 1e-12) return Math.hypot(px - ax, py - ay);
+  if (lenSq <= 1e-12) return { dist: Math.hypot(px - ax, py - ay), t: 0 };
   const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
-  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  return { dist: Math.hypot(px - (ax + t * dx), py - (ay + t * dy)), t };
+}
+
+function pointToSegDist(px, py, ax, ay, bx, by) {
+  return pointToSegInfo(px, py, ax, ay, bx, by).dist;
 }
 
 function minDistPointsToSegments(points, segments) {
+  if (!points.length || !segments.length) return null;
   let best = Infinity;
   for (const [px, py] of points) {
     for (const [ax, ay, bx, by] of segments) {
@@ -51,6 +56,25 @@ function minDistPointsToSegments(points, segments) {
     }
   }
   return Number.isFinite(best) ? best : null;
+}
+
+function polygonSignedArea(ring) {
+  let area = 0;
+  for (let i = 0; i < ring.length - 1; i++) {
+    area += ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1];
+  }
+  return area * 0.5;
+}
+
+function pointInRing(px, py, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    const intersect = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
 }
 
 function extractMgaLinesFromGeoJson(features) {
@@ -69,69 +93,204 @@ function extractMgaLinesFromGeoJson(features) {
   return segs;
 }
 
-function extractParcelOuterRingMga(spatial) {
+function extractParcelOuterRingsMga(spatial) {
   const g = spatial?.parcel_geojson?.geometry;
   if (!g) return [];
-  const ring = g.type === "Polygon" ? g.coordinates?.[0] : g.type === "MultiPolygon" ? g.coordinates?.[0]?.[0] : null;
-  if (!Array.isArray(ring) || ring.length < 3) return [];
-  const pts = ring.map(([lon, lat]) => wgs84ToMga56(Number(lon), Number(lat)));
-  // Ensure closed
-  const last = pts[pts.length - 1];
-  if (Math.hypot(pts[0][0] - last[0], pts[0][1] - last[1]) > 0.1) pts.push([...pts[0]]);
-  return pts;
+  const rawRings =
+    g.type === "Polygon"
+      ? [g.coordinates?.[0]]
+      : g.type === "MultiPolygon"
+        ? (g.coordinates || []).map((poly) => poly?.[0])
+        : [];
+  const out = [];
+  for (const ring of rawRings) {
+    if (!Array.isArray(ring) || ring.length < 3) continue;
+    const pts = ring.map(([lon, lat]) => wgs84ToMga56(Number(lon), Number(lat)));
+    const last = pts[pts.length - 1];
+    if (Math.hypot(pts[0][0] - last[0], pts[0][1] - last[1]) > 0.1) pts.push([...pts[0]]);
+    if (pts.length >= 4) out.push(pts);
+  }
+  return out;
+}
+
+function selectActiveParcelRingMga(assessment, spatial) {
+  const rings = extractParcelOuterRingsMga(spatial);
+  if (!rings.length) return [];
+  if (rings.length === 1) return rings[0];
+
+  // For MultiPolygon lots (e.g. rural lots split by a public road), pick the polygon containing building pins
+  const bldgPts = (assessment?.field_pins || [])
+    .filter((p) => p && BUILDING_PIN_TYPES.has(p.feature_type))
+    .map((p) => {
+      if (p.latitude != null && p.longitude != null) return wgs84ToMga56(Number(p.longitude), Number(p.latitude));
+      if (p.easting_mga56 != null && p.northing_mga56 != null) return [Number(p.easting_mga56), Number(p.northing_mga56)];
+      return null;
+    })
+    .filter(Boolean);
+
+  if (bldgPts.length) {
+    let bestRing = null;
+    let bestCount = 0;
+    for (const r of rings) {
+      const count = bldgPts.filter(([px, py]) => pointInRing(px, py, r)).length;
+      if (count > bestCount) {
+        bestCount = count;
+        bestRing = r;
+      }
+    }
+    if (bestRing) return bestRing;
+
+    let closestRing = rings[0];
+    let closestDist = Infinity;
+    for (const r of rings) {
+      const segs = [];
+      for (let i = 0; i < r.length - 1; i++) segs.push([r[i][0], r[i][1], r[i + 1][0], r[i + 1][1]]);
+      const d = minDistPointsToSegments(bldgPts, segs) ?? Infinity;
+      if (d < closestDist) {
+        closestDist = d;
+        closestRing = r;
+      }
+    }
+    return closestRing;
+  }
+
+  let largest = rings[0];
+  let maxArea = Math.abs(polygonSignedArea(rings[0]));
+  for (let i = 1; i < rings.length; i++) {
+    const a = Math.abs(polygonSignedArea(rings[i]));
+    if (a > maxArea) {
+      maxArea = a;
+      largest = rings[i];
+    }
+  }
+  return largest;
 }
 
 /**
  * Classifies each parcel boundary segment as "front" (road frontage), "rear" (opposite road), or "side".
- * Uses drawn `public_road` polylines first, then live NSW `spatial.roads_geojson`, then driveway exit edge fallback.
+ * Priority:
+ *  1) User-drawn `public_road` polylines (exclusive — never polluted by side/rear NSW GIS tracks)
+ *  2) Closest live NSW `spatial.roads_geojson` road feature
+ *  3) Drawn `driveway` exit edge fallback
+ * Uses interior edge sampling + road-vertex projection + parallelism check so:
+ *  - Short drawn roads accurately detect long 300–600 m rural front boundaries
+ *  - Perpendicular side boundaries touching a road corner are NEVER misclassified as front
+ *  - Non-convex / MultiPolygon lots get exact outward normals via polygon signed area
  */
 export function classifyParcelEdges(assessment, spatial) {
-  const ring = extractParcelOuterRingMga(spatial);
-  if (ring.length < 4) {
-    return { edges: [], frontEdges: [], sideEdges: [], rearEdges: [], roadInfo: { hasRoad: false, roadName: null, roadClass: "local", surface: null } };
-  }
-
-  // Gather public road segments (drawn public_road + NSW roads_geojson)
-  const drawnRoads = (assessment?.map_drawings || []).filter((d) => d?.subtype === "public_road" && Array.isArray(d.coords) && d.coords.length >= 2);
-  const roadSegs = [];
+  const ring = selectActiveParcelRingMga(assessment, spatial);
+  const drawnRoads = (assessment?.map_drawings || []).filter(
+    (d) => d?.subtype === "public_road" && Array.isArray(d.coords) && d.coords.length >= 2,
+  );
+  const drawnRoadSegs = [];
   let roadName = null;
   let roadClass = "local";
   let roadSurface = null;
 
   for (const dr of drawnRoads) {
-    if (!roadName && dr.label && dr.label !== "Public Road Frontage") roadName = dr.label;
+    if (!roadName && dr.label && !/^Public Road Frontage/i.test(dr.label)) roadName = dr.label;
     const mga = dr.coords.map(([lat, lon]) => wgs84ToMga56(Number(lon), Number(lat)));
     for (let i = 1; i < mga.length; i++) {
-      roadSegs.push([mga[i - 1][0], mga[i - 1][1], mga[i][0], mga[i][1]]);
+      drawnRoadSegs.push([mga[i - 1][0], mga[i - 1][1], mga[i][0], mga[i][1]]);
     }
   }
+
+  if (ring.length < 4) {
+    return {
+      edges: [],
+      frontEdges: [],
+      sideEdges: [],
+      rearEdges: [],
+      activeRoadSegs: drawnRoadSegs,
+      roadInfo: { hasRoad: drawnRoadSegs.length > 0, roadSource: drawnRoadSegs.length ? "drawn" : null, roadName, roadClass, surface: roadSurface },
+    };
+  }
+
+  // Build parcel boundary edges with mathematically exact outward normals via shoelace orientation
+  const signedArea = polygonSignedArea(ring);
+  const isCcw = signedArea >= 0;
+  const edges = [];
+  for (let i = 0; i < ring.length - 1; i++) {
+    const [ax, ay] = ring[i];
+    const [bx, by] = ring[i + 1];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len = Math.hypot(dx, dy);
+    if (len < 1.0) continue;
+    const ux = dx / len;
+    const uy = dy / len;
+    const nx = isCcw ? uy : -uy;
+    const ny = isCcw ? -ux : ux;
+    edges.push({
+      seg: [ax, ay, bx, by],
+      ax,
+      ay,
+      bx,
+      by,
+      mx: (ax + bx) / 2,
+      my: (ay + by) / 2,
+      len,
+      ux,
+      uy,
+      nx,
+      ny,
+      roadDist: Infinity,
+      roadAlign: 0,
+      dwDist: Infinity,
+      role: "side",
+    });
+  }
+
+  if (!edges.length) {
+    return {
+      edges: [],
+      frontEdges: [],
+      sideEdges: [],
+      rearEdges: [],
+      activeRoadSegs: drawnRoadSegs,
+      roadInfo: { hasRoad: drawnRoadSegs.length > 0, roadSource: drawnRoadSegs.length ? "drawn" : null, roadName, roadClass, surface: roadSurface },
+    };
+  }
+
+  const allBoundarySegs = edges.map((e) => e.seg);
 
   const nswRoads = spatial?.roads_geojson || [];
-  let closestNswRoad = null;
-  let closestNswDist = Infinity;
-  const ringMidX = ring.reduce((s, p) => s + p[0], 0) / ring.length;
-  const ringMidY = ring.reduce((s, p) => s + p[1], 0) / ring.length;
+  let closestNswFeatureSegs = [];
+  let closestNswProps = null;
+  let closestNswEdgeDist = Infinity;
+
   for (const rf of nswRoads) {
     const segs = extractMgaLinesFromGeoJson([rf]);
-    for (const s of segs) {
-      roadSegs.push(s);
-      const d = pointToSegDist(ringMidX, ringMidY, s[0], s[1], s[2], s[3]);
-      if (d < closestNswDist) {
-        closestNswDist = d;
-        closestNswRoad = rf.properties || {};
-      }
+    if (!segs.length) continue;
+    const samplePts = [];
+    for (const [x1, y1, x2, y2] of segs) {
+      samplePts.push([x1, y1], [(x1 + x2) / 2, (y1 + y2) / 2], [x2, y2]);
+    }
+    const d = minDistPointsToSegments(samplePts, allBoundarySegs) ?? Infinity;
+    if (d < closestNswEdgeDist) {
+      closestNswEdgeDist = d;
+      closestNswFeatureSegs = segs;
+      closestNswProps = rf.properties || {};
     }
   }
-  if (closestNswRoad) {
-    if (!roadName && closestNswRoad.road_name) roadName = String(closestNswRoad.road_name);
-    if (closestNswRoad.road_class === "regional_rms") roadClass = "regional_rms";
-    if (closestNswRoad.surface) roadSurface = String(closestNswRoad.surface);
+
+  if (closestNswProps && closestNswEdgeDist <= 80) {
+    if (!roadName && closestNswProps.road_name) roadName = String(closestNswProps.road_name);
+    if (closestNswProps.road_class === "regional_rms") roadClass = "regional_rms";
+    if (closestNswProps.surface) roadSurface = String(closestNswProps.surface);
   }
 
-  // Fallback: driveway endpoints near boundary if no public road layer exists
+  const activeRoadSegs = drawnRoadSegs.length
+    ? drawnRoadSegs
+    : closestNswEdgeDist <= 85
+      ? closestNswFeatureSegs
+      : [];
+
   const drivewaySegs = [];
-  if (!roadSegs.length) {
-    for (const dr of (assessment?.map_drawings || []).filter((d) => d?.subtype === "driveway" && Array.isArray(d.coords) && d.coords.length >= 2)) {
+  if (!activeRoadSegs.length) {
+    for (const dr of (assessment?.map_drawings || []).filter(
+      (d) => d?.subtype === "driveway" && Array.isArray(d.coords) && d.coords.length >= 2,
+    )) {
       const mga = dr.coords.map(([lat, lon]) => wgs84ToMga56(Number(lon), Number(lat)));
       for (let i = 1; i < mga.length; i++) {
         drivewaySegs.push([mga[i - 1][0], mga[i - 1][1], mga[i][0], mga[i][1]]);
@@ -139,50 +298,96 @@ export function classifyParcelEdges(assessment, spatial) {
     }
   }
 
-  // Build candidate boundary edges
-  const edges = [];
-  for (let i = 0; i < ring.length - 1; i++) {
-    const [ax, ay] = ring[i];
-    const [bx, by] = ring[i + 1];
-    const len = Math.hypot(bx - ax, by - ay);
-    if (len < 1.0) continue;
-    const mx = (ax + bx) / 2;
-    const my = (ay + by) / 2;
-    // Outward-ish normal vector (unit) pointing away from parcel centroid
-    let nx = -(by - ay) / len;
-    let ny = (bx - ax) / len;
-    if ((mx - ringMidX) * nx + (my - ringMidY) * ny < 0) {
-      nx = -nx;
-      ny = -ny;
+  const roadSamplePts = [];
+  for (const [rx1, ry1, rx2, ry2] of activeRoadSegs) {
+    const rLen = Math.hypot(rx2 - rx1, ry2 - ry1);
+    if (rLen < 0.2) continue;
+    const rux = (rx2 - rx1) / rLen;
+    const ruy = (ry2 - ry1) / rLen;
+    roadSamplePts.push(
+      { x: rx1, y: ry1, rux, ruy },
+      { x: (rx1 + rx2) / 2, y: (ry1 + ry2) / 2, rux, ruy },
+      { x: rx2, y: ry2, rux, ruy },
+    );
+  }
+
+  const SAMPLE_TS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
+  for (const e of edges) {
+    if (activeRoadSegs.length) {
+      let bestDist = Infinity;
+      let bestAlign = 0;
+
+      for (const t of SAMPLE_TS) {
+        const px = e.ax + (e.bx - e.ax) * t;
+        const py = e.ay + (e.by - e.ay) * t;
+        for (const [rx1, ry1, rx2, ry2] of activeRoadSegs) {
+          const rLen = Math.hypot(rx2 - rx1, ry2 - ry1);
+          if (rLen < 0.2) continue;
+          const d = pointToSegDist(px, py, rx1, ry1, rx2, ry2);
+          const align = Math.abs(e.ux * ((rx2 - rx1) / rLen) + e.uy * ((ry2 - ry1) / rLen));
+          if (d < bestDist - 0.5 || (Math.abs(d - bestDist) <= 0.5 && align > bestAlign)) {
+            bestDist = d;
+            bestAlign = align;
+          }
+        }
+      }
+
+      for (const rp of roadSamplePts) {
+        const info = pointToSegInfo(rp.x, rp.y, e.ax, e.ay, e.bx, e.by);
+        if (info.t >= 0.05 && info.t <= 0.95) {
+          const align = Math.abs(e.ux * rp.rux + e.uy * rp.ruy);
+          if (info.dist < bestDist - 0.5 || (Math.abs(info.dist - bestDist) <= 0.5 && align > bestAlign)) {
+            bestDist = info.dist;
+            bestAlign = align;
+          }
+        }
+      }
+
+      e.roadDist = bestDist;
+      e.roadAlign = bestAlign;
     }
-    const roadDist = roadSegs.length
-      ? (minDistPointsToSegments([[mx, my]], roadSegs) ?? Infinity)
-      : Infinity;
-    const dwDist = drivewaySegs.length
-      ? minDistPointsToSegments([[mx, my]], drivewaySegs) ?? Infinity
-      : Infinity;
-    edges.push({ seg: [ax, ay, bx, by], mx, my, len, nx, ny, roadDist, dwDist, role: "side" });
+
+    if (drivewaySegs.length) {
+      let bestDw = Infinity;
+      for (const t of SAMPLE_TS) {
+        const px = e.ax + (e.bx - e.ax) * t;
+        const py = e.ay + (e.by - e.ay) * t;
+        const d = minDistPointsToSegments([[px, py]], drivewaySegs) ?? Infinity;
+        if (d < bestDw) bestDw = d;
+      }
+      e.dwDist = bestDw;
+    }
   }
 
-  if (!edges.length) {
-    return { edges: [], frontEdges: [], sideEdges: [], rearEdges: [], roadInfo: { hasRoad: roadSegs.length > 0, roadName, roadClass, surface: roadSurface } };
-  }
-
-  // Pick front edge(s): closest to public road (within minRoadDist + 18 m, capped at 55 m), or driveway exit edge
   let frontRefEdge = null;
-  if (roadSegs.length) {
-    const minRd = Math.min(...edges.map((e) => e.roadDist));
-    if (minRd <= 65) {
-      for (const e of edges) {
-        if (e.roadDist <= Math.max(25, minRd + 18)) {
+  if (activeRoadSegs.length) {
+    const aligned = edges.filter((e) => e.roadAlign >= 0.48 && e.roadDist <= 95);
+    if (aligned.length) {
+      const minRd = Math.min(...aligned.map((e) => e.roadDist));
+      const primary = aligned
+        .filter((e) => e.roadDist <= minRd + 8)
+        .sort((a, b) => b.len - a.len)[0];
+      frontRefEdge = primary;
+      for (const e of aligned) {
+        const sameHemisphere = e.nx * primary.nx + e.ny * primary.ny >= 0.25;
+        if (sameHemisphere && e.roadDist <= Math.max(25, minRd + 18)) {
           e.role = "front";
-          if (!frontRefEdge || e.len > frontRefEdge.len) frontRefEdge = e;
+          if (e.len > frontRefEdge.len) frontRefEdge = e;
+        }
+      }
+    } else {
+      const minRd = Math.min(...edges.map((e) => e.roadDist));
+      if (minRd <= 65) {
+        const hit = edges.find((e) => e.roadDist === minRd);
+        if (hit) {
+          hit.role = "front";
+          frontRefEdge = hit;
         }
       }
     }
   } else if (drivewaySegs.length) {
     const minDw = Math.min(...edges.map((e) => e.dwDist));
-    if (minDw <= 20) {
+    if (minDw <= 25) {
       const hit = edges.find((e) => e.dwDist === minDw);
       if (hit) {
         hit.role = "front";
@@ -191,12 +396,40 @@ export function classifyParcelEdges(assessment, spatial) {
     }
   }
 
-  // Pick rear edge(s): opposite normal (dot < -0.5) relative to frontRefEdge
-  if (frontRefEdge) {
+  const frontList = edges.filter((e) => e.role === "front");
+  if (frontList.length) {
+    let fnx = 0;
+    let fny = 0;
+    for (const fe of frontList) {
+      fnx += fe.nx * fe.len;
+      fny += fe.ny * fe.len;
+    }
+    const fMag = Math.hypot(fnx, fny) || 1;
+    fnx /= fMag;
+    fny /= fMag;
+
+    let rearCount = 0;
     for (const e of edges) {
       if (e.role === "front") continue;
-      const dot = e.nx * frontRefEdge.nx + e.ny * frontRefEdge.ny;
-      if (dot < -0.5) e.role = "rear";
+      const dot = e.nx * fnx + e.ny * fny;
+      if (dot <= -0.45) {
+        e.role = "rear";
+        rearCount++;
+      }
+    }
+
+    if (rearCount === 0) {
+      const nonFront = edges
+        .filter((e) => e.role !== "front")
+        .map((e) => ({ e, dot: e.nx * fnx + e.ny * fny }))
+        .filter((x) => x.dot <= -0.15)
+        .sort((a, b) => a.dot - b.dot);
+      if (nonFront.length) {
+        const bestDot = nonFront[0].dot;
+        for (const x of nonFront) {
+          if (x.dot <= bestDot + 0.18) x.e.role = "rear";
+        }
+      }
     }
   }
 
@@ -209,7 +442,17 @@ export function classifyParcelEdges(assessment, spatial) {
     frontEdges,
     sideEdges,
     rearEdges,
-    roadInfo: { hasRoad: roadSegs.length > 0, roadName, roadClass, surface: roadSurface },
+    activeRoadSegs,
+    roadInfo: {
+      hasRoad: activeRoadSegs.length > 0,
+      roadSource: drawnRoadSegs.length ? "drawn" : activeRoadSegs.length ? "nsw" : null,
+      roadName,
+      roadClass,
+      surface: roadSurface,
+      frontCount: frontEdges.length,
+      sideCount: sideEdges.length,
+      rearCount: rearEdges.length,
+    },
   };
 }
 
@@ -305,7 +548,7 @@ function getBuildingCornersMga(pin, meta) {
 export function computeUnifiedSiteMetrics(assessment, spatial) {
   const pins = assessment?.field_pins || [];
   const drawings = assessment?.map_drawings || [];
-  const { edges, frontEdges, sideEdges, rearEdges, roadInfo } = classifyParcelEdges(assessment, spatial);
+  const { edges, frontEdges, sideEdges, rearEdges, activeRoadSegs, roadInfo } = classifyParcelEdges(assessment, spatial);
   const allBoundarySegs = edges.map((e) => e.seg);
   const watercourseSegs = extractMgaLinesFromGeoJson(spatial?.watercourses_geojson || []);
 
@@ -319,7 +562,11 @@ export function computeUnifiedSiteMetrics(assessment, spatial) {
     if (!pin || !BUILDING_PIN_TYPES.has(pin.feature_type)) return;
     const meta = resolveBuildingMeta(pin);
     const corners = getBuildingCornersMga(pin, meta);
-    const frontM = frontEdges.length && corners.length ? minDistPointsToSegments(corners, frontEdges) : null;
+    const frontM = frontEdges.length && corners.length
+      ? minDistPointsToSegments(corners, frontEdges)
+      : activeRoadSegs?.length && corners.length
+        ? minDistPointsToSegments(corners, activeRoadSegs)
+        : null;
     const sideM = sideEdges.length && corners.length ? minDistPointsToSegments(corners, sideEdges) : null;
     const rearM = rearEdges.length && corners.length ? minDistPointsToSegments(corners, rearEdges) : null;
     const anyBoundM = allBoundarySegs.length && corners.length ? minDistPointsToSegments(corners, allBoundarySegs) : null;

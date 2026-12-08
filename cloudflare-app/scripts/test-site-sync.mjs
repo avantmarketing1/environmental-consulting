@@ -142,4 +142,92 @@ assert.equal(m.ossm_sources_preview.length, 3, "All 3 habitable/commercial build
 assert.ok(m.inferred_dev_types.includes("agritourism_farm_stay"));
 assert.ok(m.inferred_dev_types.includes("farm_gate_food_processing"));
 
-console.log("[PASS] Parametric Unified Site-Sync metrics, setbacks, DA GFA, RFS 70m & OSSM hydraulic sync verified!");
+// 6. Real-world rural lot regression:
+//    - 500 m x 500 m parcel with short 60 m drawn public_road near the west end of the south (front) boundary
+//    - PLUS a stray NSW Transport track along the west (side) boundary (must NOT hijack side edge into front!)
+//    - Building sits ~50 m from the west side boundary, ~35 m from south front boundary, ~465 m from north rear boundary
+//    - Side setback MUST be ~50 m (NOT ~450 m across the property!) and Rear MUST NOT be null!
+const ruralParcel = {
+  type: "Feature",
+  properties: {},
+  geometry: {
+    type: "Polygon",
+    coordinates: [
+      [
+        [153.2000, -28.8050],
+        [153.2051, -28.8050], // ~500 m south (front) boundary
+        [153.2051, -28.8005], // ~500 m east (side) boundary
+        [153.2000, -28.8005], // ~500 m north (rear) boundary
+        [153.2000, -28.8050], // ~500 m west (side) boundary
+      ],
+    ],
+  },
+};
+const ruralSpatial = {
+  parcel_geojson: ruralParcel,
+  // Stray NSW road running along the west SIDE boundary — must be ignored because user explicitly drew public_road!
+  roads_geojson: [
+    {
+      type: "Feature",
+      properties: { road_name: "Unformed Crown Side Track", road_class: "local" },
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [153.1999, -28.8050],
+          [153.1999, -28.8005],
+        ],
+      },
+    },
+  ],
+};
+const ruralAssessment = {
+  block_size_m2: 250000,
+  field_pins: [
+    {
+      label: "PROPOSED CABIN",
+      feature_type: "tourist_cabin",
+      da_status: "proposed",
+      bedrooms: 2,
+      length_m: 10,
+      width_m: 6,
+      latitude: -28.80465, // ~38 m north of south front boundary
+      longitude: 153.20055, // ~53 m east of west side boundary (~445 m from east side)
+    },
+  ],
+  map_drawings: [
+    {
+      kind: "polyline",
+      subtype: "public_road",
+      label: "Public Road Frontage",
+      // Short 60 m drawn road near west end of the 500 m south frontage (midpoint of 500 m edge is > 180 m away!)
+      coords: [
+        [-28.80505, 153.2001],
+        [-28.80505, 153.2007],
+      ],
+    },
+  ],
+};
+const rm = computeUnifiedSiteMetrics(ruralAssessment, ruralSpatial);
+assert.equal(rm.road_info.roadSource, "drawn", "Drawn public_road must take priority over stray NSW side track");
+assert.ok(rm.min_front_setback_m > 25 && rm.min_front_setback_m < 45, `Expected ~35 m front setback, got ${rm.min_front_setback_m}`);
+assert.ok(rm.min_side_setback_m > 40 && rm.min_side_setback_m < 60, `Expected ~50 m side setback (not ~450 m!), got ${rm.min_side_setback_m}`);
+assert.ok(rm.min_rear_setback_m > 430 && rm.min_rear_setback_m < 480, `Expected ~460 m rear setback (not blank!), got ${rm.min_rear_setback_m}`);
+
+// 7. MultiPolygon rural parcel split by road: building inside Polygon[1] must measure setbacks to Polygon[1] (not Polygon[0] 500 m away!)
+const splitMultiParcel = {
+  type: "Feature",
+  properties: {},
+  geometry: {
+    type: "MultiPolygon",
+    coordinates: [
+      [[[153.1900, -28.8050], [153.1920, -28.8050], [153.1920, -28.8030], [153.1900, -28.8030], [153.1900, -28.8050]]],
+      ruralParcel.geometry.coordinates,
+    ],
+  },
+};
+const mm = computeUnifiedSiteMetrics(ruralAssessment, { parcel_geojson: splitMultiParcel, roads_geojson: [] });
+assert.ok(mm.min_front_setback_m > 25 && mm.min_front_setback_m < 45, `MultiPolygon front setback wrong: ${mm.min_front_setback_m}`);
+assert.ok(mm.min_side_setback_m > 40 && mm.min_side_setback_m < 60, `MultiPolygon side setback wrong: ${mm.min_side_setback_m}`);
+assert.ok(mm.min_rear_setback_m > 430 && mm.min_rear_setback_m < 480, `MultiPolygon rear setback wrong: ${mm.min_rear_setback_m}`);
+
+console.log("[PASS] Parametric Unified Site-Sync metrics, setbacks, rural road frontage, MultiPolygon, DA GFA, RFS 70m & OSSM hydraulic sync verified!");

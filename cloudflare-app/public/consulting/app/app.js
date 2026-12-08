@@ -5,7 +5,7 @@ import {
   renderCadLayoutSvg,
   runLismoreModelJS,
   wgs84ToMga56,
-} from "./lismore-engine.js?v=601dcd16";
+} from "./lismore-engine.js?v=f93a8915";
 import {
   BUILDING_DEFAULT_DIMS,
   DEFAULT_PIN_LAYERS,
@@ -34,7 +34,7 @@ import {
   renderSprayCrossSectionSvg,
   renderTreatmentTrainSvg,
   renderWastewaterDetailPlanSvg,
-} from "./diagrams.js?v=601dcd16";
+} from "./diagrams.js?v=f93a8915";
 import {
   deleteOfflineDraft,
   deleteOfflinePhoto,
@@ -48,7 +48,7 @@ import {
   rekeyOfflinePhotos,
   saveOfflineDraft,
   saveOfflinePhoto,
-} from "./offline-store.js?v=601dcd16";
+} from "./offline-store.js?v=f93a8915";
 import {
   ensureSpecialistState,
   hydrateSpecialistTabsFromState,
@@ -56,7 +56,7 @@ import {
   refreshAllSpecialistPreviews,
   renderSeeLiveComplianceMatrix,
   syncSpecialistTabsToState,
-} from "./specialist-reports.js?v=601dcd16";
+} from "./specialist-reports.js?v=f93a8915";
 import {
   buildMapContextForAi,
   buildQuestionnairePayloadForAi,
@@ -64,14 +64,14 @@ import {
   ensureQuestionnaireState,
   initQuestionnaires,
   updateAllQuestionnaireBadges,
-} from "./questionnaires.js?v=601dcd16";
+} from "./questionnaires.js?v=f93a8915";
 import {
   BUILDING_PIN_TYPES,
   CHANGE_OF_USE_LABELS,
   DA_STATUS_LABELS,
   computeUnifiedSiteMetrics,
   resolveBuildingMeta,
-} from "./site-sync.js?v=601dcd16";
+} from "./site-sync.js?v=f93a8915";
 import {
   closeAiReviewModal,
   closeSavedClarificationsModal,
@@ -79,7 +79,7 @@ import {
   openSavedClarificationsModal,
   runAiPreDraftReviewAndConfirm,
   updateAllClarificationBadges,
-} from "./ai-review.js?v=601dcd16";
+} from "./ai-review.js?v=f93a8915";
 import {
   closeDrawingLightbox,
   downloadBlob,
@@ -90,11 +90,11 @@ import {
   rasterizeSvgToPngArrayBuffer,
   showConfirmDialog,
   showToast,
-} from "./dom-utils.js?v=601dcd16";
-import { callPyWorker, getPyWorker, logExport } from "./pyodide-client.js?v=601dcd16";
-import { createBlankAssessment } from "./default-assessment.js?v=601dcd16";
-import { createMediaStudioController } from "./media-studio.js?v=601dcd16";
-import { createBuildingScheduleController } from "./building-schedule.js?v=601dcd16";
+} from "./dom-utils.js?v=f93a8915";
+import { callPyWorker, getPyWorker, logExport } from "./pyodide-client.js?v=f93a8915";
+import { createBlankAssessment } from "./default-assessment.js?v=f93a8915";
+import { createMediaStudioController } from "./media-studio.js?v=f93a8915";
+import { createBuildingScheduleController } from "./building-schedule.js?v=f93a8915";
 
 // ============================================================================
 // STATE & OFFLINE LOCAL MIRROR
@@ -3103,6 +3103,7 @@ function renderMapPins() {
         renderMapPins();
         if (BUILDING_PIN_TYPES.has(curPin.feature_type)) {
           applySiteMetricsToSeeForm(false);
+          syncMapSetbacksToSeeForm(false);
         }
         syncStateFromForm();
         showToast(`Updated "${curPin.label}".`, "pass", 2000);
@@ -3151,6 +3152,9 @@ function renderMapPins() {
       p.northing_mga56 = northing;
       recomputePinLocalCoords();
       renderMapPins();
+      if (BUILDING_PIN_TYPES.has(p.feature_type)) {
+        syncMapSetbacksToSeeForm(false);
+      }
       syncStateFromForm();
       showToast(`Moved ${p.label} → MGA56 E${Math.round(easting)} N${Math.round(northing)}`, "info", 2000);
     });
@@ -3295,6 +3299,9 @@ function renderMapPins() {
       const removed = assessment.field_pins.splice(Number(btn.dataset.rmPin), 1)[0];
       recomputePinLocalCoords();
       renderMapPins();
+      if (BUILDING_PIN_TYPES.has(p.feature_type)) {
+        syncMapSetbacksToSeeForm(false);
+      }
       syncStateFromForm();
       showToast(`Removed pin "${removed?.label || "Pin"}".`, "warn", 2000);
     });
@@ -3416,7 +3423,11 @@ function finishCurrentDrawing() {
   renderDrawingsOnMap();
   renderMapDrawingsList();
   updatePinModeUi();
-  syncStateFromForm();
+  if (item.subtype === "public_road" || item.subtype === "driveway" || item.subtype === "earthworks_zone") {
+    syncMapSetbacksToSeeForm(item.subtype === "public_road");
+  } else {
+    syncStateFromForm();
+  }
   showToast(
     drawMode?.kind === "polygon" || item.area_m2
       ? `Saved CAD zone "${item.label}" (${item.area_m2 >= 10000 ? `${(item.area_m2 / 10000).toFixed(2)} ha` : `${item.area_m2} m²`}).`
@@ -3598,7 +3609,11 @@ function renderDrawingsOnMap() {
           target.closePopup();
           renderDrawingsOnMap();
           renderMapDrawingsList();
-          syncStateFromForm();
+          if (cur?.subtype === "public_road" || cur?.subtype === "driveway" || cur?.subtype === "earthworks_zone") {
+            syncMapSetbacksToSeeForm(false);
+          } else {
+            syncStateFromForm();
+          }
           showToast(`Updated "${cur.label}".`, "pass", 2000);
         });
         root.querySelector(".dp-edit-pts")?.addEventListener("click", () => {
@@ -3617,7 +3632,11 @@ function renderDrawingsOnMap() {
           target.closePopup();
           renderDrawingsOnMap();
           renderMapDrawingsList();
-          syncStateFromForm();
+          if (removed?.subtype === "public_road" || removed?.subtype === "driveway" || removed?.subtype === "earthworks_zone") {
+            syncMapSetbacksToSeeForm(false);
+          } else {
+            syncStateFromForm();
+          }
           showToast(`Removed CAD drawing "${removed?.label || "Shape"}".`, "warn", 2000);
         });
       });
@@ -3649,7 +3668,11 @@ function renderDrawingsOnMap() {
           else drw.length_m = computePolylineLengthM(drw.coords);
           renderDrawingsOnMap();
           renderMapDrawingsList();
-          syncStateFromForm();
+          if (drw.subtype === "public_road" || drw.subtype === "driveway" || drw.subtype === "earthworks_zone") {
+            syncMapSetbacksToSeeForm(false);
+          } else {
+            syncStateFromForm();
+          }
         });
       }
       pts.forEach((pt, vIdx) => {
@@ -3679,7 +3702,11 @@ function renderDrawingsOnMap() {
         vM.on("dragend", () => {
           renderDrawingsOnMap();
           renderMapDrawingsList();
-          syncStateFromForm();
+          if (drw.subtype === "public_road" || drw.subtype === "driveway" || drw.subtype === "earthworks_zone") {
+            syncMapSetbacksToSeeForm(false);
+          } else {
+            syncStateFromForm();
+          }
         });
         vM.on("contextmenu", (ev) => {
           L.DomEvent.stopPropagation(ev);
@@ -3753,7 +3780,11 @@ function renderMapDrawingsList() {
       const removed = assessment.map_drawings.splice(Number(btn.dataset.rmDrw), 1)[0];
       renderDrawingsOnMap();
       renderMapDrawingsList();
-      syncStateFromForm();
+      if (removed?.subtype === "public_road" || removed?.subtype === "driveway" || removed?.subtype === "earthworks_zone") {
+        syncMapSetbacksToSeeForm(false);
+      } else {
+        syncStateFromForm();
+      }
       showToast(`Removed "${removed?.label || "Drawing"}".`, "warn", 2000);
     });
   });
@@ -5832,6 +5863,7 @@ const {
   renderSiteBuildingSchedules,
   applySiteMetricsToSeeForm,
   applySiteMetricsToOssmForm,
+  syncMapSetbacksToSeeForm,
 } = createBuildingScheduleController({
   getAssessment: () => assessment,
   getSpatial: () => spatial,
