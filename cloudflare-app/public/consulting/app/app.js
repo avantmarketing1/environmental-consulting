@@ -107,6 +107,7 @@ let wbBoundaryEditLayer = null;
 let wbPinsLayer = null;
 let wbMeasureLayer = null;
 let wbParcelBounds = null;
+let wbNeedsFitLot = false;
 let activeBasemap = localStorage.getItem("ftf_basemap") || "satellite";
 let activeMapReportFilter = "all";
 let drawMode = null; // { kind: "polyline"|"polygon"|"dimension", subtype: string, points: [lat, lng][] }
@@ -433,7 +434,10 @@ function switchTab(panelId) {
   }
   closeMobileDrawer();
   if (topTarget === "panel-hub" && wbMap) {
-    setTimeout(() => wbMap.invalidateSize(), 70);
+    setTimeout(() => {
+      wbMap.invalidateSize({ animate: false, pan: false });
+      fitMapToParcelIfVisible();
+    }, 70);
   }
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -2218,7 +2222,11 @@ function initWbMap() {
   const mapDom = wbMap.getContainer();
   if (typeof ResizeObserver !== "undefined" && mapDom) {
     const ro = new ResizeObserver(() => {
-      wbMap?.invalidateSize({ animate: false, pan: false });
+      if (!wbMap) return;
+      wbMap.invalidateSize({ animate: false, pan: false });
+      if ((wbNeedsFitLot || wbMap.getZoom() < 5) && mapDom.offsetWidth > 40 && mapDom.offsetHeight > 40) {
+        fitMapToParcelIfVisible();
+      }
     });
     ro.observe(mapDom);
   }
@@ -3528,6 +3536,29 @@ document.getElementById("btnCancelPlanView")?.addEventListener("click", () => {
 document.getElementById("pvReportType")?.addEventListener("change", (e) => syncPlanViewLayerDefaults(e.target.value));
 document.getElementById("btnSavePlanView")?.addEventListener("click", saveCapturedPlanView);
 
+function fitMapToParcelIfVisible() {
+  if (!wbMap) return;
+  const dom = wbMap.getContainer();
+  if (!dom || dom.offsetWidth <= 40 || dom.offsetHeight <= 40) {
+    wbNeedsFitLot = true;
+    return;
+  }
+  wbMap.invalidateSize({ animate: false, pan: false });
+  if (wbParcelBounds && wbParcelBounds.isValid()) {
+    wbMap.fitBounds(wbParcelBounds.pad(0.25), { maxZoom: 18, animate: false });
+    wbNeedsFitLot = false;
+  } else if ((assessment?.field_pins || []).length) {
+    const pts = assessment.field_pins.map(getPinLatLng).filter(Boolean);
+    if (pts.length) {
+      wbMap.fitBounds(L.latLngBounds(pts).pad(0.35), { maxZoom: 18, animate: false });
+      wbNeedsFitLot = false;
+    }
+  } else if (wbMap.getZoom() < 5) {
+    wbMap.setView([-28.81, 153.28], 12, { animate: false });
+    wbNeedsFitLot = false;
+  }
+}
+
 function renderSpatialOnMap(opts = {}) {
   initWbMap();
   wbCadastreLayer.clearLayers();
@@ -3590,10 +3621,8 @@ function renderSpatialOnMap(opts = {}) {
     }).addTo(wbCadastreLayer);
     wbParcelBounds = subj.getBounds();
     if (!opts.preserveView) {
-      setTimeout(() => {
-        wbMap.invalidateSize();
-        if (wbParcelBounds) wbMap.fitBounds(wbParcelBounds.pad(0.25));
-      }, 80);
+      wbNeedsFitLot = true;
+      setTimeout(() => fitMapToParcelIfVisible(), 80);
     }
   }
   syncMapOverlayVisibility();
