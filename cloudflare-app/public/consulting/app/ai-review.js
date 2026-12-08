@@ -25,6 +25,107 @@ export function getSavedFollowupAnswers(assessment, reportKind) {
   return Array.isArray(list) ? list : [];
 }
 
+export function updateAllClarificationBadges(assessment) {
+  const pairs = [
+    ["see", "aiQaBadgeSee"],
+    ["ossm", "aiQaBadgeOssm"],
+    ["secp", "aiQaBadgeSecp"],
+    ["vmp", "aiQaBadgeVmp"],
+    ["kpom", "aiQaBadgeKpom"],
+  ];
+  for (const [k, id] of pairs) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const n = getSavedFollowupAnswers(assessment, k).length;
+    el.textContent = String(n);
+    el.className = n > 0 ? "badge badge-pass" : "badge badge-info";
+  }
+}
+
+export function closeSavedClarificationsModal() {
+  document.getElementById("savedQaModal")?.classList.remove("open");
+}
+
+export function openSavedClarificationsModal(reportKind, assessment, onPersist) {
+  const modal = document.getElementById("savedQaModal");
+  const titleEl = document.getElementById("savedQaTitle");
+  const bodyEl = document.getElementById("savedQaBody");
+  if (!modal || !bodyEl || !assessment) return;
+
+  const store = ensureAiClarificationsState(assessment);
+  store[reportKind] = Array.isArray(store[reportKind]) ? store[reportKind] : [];
+  const labelMap = { see: "SEE", ossm: "OSSM", secp: "SECP", vmp: "VMP", kpom: "KPoM" };
+  titleEl.textContent = `💬 Saved AI Follow-Up Clarifications — ${labelMap[reportKind] || reportKind.toUpperCase()}`;
+
+  function renderList() {
+    const items = store[reportKind];
+    if (!items.length) {
+      bodyEl.innerHTML = `<div style="padding:14px; border-radius:8px; background:var(--surface-alt); border:1px solid var(--border); font-size:0.83rem; color:var(--muted);">No saved AI follow-up answers yet for ${labelMap[reportKind] || reportKind.toUpperCase()}. When Gemini asks clarifying questions before drafting, your answers appear here so you can edit or delete them anytime.</div>`;
+      return;
+    }
+    bodyEl.innerHTML = `<div style="display:flex; flex-direction:column; gap:10px;">
+      ${items
+        .map(
+          (item, idx) => `
+          <div data-sqa-idx="${idx}" style="padding:10px 12px; border-radius:9px; background:var(--surface-alt); border:1px solid var(--border);">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:5px;">
+              <div>
+                <strong style="font-size:0.84rem; color:var(--heading);">${idx + 1}. ${escR(item.question || "Clarification")}</strong>
+                ${item.clause ? ` <span class="badge badge-info" style="font-size:0.68rem;">${escR(item.clause)}</span>` : ""}
+              </div>
+              <button type="button" class="btn btn-danger-outline btn-sm" data-sqa-del="${idx}" style="padding:2px 7px; font-size:0.72rem;">Delete</button>
+            </div>
+            ${Array.isArray(item.selected_options) && item.selected_options.length ? `
+              <div style="display:flex; flex-wrap:wrap; gap:5px; margin-bottom:6px;">
+                ${item.selected_options
+                  .map(
+                    (opt, oIdx) => `<span class="vault-file-chip" style="font-size:0.72rem;">✓ ${escR(opt)} <button type="button" data-sqa-rm-opt="${idx}:${oIdx}" style="border:none;background:none;color:var(--fail-fg);cursor:pointer;font-weight:800;padding:0 2px;">✕</button></span>`,
+                  )
+                  .join("")}
+              </div>
+            ` : ""}
+            <label style="display:block; font-size:0.71rem; font-weight:700; color:var(--muted); margin-bottom:3px;">Your Clarification / Measurements (passed directly to Gemini):</label>
+            <textarea data-sqa-text="${idx}" rows="2" style="width:100%; padding:6px 8px; font-size:0.8rem; border-radius:6px; border:1px solid var(--border); background:var(--surface-input); color:var(--ink);">${escR(item.answer_text || "")}</textarea>
+          </div>
+        `,
+        )
+        .join("")}
+    </div>`;
+
+    bodyEl.querySelectorAll("[data-sqa-text]").forEach((ta) => {
+      ta.addEventListener("input", () => {
+        const i = Number(ta.dataset.sqaText);
+        if (store[reportKind][i]) {
+          store[reportKind][i].answer_text = ta.value;
+          onPersist?.();
+        }
+      });
+    });
+    bodyEl.querySelectorAll("[data-sqa-rm-opt]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [iStr, oStr] = btn.dataset.sqaRmOpt.split(":");
+        const entry = store[reportKind][Number(iStr)];
+        if (entry?.selected_options) {
+          entry.selected_options.splice(Number(oStr), 1);
+          onPersist?.();
+          renderList();
+        }
+      });
+    });
+    bodyEl.querySelectorAll("[data-sqa-del]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        store[reportKind].splice(Number(btn.dataset.sqaDel), 1);
+        updateAllClarificationBadges(assessment);
+        onPersist?.();
+        renderList();
+      });
+    });
+  }
+
+  renderList();
+  modal.classList.add("open");
+}
+
 let pendingResolver = null;
 
 export function closeAiReviewModal(result = { proceed: false }) {
@@ -219,6 +320,7 @@ function showAiReviewModal(reportKind, review, assessment, onPersist) {
         else merged.push(entry);
       }
       store[reportKind] = merged;
+      updateAllClarificationBadges(assessment);
       onPersist?.();
       closeAiReviewModal({ proceed: true, followupAnswers: merged, review });
     };

@@ -67,7 +67,44 @@ def _parse_max_hob_m(height_of_building: list[str]) -> float | None:
     return None
 
 
-def compute_pbp_sws_requirement(block_size_m2: float, dev_type: SEEDevelopmentType | str) -> tuple[int, str, str]:
+_DEV_TYPE_LABELS: dict[str, str] = {
+    "dwelling_house": "Dwelling House",
+    "change_of_use_dwelling": "Change of Use (Existing Building/Shed to Dwelling)",
+    "dwelling_alterations_additions": "Dwelling Alterations & Additions",
+    "secondary_dwelling": "Secondary Dwelling",
+    "dual_occupancy": "Dual Occupancy",
+    "detached_dual_occupancy_ru1": "Detached Dual Occupancy (Zone RU1 — Cl. 4.2C)",
+    "detached_dual_occupancy_r5": "Detached Dual Occupancy (Zone R5 — Cl. 6.7)",
+    "shed_outbuilding": "Farm Shed / Outbuilding",
+    "agritourism_farm_stay": "Agritourism / Farm-Stay Tourist Cabins (SFPP)",
+    "farm_gate_food_processing": "Farm-Gate / Food Processing Premises",
+    "subdivision_rural": "Rural / Large-Lot Subdivision",
+    "boundary_adjustment": "Rural Boundary Adjustment (Cl. 4.2D)",
+    "rural_landsharing_community": "Rural Landsharing Community (Cl. 6.8)",
+    "commercial_change_of_use": "Commercial / Rural Change of Use",
+    "other": "Other Development",
+}
+
+
+def get_all_dev_type_values(inp: SEEAssessmentInput) -> list[str]:
+    vals: list[str] = []
+    primary = inp.development_type.value if hasattr(inp.development_type, "value") else str(inp.development_type)
+    vals.append(primary)
+    for extra in inp.additional_development_types or []:
+        s = str(extra).strip()
+        if s and s not in vals:
+            vals.append(s)
+    return vals
+
+
+def format_combined_dev_types(inp: SEEAssessmentInput) -> str:
+    labels = [_DEV_TYPE_LABELS.get(v, v.replace("_", " ").title()) for v in get_all_dev_type_values(inp)]
+    if inp.custom_development_types and inp.custom_development_types.strip():
+        labels.append(inp.custom_development_types.strip())
+    return " + ".join(labels) if labels else "Development Proposal"
+
+
+def compute_pbp_sws_requirement(block_size_m2: float, dev_type: SEEDevelopmentType | str, all_dev_types: list[str] | None = None) -> tuple[int, str, str]:
     """Return exact NSW RFS Planning for Bush Fire Protection 2019 static water supply requirement.
 
     Authoritative source: PBP 2019 Table 7.4a (p. 67) invoking Table 5.3d (p. 48) for non-reticulated
@@ -79,7 +116,8 @@ def compute_pbp_sws_requirement(block_size_m2: float, dev_type: SEEDevelopmentTy
       - SFPP (tourist cabins / farm stay): min 10,000 L per occupied building (Table 6.8c)
     """
     dev_val = dev_type.value if hasattr(dev_type, "value") else str(dev_type)
-    is_sfpp = dev_val in ("agritourism_farm_stay", "eco_tourist_facility")
+    check_set = set(all_dev_types or [dev_val]) | {dev_val}
+    is_sfpp = bool(check_set & {"agritourism_farm_stay", "eco_tourist_facility"})
     if is_sfpp:
         if block_size_m2 > 10_000.0:
             return (
@@ -119,6 +157,7 @@ def _bos_area_threshold_ha(mls_m2: float | None, block_m2: float) -> float:
 def _required_parking_spaces(dev_type: SEEDevelopmentType) -> int:
     mapping = {
         SEEDevelopmentType.DWELLING_HOUSE: 2,
+        SEEDevelopmentType.CHANGE_OF_USE_DWELLING: 2,
         SEEDevelopmentType.DWELLING_ALTERATIONS_ADDITIONS: 2,
         SEEDevelopmentType.SECONDARY_DWELLING: 1,
         SEEDevelopmentType.DUAL_OCCUPANCY: 4,
@@ -134,6 +173,17 @@ def _required_parking_spaces(dev_type: SEEDevelopmentType) -> int:
         SEEDevelopmentType.OTHER: 2,
     }
     return mapping.get(dev_type, 2)
+
+
+def _required_parking_spaces_multi(all_dev_types: list[str]) -> int:
+    req = 0
+    for val in all_dev_types:
+        try:
+            dt = SEEDevelopmentType(val)
+        except ValueError:
+            dt = SEEDevelopmentType.OTHER
+        req = max(req, _required_parking_spaces(dt))
+    return req
 
 
 def audit_lismore_see(
@@ -175,28 +225,30 @@ def audit_lismore_see(
             specialist_reports.append(label)
 
     # --- 1. ZONE PERMISSIBILITY & DA PATHWAY ---
+    all_dev_types = get_all_dev_type_values(inp)
+    all_dev_set = set(all_dev_types)
     is_rural = zone in ("RU1", "RU2", "RU4", "C2", "C3", "C4", "E2", "E3", "E4", "R5")
     is_ru1_or_ru2 = zone in ("RU1", "RU2")
     is_env_zone = zone in ("C2", "C3", "C4", "E2", "E3", "E4")
-    is_dual_occ = inp.development_type in (
-        SEEDevelopmentType.DUAL_OCCUPANCY,
-        SEEDevelopmentType.DETACHED_DUAL_OCCUPANCY_RU1,
-        SEEDevelopmentType.DETACHED_DUAL_OCCUPANCY_R5,
-    )
-    is_res_habitable = inp.development_type in (
-        SEEDevelopmentType.DWELLING_HOUSE,
-        SEEDevelopmentType.DWELLING_ALTERATIONS_ADDITIONS,
-        SEEDevelopmentType.SECONDARY_DWELLING,
-        SEEDevelopmentType.DUAL_OCCUPANCY,
-        SEEDevelopmentType.DETACHED_DUAL_OCCUPANCY_RU1,
-        SEEDevelopmentType.DETACHED_DUAL_OCCUPANCY_R5,
-        SEEDevelopmentType.AGRITOURISM_FARM_STAY,
-        SEEDevelopmentType.RURAL_LANDSHARING_COMMUNITY,
+    is_dual_occ = bool(all_dev_set & {"dual_occupancy", "detached_dual_occupancy_ru1", "detached_dual_occupancy_r5"})
+    is_res_habitable = bool(
+        all_dev_set
+        & {
+            "dwelling_house",
+            "change_of_use_dwelling",
+            "dwelling_alterations_additions",
+            "secondary_dwelling",
+            "dual_occupancy",
+            "detached_dual_occupancy_ru1",
+            "detached_dual_occupancy_r5",
+            "agritourism_farm_stay",
+            "rural_landsharing_community",
+        }
     )
 
     zone_status = "COMPLIANT" if zone != "VERIFY_LEP" else "CONDITIONAL"
     if zone == "RU1":
-        if inp.development_type == SEEDevelopmentType.SECONDARY_DWELLING:
+        if "secondary_dwelling" in all_dev_set:
             zone_status = "CONDITIONAL"
             triggers.append(
                 "RU1 Secondary Dwelling trap: Lismore LEP 2012 requires second homes in Zone RU1 to be lodged as a Detached Dual Occupancy (Clause 4.2C), not a standard secondary dwelling."
@@ -205,12 +257,12 @@ def audit_lismore_see(
                 "IMPORTANT (Lismore RU1 Trap): Standard Secondary Dwellings (granny flats) are NOT generally permissible in Zone RU1 under Lismore LEP 2012. "
                 "Reclassify and assess as a Detached Dual Occupancy under Clause 4.2C (requires existing dwelling entitlement, shared access, clustering, and non-impairment of agriculture)."
             )
-        elif inp.development_type in (SEEDevelopmentType.DETACHED_DUAL_OCCUPANCY_RU1, SEEDevelopmentType.DUAL_OCCUPANCY):
+        elif is_dual_occ:
             perm_note = "Dual occupancy (attached/detached) is permissible with consent in Zone RU1 Primary Production subject to Lismore LEP 2012 Clause 4.2C and DCP Part A Ch. 1 Sec 10."
-        elif inp.development_type == SEEDevelopmentType.RURAL_LANDSHARING_COMMUNITY:
+        elif "rural_landsharing_community" in all_dev_set:
             perm_note = "Rural landsharing community (multiple occupancy) is permissible with consent in Zone RU1 subject to Lismore LEP 2012 Clause 6.8/6.8A (communal title, clustered settlement, ecological restoration)."
-        elif inp.development_type in (SEEDevelopmentType.AGRITOURISM_FARM_STAY, SEEDevelopmentType.FARM_GATE_FOOD_PROCESSING):
-            perm_note = "Agritourism (farm stay accommodation, farm gate premises, artisan food & drink) is permissible with consent in Zone RU1 under Lismore LEP 2012 & NSW Primary Production SEPP subject to agricultural compatibility."
+        elif bool(all_dev_set & {"agritourism_farm_stay", "farm_gate_food_processing"}):
+            perm_note = "Agritourism (farm stay accommodation, farm gate premises, artisan food & drink) and ancillary rural residential works are permissible with consent in Zone RU1 under Lismore LEP 2012 (incl. Cl. 5.24) & NSW Primary Production SEPP subject to agricultural compatibility."
         else:
             perm_note = "Permissible with development consent in Zone RU1 Primary Production under Lismore LEP 2012 (subject to Clause 4.2B dwelling entitlement verification where applicable)."
     elif zone == "RU2":
@@ -241,11 +293,7 @@ def audit_lismore_see(
 
     # Integrated Development (EP&A Act s4.46) & Concurrence evaluation
     integrated_referrals: list[str] = []
-    if spatial.bushfire_prone_land and inp.development_type in (
-        SEEDevelopmentType.SUBDIVISION_RURAL,
-        SEEDevelopmentType.AGRITOURISM_FARM_STAY,
-        SEEDevelopmentType.RURAL_LANDSHARING_COMMUNITY,
-    ):
+    if spatial.bushfire_prone_land and bool(all_dev_set & {"subdivision_rural", "agritourism_farm_stay", "rural_landsharing_community"}):
         integrated_referrals.append("NSW RFS Bush Fire Safety Authority (s100B Rural Fires Act 1997)")
         triggers.append("Integrated Development referral to NSW Rural Fire Service (s100B Rural Fires Act 1997).")
 
@@ -259,7 +307,7 @@ def audit_lismore_see(
 
     if integrated_referrals:
         da_pathway = "Integrated Development (s4.46 EP&A Act 1979 — " + "; ".join(integrated_referrals) + ")"
-    elif inp.development_type == SEEDevelopmentType.SHED_OUTBUILDING and not spatial.flood_planning and not spatial.bushfire_prone_land:
+    elif all_dev_set == {"shed_outbuilding"} and not spatial.flood_planning and not spatial.bushfire_prone_land:
         da_pathway = "Minor Local Development Application (Part 4 EP&A Act 1979 — check Codes SEPP Exempt/CDC eligibility first)"
     else:
         da_pathway = "Local Development Application (Part 4 EP&A Act 1979)"
@@ -305,13 +353,18 @@ def audit_lismore_see(
             "Attach valid NSW BASIX Certificate with DA lodgement on the NSW Planning Portal (water, thermal comfort & energy commitments annotated on architectural plans).",
         )
 
-    if inp.development_type in (SEEDevelopmentType.AGRITOURISM_FARM_STAY, SEEDevelopmentType.FARM_GATE_FOOD_PROCESSING) or is_rural:
+    if bool(all_dev_set & {"agritourism_farm_stay", "farm_gate_food_processing"}) or is_rural:
         agri_note = "Development is sited to preserve productive agricultural land and avoid land-use conflict with adjoining farming operations."
         agri_status = "COMPLIANT"
-        if inp.development_type == SEEDevelopmentType.AGRITOURISM_FARM_STAY:
-            agri_note = "Verify NSW Agritourism SEPP criteria (working farm / primary production nexus, max 60 m² per farm-stay building if relying on streamlined pathway, bushfire s100B, and wastewater capacity)."
+        has_farm_stay = "agritourism_farm_stay" in all_dev_set
+        has_farm_gate = "farm_gate_food_processing" in all_dev_set
+        if has_farm_stay and has_farm_gate:
+            agri_note = "Verify NSW Agritourism & Lismore LEP Cl. 5.24 criteria for both farm-stay accommodation (working farm nexus, RFS s100B BFSA, wastewater capacity) and farm-gate/food-processing premises (predominantly farm-grown produce, food safety, commercial grease arrestor OSSM)."
             agri_status = "CONDITIONAL"
-        elif inp.development_type == SEEDevelopmentType.FARM_GATE_FOOD_PROCESSING:
+        elif has_farm_stay:
+            agri_note = "Verify NSW Agritourism SEPP & Lismore LEP Cl. 5.24 criteria (working farm / primary production nexus, bushfire s100B BFSA, acoustic/visual screening, and wastewater capacity)."
+            agri_status = "CONDITIONAL"
+        elif has_farm_gate:
             agri_note = "Verify NSW Agritourism farm-gate premises limits (predominantly farm-grown produce, floor area/visitor caps, food safety compliance, and commercial grease arrestor OSSM)."
             agri_status = "CONDITIONAL"
         add(
@@ -372,20 +425,22 @@ def audit_lismore_see(
         )
 
     # --- 3. BUSHFIRE (RURAL FIRES ACT 1997 & PBP 2019) & WATER / ROADS ---
-    sws_l, sws_label, sws_clause = compute_pbp_sws_requirement(inp.block_size_m2, inp.development_type)
+    sws_l, sws_label, sws_clause = compute_pbp_sws_requirement(inp.block_size_m2, inp.development_type, all_dev_types)
+    effective_sws_desc = (inp.rfs_sws_tank_summary or "").strip() or sws_label
+    sws_short = f"{inp.rfs_sws_tank_count}× tanks ({inp.rfs_sws_tank_summary})" if (inp.rfs_sws_tank_count and inp.rfs_sws_tank_count > 1 and inp.rfs_sws_tank_summary) else f"{sws_l:,} L SWS"
     if spatial.bushfire_prone_land:
         bf_str = ", ".join(spatial.bushfire_prone_land)
         add_report(f"Bushfire Attack Level (BAL) / Planning for Bush Fire Protection 2019 Assessment ({bf_str})")
-        triggers.append(f"Bushfire Prone Land ({bf_str}) — PBP 2019 compliance required ({sws_l:,} L SWS).")
+        triggers.append(f"Bushfire Prone Land ({bf_str}) — PBP 2019 compliance required ({sws_short}).")
         add(
             "RFS-PBP",
             "RFS / Other",
             f"EP&A Act s4.14 / Rural Fires Act 1997 & {sws_clause}",
             "Bushfire Prone Land & Static Water Supply (SWS)",
-            f"{bf_str} | SWS: {sws_l:,} L",
+            f"{bf_str} | SWS: {sws_short}",
             "TRIGGERED",
-            f"Site is mapped Bushfire Prone Land. Provide BAL assessment / APZ dimensions, {sws_label} "
-            f"(concrete/metal tank, 65 mm Storz outlet with metal ball valve, metal external piping & hardened truck access within 4 m per {sws_clause}), and compliant PBP 2019 access/turning.",
+            f"Site is mapped Bushfire Prone Land. Provide BAL assessment / APZ dimensions, {effective_sws_desc} "
+            f"(concrete/metal tanks, 65 mm Storz outlet with metal ball valve, metal external piping & hardened truck access within 4 m per {sws_clause}), and compliant PBP 2019 access/turning.",
         )
     else:
         add(
@@ -778,7 +833,7 @@ def audit_lismore_see(
     )
 
     # Ch. 6: Village, Large Lot Residential & Rural Subdivision
-    if inp.development_type in (SEEDevelopmentType.SUBDIVISION_RURAL, SEEDevelopmentType.BOUNDARY_ADJUSTMENT):
+    if bool(all_dev_set & {"subdivision_rural", "boundary_adjustment"}):
         add(
             "DCP-CH6",
             "Lismore DCP 2012",
@@ -790,7 +845,7 @@ def audit_lismore_see(
         )
 
     # Ch. 7: Off-Street Carparking
-    req_spaces = _required_parking_spaces(inp.development_type)
+    req_spaces = _required_parking_spaces_multi(all_dev_types)
     park_ok = inp.proposed_parking_spaces >= req_spaces
     add(
         "DCP-CH7",

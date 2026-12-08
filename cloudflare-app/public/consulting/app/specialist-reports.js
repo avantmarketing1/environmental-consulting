@@ -12,7 +12,7 @@ import {
   renderSecpRusleChartSvg,
   renderVmpKpiTimelineSvg,
   renderVmpStratumCrossSectionSvg,
-} from "./diagrams.js?v=35";
+} from "./diagrams.js?v=36";
 
 let ctx = null;
 const compiledSpec = { secp: null, vmp: null, kpom: null, rfi: null };
@@ -136,6 +136,8 @@ export function renderSeeLiveComplianceMatrix(seeInput, spatial) {
   const zone = zoneRaw.toUpperCase().split(/[\s—-]/)[0] || "VERIFY_LEP";
   const isRural = ["RU1", "RU2", "RU4", "C2", "C3", "C4", "R5"].includes(zone);
   const dt = seeInput.development_type || "dwelling_house";
+  const allDevTypes = Array.from(new Set([dt, ...((seeInput.additional_development_types || []).filter(Boolean))]));
+  const hasDevType = (list) => list.some((t) => allDevTypes.includes(t));
   const blockM2 = Number(seeInput.block_size_m2 || 10000);
 
   // Parse mapped MLS
@@ -159,7 +161,7 @@ export function renderSeeLiveComplianceMatrix(seeInput, spatial) {
 
   // Integrated Dev check
   const refs = [];
-  if ((sp.bushfire_prone_land || []).length && ["subdivision_rural", "agritourism_farm_stay", "rural_landsharing_community"].includes(dt)) {
+  if ((sp.bushfire_prone_land || []).length && hasDevType(["subdivision_rural", "agritourism_farm_stay", "rural_landsharing_community"])) {
     refs.push("NSW RFS s.100B Rural Fires Act 1997");
   }
   if (seeInput.works_within_40m_waterfront) refs.push("NSW DCCEEW Water s.91 Water Management Act 2000");
@@ -171,14 +173,14 @@ export function renderSeeLiveComplianceMatrix(seeInput, spatial) {
   }
 
   // Zone & RU1 trap
-  if (zone === "RU1" && dt === "secondary_dwelling") {
+  if (zone === "RU1" && hasDevType(["secondary_dwelling"])) {
     add("LEP-ZONE", "LEP 2012 Part 2 / Cl. 4.2C", "CONDITIONAL", "RU1 Trap: Secondary dwellings are generally not standard in RU1 — switch Development Type to 'Detached Dual Occupancy — Zone RU1 (LEP Cl. 4.2C)'.");
   } else {
     add("LEP-ZONE", "LEP 2012 Part 2 Land Use Table", zone === "VERIFY_LEP" ? "CONDITIONAL" : "COMPLIANT", `Zone: ${esc(zoneRaw)} — confirm permissibility & zone objectives.`);
   }
 
   // Cl. 4.2B Dwelling Entitlement
-  if (["RU1", "RU2"].includes(zone) && mlsM2 && blockM2 < mlsM2 && !["shed_outbuilding", "boundary_adjustment"].includes(dt)) {
+  if (["RU1", "RU2"].includes(zone) && mlsM2 && blockM2 < mlsM2 && !allDevTypes.every((t) => ["shed_outbuilding", "boundary_adjustment"].includes(t))) {
     const ok = Boolean(seeInput.dwelling_entitlement_confirmed);
     add("LEP-4.2B", "LEP 2012 Cl. 4.1 & Cl. 4.2B", ok ? "COMPLIANT" : "CONDITIONAL", ok ? "Dwelling entitlement confirmed below mapped MLS." : `Lot (${(blockM2 / 10000).toFixed(2)} ha) < MLS (${(mlsM2 / 10000).toFixed(1)} ha) — attach Council Dwelling Entitlement / Existing Holding verification.`);
   } else {
@@ -199,7 +201,10 @@ export function renderSeeLiveComplianceMatrix(seeInput, spatial) {
   add("WMA-91", "Water Management Act 2000 s.91 & DCP Ch. 11", seeInput.works_within_40m_waterfront ? "TRIGGERED" : ((sp.nearest_watercourse_m != null && sp.nearest_watercourse_m < 40) ? "CONDITIONAL" : "COMPLIANT"), seeInput.works_within_40m_waterfront ? "Works within 40 m waterfront land → Integrated Dev Controlled Activity Approval (DCCEEW Water)." : "Clear of 40 m waterfront Controlled Activity zone (maintain 50 m DCP Ch. 11 setback).");
   const swsBlockM2 = Number(seeInput.block_size_m2 || sp.parcel_area_m2 || 10000);
   const swsVolL = swsBlockM2 < 1000 ? 5000 : swsBlockM2 <= 10000 ? 10000 : 20000;
-  add("RFS-PBP", "EP&A Act s.4.14 / PBP 2019 Bushfire", (sp.bushfire_prone_land || []).length ? "TRIGGERED" : "COMPLIANT", (sp.bushfire_prone_land || []).length ? `BFPL (${esc(sp.bushfire_prone_land.join(", "))}) — BAL / APZ & ${swsVolL.toLocaleString("en-AU")} L SWS tank (PBP 2019 Table 5.3d/7.4a, 65mm Storz) required.` : "Not mapped Bushfire Prone Land.");
+  const swsText = seeInput.rfs_sws_tank_summary
+    ? `${esc(seeInput.rfs_sws_tank_summary)} (65mm Storz)`
+    : `${swsVolL.toLocaleString("en-AU")} L SWS tank (PBP 2019 Table 5.3d/7.4a, 65mm Storz)`;
+  add("RFS-PBP", "EP&A Act s.4.14 / PBP 2019 Bushfire", (sp.bushfire_prone_land || []).length ? "TRIGGERED" : "COMPLIANT", (sp.bushfire_prone_land || []).length ? `BFPL (${esc(sp.bushfire_prone_land.join(", "))}) — BAL / APZ & ${swsText} required.` : "Not mapped Bushfire Prone Land.");
   add("SEPP-RH4", "SEPP Resilience & Hazards Ch. 4", seeInput.near_legacy_cattle_dip ? "TRIGGERED" : "COMPLIANT", seeInput.near_legacy_cattle_dip ? "Within 200 m of legacy Cattle Tick Dip — Preliminary Site Investigation (PSI) required." : "No cattle dip conflict flagged; verify Council register.");
 
   const reqFront = isRural && seeInput.road_classification === "regional_rms" ? 28 : isRural ? 15 : 6;

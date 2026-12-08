@@ -17,6 +17,7 @@ from enviro_comply.schemas.ossm import ConsultantDetails
 
 class SEEDevelopmentType(str, Enum):
     DWELLING_HOUSE = "dwelling_house"
+    CHANGE_OF_USE_DWELLING = "change_of_use_dwelling"
     DWELLING_ALTERATIONS_ADDITIONS = "dwelling_alterations_additions"
     SECONDARY_DWELLING = "secondary_dwelling"
     DUAL_OCCUPANCY = "dual_occupancy"
@@ -55,6 +56,8 @@ class SEEAssessmentInput(BaseModel):
 
     # Proposal specifics
     development_type: SEEDevelopmentType = SEEDevelopmentType.DWELLING_HOUSE
+    additional_development_types: list[str] = Field(default_factory=list)
+    custom_development_types: Optional[str] = None
     proposal_title: str = "Proposed Rural Residential / Ancillary Development"
     proposal_summary: str = ""
     estimated_cost_aud: float = Field(default=350000.0, ge=0.0)
@@ -120,7 +123,9 @@ class SEEAssessmentInput(BaseModel):
     heritage_and_aboriginal_check: str = "No mapped heritage items on site; standard unexpected finds protocol adopted for all earthworks"
     contamination_history: str = "No known historical cattle dip sites, underground fuel storage, or contaminating industrial uses observed on site; verify Council cattle dip register"
 
-    # Optional OSSM cross-reference & AI narratives
+    # Optional OSSM cross-reference, multi-tank RFS summary & AI narratives
+    rfs_sws_tank_count: Optional[int] = None
+    rfs_sws_tank_summary: Optional[str] = None
     linked_ossm_summary: Optional[str] = None
     custom_narratives: Optional[SEECustomNarratives] = None
     consultant: ConsultantDetails = Field(

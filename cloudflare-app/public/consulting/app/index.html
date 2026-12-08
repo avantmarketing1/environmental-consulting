@@ -851,6 +851,7 @@
                   <input id="aiDraftInstructions" placeholder="e.g. Emphasise staged agritourism rollout, passive reed bed reliability, and kitchen grease trap controls..." />
                 </div>
                 <button type="button" class="btn btn-outline btn-sm" data-open-questionnaire="ossm" style="height:39px;">🧭 Start Questionnaire <span id="qBadgeOssm" class="badge badge-info" style="margin-left:4px;">0/7</span></button>
+                <button type="button" class="btn btn-outline btn-sm" data-open-saved-qa="ossm" style="height:39px;" title="View, edit or delete saved AI follow-up answers">💬 Saved AI Q&amp;A <span id="aiQaBadgeOssm" class="badge badge-info" style="margin-left:4px;">0</span></button>
                 <button id="btnAiDraft" type="button" class="btn btn-primary btn-sm" style="height:39px;">Draft Custom Narrative</button>
                 <button id="btnAiClearNarratives" type="button" class="btn btn-outline btn-sm" style="height:39px;">Reset Standard</button>
               </div>
@@ -965,9 +966,10 @@
             <h3 style="margin-top:0; font-size:1.1rem;">Built Form, Earthworks &amp; Operations</h3>
             <div class="grid-2" style="gap:10px;">
               <div class="field">
-                <label>Development Type</label>
+                <label>Primary Development Type</label>
                 <select id="seeDevType">
                   <option value="dwelling_house">Dwelling House (New)</option>
+                  <option value="change_of_use_dwelling">Change of Use — Existing Building/Shed to Dwelling</option>
                   <option value="dwelling_alterations_additions">Dwelling Alterations &amp; Additions</option>
                   <option value="detached_dual_occupancy_ru1">Detached Dual Occupancy — Zone RU1 (LEP Cl. 4.2C)</option>
                   <option value="detached_dual_occupancy_r5">Detached Dual Occupancy — Zone R5 (LEP Cl. 6.7)</option>
@@ -979,13 +981,30 @@
                   <option value="subdivision_rural">Rural Subdivision (DCP Ch. 6 &amp; Cl. 4.1)</option>
                   <option value="boundary_adjustment">Rural Boundary Adjustment (LEP Cl. 4.2D)</option>
                   <option value="rural_landsharing_community">Rural Landsharing Community / MO (LEP Cl. 6.8)</option>
-                  <option value="commercial_change_of_use">Commercial / Change of Use</option>
+                  <option value="commercial_change_of_use">Commercial / Rural Change of Use</option>
                   <option value="other">Other Development</option>
                 </select>
               </div>
               <div class="field"><label>Estimated Cost (AUD $)</label><input id="seeCost" type="number" step="5000" value="350000" /></div>
+              <div class="field" style="grid-column:1/-1; padding:9px 11px; border-radius:8px; background:var(--surface-alt); border:1px solid var(--border);">
+                <label style="margin-bottom:6px; font-weight:700; color:var(--heading);">All Development Components Included in This DA (Tick All That Apply)</label>
+                <div id="seeDevTypesGrid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(215px, 1fr)); gap:6px 10px; font-size:0.78rem;">
+                  <label style="display:flex; align-items:center; gap:6px; margin:0; font-weight:600; cursor:pointer;"><input type="checkbox" class="see-devtype-chk" value="dwelling_house" style="width:auto;" /> Dwelling House (New)</label>
+                  <label style="display:flex; align-items:center; gap:6px; margin:0; font-weight:600; cursor:pointer;"><input type="checkbox" class="see-devtype-chk" value="change_of_use_dwelling" style="width:auto;" /> Change of Use (Shed/Bldg → Dwelling)</label>
+                  <label style="display:flex; align-items:center; gap:6px; margin:0; font-weight:600; cursor:pointer;"><input type="checkbox" class="see-devtype-chk" value="agritourism_farm_stay" style="width:auto;" /> Agritourism / Farm-Stay Cabins (s.100B)</label>
+                  <label style="display:flex; align-items:center; gap:6px; margin:0; font-weight:600; cursor:pointer;"><input type="checkbox" class="see-devtype-chk" value="farm_gate_food_processing" style="width:auto;" /> Farm-Gate / Food Processing Shed</label>
+                  <label style="display:flex; align-items:center; gap:6px; margin:0; font-weight:600; cursor:pointer;"><input type="checkbox" class="see-devtype-chk" value="commercial_change_of_use" style="width:auto;" /> Commercial / Rural Change of Use</label>
+                  <label style="display:flex; align-items:center; gap:6px; margin:0; font-weight:600; cursor:pointer;"><input type="checkbox" class="see-devtype-chk" value="detached_dual_occupancy_ru1" style="width:auto;" /> Detached Dual Occupancy (RU1)</label>
+                  <label style="display:flex; align-items:center; gap:6px; margin:0; font-weight:600; cursor:pointer;"><input type="checkbox" class="see-devtype-chk" value="shed_outbuilding" style="width:auto;" /> Farm Shed / Outbuilding (Class 10a)</label>
+                  <label style="display:flex; align-items:center; gap:6px; margin:0; font-weight:600; cursor:pointer;"><input type="checkbox" class="see-devtype-chk" value="subdivision_rural" style="width:auto;" /> Rural Subdivision</label>
+                </div>
+                <div style="margin-top:8px;">
+                  <label style="font-size:0.72rem; margin-bottom:3px;">Custom / Additional Development Types (Optional — type any specific change of use or ancillary use)</label>
+                  <input id="seeCustomDevTypes" placeholder="e.g. Change of use of existing dairy bales to food processing shed" />
+                </div>
+              </div>
               <div class="field" style="grid-column:1/-1;"><label>Proposal Title (DA Cover Title)</label><input id="seeTitle" value="Proposed Rural Residential Development &amp; Ancillary Works" /></div>
-              <div class="field"><label>Gross Floor Area (m²)</label><input id="seeGfa" type="number" step="5" value="180" /></div>
+              <div class="field"><label title="Lismore LEP 2012 GFA = total internal floor area of ALL buildings subject to this DA combined (excludes open verandahs/decks & unchanged exempt sheds)">Gross Floor Area (m²) <span style="font-weight:500; color:var(--muted);">(all DA bldgs)</span></label><input id="seeGfa" type="number" step="1" value="180" /></div>
               <div class="field"><label>Max Building Height (m)</label><input id="seeHeight" type="number" step="0.1" value="5.8" /></div>
               <div class="field"><label>Storeys</label><input id="seeStoreys" type="number" min="1" max="5" value="1" /></div>
               <div class="field"><label>On-Site Parking Spaces</label><input id="seeParking" type="number" min="0" value="2" /></div>
@@ -1119,6 +1138,7 @@
               <h3 style="margin:0; font-size:1.05rem;">✨ Customise SEE Narrative with Gemini (Reads Shared Vault + Map Pins/CAD + Questionnaire + GIS + OSSM)</h3>
               <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                 <button type="button" class="btn btn-outline btn-sm" data-open-questionnaire="see">🧭 Start DA Questionnaire <span id="qBadgeSee" class="badge badge-info" style="margin-left:4px;">0/12</span></button>
+                <button type="button" class="btn btn-outline btn-sm" data-open-saved-qa="see" title="View, edit or delete saved AI follow-up answers">💬 Saved AI Q&amp;A <span id="aiQaBadgeSee" class="badge badge-info" style="margin-left:4px;">0</span></button>
                 <button id="btnAiDraftSee" type="button" class="btn btn-primary btn-sm">Draft Bespoke SEE with Gemini</button>
               </div>
             </div>
@@ -1254,6 +1274,7 @@
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
                 <button type="button" class="btn btn-outline btn-sm" data-open-questionnaire="secp">🧭 Questionnaire <span id="qBadgeSecp" class="badge badge-info" style="margin-left:4px;">0/5</span></button>
+                <button type="button" class="btn btn-outline btn-sm" data-open-saved-qa="secp" title="View, edit or delete saved AI follow-up answers">💬 AI Q&amp;A <span id="aiQaBadgeSecp" class="badge badge-info" style="margin-left:4px;">0</span></button>
                 <button id="btnAiDraftSecp" type="button" class="btn btn-outline btn-sm">✨ Draft Prose with Gemini</button>
                 <button id="btnCompileSecp" type="button" class="btn btn-accent btn-sm">Compile SECP .DOCX</button>
                 <button id="btnDownloadSecp" type="button" class="btn btn-primary btn-sm" style="display:none;">Download .DOCX</button>
@@ -1362,6 +1383,7 @@
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
                 <button type="button" class="btn btn-outline btn-sm" data-open-questionnaire="vmp">🧭 Questionnaire <span id="qBadgeVmp" class="badge badge-info" style="margin-left:4px;">0/4</span></button>
+                <button type="button" class="btn btn-outline btn-sm" data-open-saved-qa="vmp" title="View, edit or delete saved AI follow-up answers">💬 AI Q&amp;A <span id="aiQaBadgeVmp" class="badge badge-info" style="margin-left:4px;">0</span></button>
                 <button id="btnAiDraftVmp" type="button" class="btn btn-outline btn-sm">✨ Draft Prose with Gemini</button>
                 <button id="btnCompileVmp" type="button" class="btn btn-accent btn-sm">Compile VMP .DOCX</button>
                 <button id="btnDownloadVmp" type="button" class="btn btn-primary btn-sm" style="display:none;">Download .DOCX</button>
@@ -1488,6 +1510,7 @@
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
                 <button type="button" class="btn btn-outline btn-sm" data-open-questionnaire="kpom">🧭 Questionnaire <span id="qBadgeKpom" class="badge badge-info" style="margin-left:4px;">0/4</span></button>
+                <button type="button" class="btn btn-outline btn-sm" data-open-saved-qa="kpom" title="View, edit or delete saved AI follow-up answers">💬 AI Q&amp;A <span id="aiQaBadgeKpom" class="badge badge-info" style="margin-left:4px;">0</span></button>
                 <button id="btnAiDraftKpom" type="button" class="btn btn-outline btn-sm">✨ Draft Prose with Gemini</button>
                 <button id="btnCompileKpom" type="button" class="btn btn-accent btn-sm">Compile KPoM .DOCX</button>
                 <button id="btnDownloadKpom" type="button" class="btn btn-primary btn-sm" style="display:none;">Download .DOCX</button>
@@ -1707,6 +1730,23 @@
     </div>
   </div>
 
+  <!-- SAVED AI FOLLOW-UP Q&A CLARIFICATIONS EDITOR MODAL -->
+  <div class="ws-modal-backdrop" id="savedQaModal" role="dialog" aria-modal="true" aria-labelledby="savedQaTitle">
+    <div class="ws-modal" style="max-width:780px; max-height:86vh; display:flex; flex-direction:column;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; margin-bottom:8px;">
+        <div>
+          <h3 id="savedQaTitle" style="margin:0; font-size:1.1rem; color:var(--heading);">💬 Saved AI Follow-Up Clarifications</h3>
+          <p style="margin:3px 0 0; font-size:0.8rem; color:var(--muted);">Edit or remove any previously answered AI follow-up questions (stored with your job in D1 &amp; IndexedDB).</p>
+        </div>
+        <button type="button" id="btnCloseSavedQaModal" class="btn btn-outline btn-sm">✕</button>
+      </div>
+      <div id="savedQaBody" style="overflow-y:auto; flex:1; padding-right:4px; border-top:1px solid var(--border); padding-top:10px;"></div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; padding-top:10px; border-top:1px solid var(--border); margin-top:10px;">
+        <button type="button" id="btnDoneSavedQaModal" class="btn btn-primary btn-sm">Save &amp; Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- STYLED CONFIRMATION MODAL (replaces native window.confirm) -->
   <div class="ws-modal-backdrop" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
     <div class="ws-modal" style="max-width:480px;">
@@ -1723,6 +1763,6 @@
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/consulting/app/app.js?v=39"></script>
+  <script type="module" src="/consulting/app/app.js?v=40"></script>
 </body>
 </html>

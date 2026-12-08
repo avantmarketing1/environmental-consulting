@@ -253,6 +253,7 @@ def add_grid_table(
         p = cell.paragraphs[0]
         p.paragraph_format.space_before = hdr_pad
         p.paragraph_format.space_after = hdr_pad
+        p.paragraph_format.keep_with_next = True
         r = p.add_run(h)
         r.bold = True
         r.font.size = hdr_font

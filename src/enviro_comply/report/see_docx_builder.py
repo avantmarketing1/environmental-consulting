@@ -28,7 +28,11 @@ from enviro_comply.report.docx_styles import (
     configure_document_styles,
     configure_header_footer,
 )
-from enviro_comply.engine.see_rules import compute_pbp_sws_requirement
+from enviro_comply.engine.see_rules import (
+    compute_pbp_sws_requirement,
+    format_combined_dev_types,
+    get_all_dev_type_values,
+)
 from enviro_comply.schemas.ossm import SpatialPreCheckResult
 from enviro_comply.schemas.see import SEEAssessmentInput, SEEComplianceAuditResult
 
@@ -114,7 +118,8 @@ def build_see_docx_report(
     zone_str = ", ".join(spatial.land_zoning) if spatial.land_zoning else "Verify Lismore LEP 2012"
     mls_str = _clean_mls_str(spatial.min_lot_size)
     locality_str = _infer_locality_suburb(spatial, inp.site_address)
-    dev_type_label = inp.development_type.value.replace("_", " ").title()
+    dev_type_label = format_combined_dev_types(inp)
+    all_dev_types = get_all_dev_type_values(inp)
     consultant_email = (inp.consultant.email or "consulting@fieldtoforestfarm.com.au").strip()
     if consultant_email.lower() == "consulting@fieldtoforestfarm.com":
         consultant_email = "consulting@fieldtoforestfarm.com.au"
@@ -480,12 +485,13 @@ def build_see_docx_report(
     # SECTION 7: ENVIRONMENTAL, AMENITY & NATURAL HAZARD IMPACTS (s4.15(1)(b))
     # =========================================================================
     _add_heading(doc, "7. Environmental, Amenity & Natural Hazard Impact Assessment (s4.15(1)(b))", level=1)
-    sws_l, sws_label, sws_clause = compute_pbp_sws_requirement(inp.block_size_m2, inp.development_type)
+    sws_l, sws_label, sws_clause = compute_pbp_sws_requirement(inp.block_size_m2, inp.development_type, all_dev_types)
+    effective_sws_desc = (inp.rfs_sws_tank_summary or "").strip() or sws_label
     if cn and cn.environmental_impacts_and_mitigation:
         for para in [p.strip() for p in _clean_see_prose(cn.environmental_impacts_and_mitigation).split("\n\n") if p.strip()]:
             doc.add_paragraph(para)
     else:
-        _add_bullet(doc, f"{'Site is mapped Bushfire Prone Land (' + ', '.join(spatial.bushfire_prone_land) + '); compliance with Planning for Bush Fire Protection 2019 (BAL rating, APZ, ' + sws_label + ' with 65 mm Storz outlet & 4 m hardened truck access per ' + sws_clause + ', plus compliant PBP access/turning) will be demonstrated.' if spatial.bushfire_prone_land else 'Site is not mapped as Bushfire Prone Land on NSW Planning Portal overlays.'}", "Bushfire Risk: ")
+        _add_bullet(doc, f"{'Site is mapped Bushfire Prone Land (' + ', '.join(spatial.bushfire_prone_land) + '); compliance with Planning for Bush Fire Protection 2019 (BAL rating, APZ, ' + effective_sws_desc + ' with 65 mm Storz outlet & 4 m hardened truck access per ' + sws_clause + ', plus compliant PBP access/turning) will be demonstrated.' if spatial.bushfire_prone_land else 'Site is not mapped as Bushfire Prone Land on NSW Planning Portal overlays.'}", "Bushfire Risk: ")
         _add_bullet(doc, f"{'Site intersects mapped Flood Planning Area; design incorporates habitable floor freeboard, flood-compatible construction materials, and safe evacuation in accordance with Lismore LEP Cl. 5.21 and DCP Part A Ch. 8.' if spatial.flood_planning else 'Site sits outside mapped Flood Planning Areas; overland stormwater is diverted cleanly around structures.'}", "Flooding & Overland Flow: ")
         _add_bullet(doc, f"{inp.vegetation_notes} (Native trees removed: {inp.native_trees_removed}).", "Ecology, Vegetation & Koala Habitat: ")
         _add_bullet(doc, f"{inp.stormwater_management}", "Stormwater & Water Sensitive Design: ")
@@ -532,7 +538,7 @@ def build_see_docx_report(
         ["Aboriginal & Cultural Heritage", "All Earthworks", "Implement unexpected finds protocol; cease works immediately and notify Heritage NSW & Local Aboriginal Land Council if relics encountered."],
     ]
     if spatial.bushfire_prone_land:
-        mit_rows.append(["Bushfire Protection (PBP 2019)", "Design & Ongoing", f"Maintain Asset Protection Zones (APZs), ember-resistant BAL construction, and {sws_label} with 65 mm Storz outlet, metal external pipework & 4 m truck access ({sws_clause})."])
+        mit_rows.append(["Bushfire Protection (PBP 2019)", "Design & Ongoing", f"Maintain Asset Protection Zones (APZs), ember-resistant BAL construction, and {effective_sws_desc} with 65 mm Storz outlet, metal external pipework & 4 m truck access ({sws_clause})."])
     if spatial.flood_planning:
         mit_rows.append(["Flood Resilience (Cl. 5.21)", "Design & Construction", "Construct habitable floors above Flood Planning Level using flood-compatible materials below FPL; maintain flood emergency plan."])
     _add_grid_table(doc, ["Environmental Aspect", "Timing / Stage", "Committed Safeguard / Mitigation Control"], mit_rows)

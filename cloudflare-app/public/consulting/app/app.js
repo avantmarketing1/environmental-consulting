@@ -34,7 +34,7 @@ import {
   renderSprayCrossSectionSvg,
   renderTreatmentTrainSvg,
   renderWastewaterDetailPlanSvg,
-} from "./diagrams.js?v=35";
+} from "./diagrams.js?v=36";
 import {
   deleteOfflineDraft,
   deleteOfflinePhoto,
@@ -56,7 +56,7 @@ import {
   refreshAllSpecialistPreviews,
   renderSeeLiveComplianceMatrix,
   syncSpecialistTabsToState,
-} from "./specialist-reports.js?v=29";
+} from "./specialist-reports.js?v=30";
 import {
   buildMapContextForAi,
   buildQuestionnairePayloadForAi,
@@ -67,9 +67,12 @@ import {
 } from "./questionnaires.js?v=1";
 import {
   closeAiReviewModal,
+  closeSavedClarificationsModal,
   ensureAiClarificationsState,
+  openSavedClarificationsModal,
   runAiPreDraftReviewAndConfirm,
-} from "./ai-review.js?v=1";
+  updateAllClarificationBadges,
+} from "./ai-review.js?v=2";
 
 // ============================================================================
 // STATE & OFFLINE LOCAL MIRROR
@@ -235,6 +238,7 @@ document.addEventListener("keydown", (e) => {
     closeDrawingLightbox();
     closeQuestionnaireModal();
     closeAiReviewModal({ proceed: false });
+    closeSavedClarificationsModal();
     closeMobileDrawer();
     document.getElementById("newJobModal")?.classList.remove("open");
     const mapCard = document.getElementById("mapStudioCard");
@@ -276,7 +280,7 @@ const pyPending = new Map();
 
 function getPyWorker() {
   if (!pyWorker) {
-    pyWorker = new Worker("/consulting/app/pyodide-worker.js?v=29");
+    pyWorker = new Worker("/consulting/app/pyodide-worker.js?v=30");
     pyWorker.onmessage = (e) => {
       const msg = e.data;
       if (msg.type === "status") {
@@ -700,6 +704,7 @@ function hydrateFormFromState() {
   ensureQuestionnaireState(a);
   ensureAiClarificationsState(a);
   updateAllQuestionnaireBadges(a);
+  updateAllClarificationBadges(a);
   if (a?.consultant?.licence_number && String(a.consultant.licence_number).trim().toUpperCase() === "FTF-NSW") {
     a.consultant.licence_number = null;
   }
@@ -780,6 +785,11 @@ function hydrateFormFromState() {
     const s = a.see_state;
     const setV = (id, v) => { const el = document.getElementById(id); if (el && v != null) el.value = v; };
     setV("seeDevType", s.development_type);
+    const savedDevTypes = new Set([s.development_type, ...((s.additional_development_types || []).filter(Boolean))].filter(Boolean));
+    document.querySelectorAll(".see-devtype-chk").forEach((chk) => {
+      chk.checked = savedDevTypes.has(chk.value);
+    });
+    setV("seeCustomDevTypes", s.custom_development_types || "");
     setV("seeCost", s.estimated_cost_aud);
     setV("seeTitle", s.proposal_title);
     setV("seeGfa", s.gross_floor_area_m2);
@@ -826,6 +836,11 @@ function hydrateFormFromState() {
     setC("seeCattleDip", s.near_legacy_cattle_dip);
     setC("seeWaterfront40", s.works_within_40m_waterfront);
     setC("seeNewCrossover", s.new_or_upgraded_driveway_crossover);
+  } else {
+    document.querySelectorAll(".see-devtype-chk").forEach((chk) => { chk.checked = false; });
+    syncSeeCheckboxesFromPrimarySelect();
+    const customEl = document.getElementById("seeCustomDevTypes");
+    if (customEl) customEl.value = "";
   }
 
   ensureSpecialistState(a);
@@ -5447,6 +5462,75 @@ document.getElementById("btnAiClearNarratives")?.addEventListener("click", () =>
 // ============================================================================
 // STATEMENT OF ENVIRONMENTAL EFFECTS (SEE) BUILDER — LISMORE LEP 2012 & DCP
 // ============================================================================
+const SEE_DEV_TYPE_PRIORITY = [
+  "agritourism_farm_stay",
+  "subdivision_rural",
+  "rural_landsharing_community",
+  "detached_dual_occupancy_ru1",
+  "detached_dual_occupancy_r5",
+  "dual_occupancy",
+  "change_of_use_dwelling",
+  "farm_gate_food_processing",
+  "commercial_change_of_use",
+  "dwelling_house",
+  "dwelling_alterations_additions",
+  "secondary_dwelling",
+  "shed_outbuilding",
+  "boundary_adjustment",
+  "other",
+];
+
+function getSelectedSeeDevTypes() {
+  const checked = Array.from(document.querySelectorAll(".see-devtype-chk"))
+    .filter((c) => c.checked)
+    .map((c) => c.value);
+  const primary = document.getElementById("seeDevType")?.value || "dwelling_house";
+  if (!checked.includes(primary)) checked.unshift(primary);
+  return Array.from(new Set(checked));
+}
+
+function syncSeeDevTypePriorityFromCheckboxes() {
+  const checked = Array.from(document.querySelectorAll(".see-devtype-chk"))
+    .filter((c) => c.checked)
+    .map((c) => c.value);
+  const sel = document.getElementById("seeDevType");
+  if (!sel || !checked.length) return;
+  const top = SEE_DEV_TYPE_PRIORITY.find((t) => checked.includes(t)) || checked[0];
+  if (sel.value !== top) sel.value = top;
+}
+
+function syncSeeCheckboxesFromPrimarySelect() {
+  const selVal = document.getElementById("seeDevType")?.value;
+  if (!selVal) return;
+  const matching = document.querySelector(`.see-devtype-chk[value="${selVal}"]`);
+  if (matching && !matching.checked) matching.checked = true;
+}
+
+function computeRfsSwsTankSummary(pins, blockM2, devType) {
+  const tanks = (pins || []).filter((p) => p && p.feature_type === "rfs_water_tank");
+  if (!tanks.length) return { count: 0, summary: null };
+  const defaultVolL = computePbpSwsVolumeL(blockM2, devType);
+  let totalL = 0;
+  const labels = [];
+  for (const t of tanks) {
+    const lbl = String(t.label || "").trim();
+    let volL = defaultVolL;
+    const klMatch = lbl.match(/(\d+(?:\.\d+)?)\s*k\s*l/i);
+    const lMatch = lbl.match(/(\d{1,3}(?:,\d{3})+|\d{4,6})\s*l\b/i);
+    if (klMatch) volL = Math.round(Number(klMatch[1]) * 1000);
+    else if (lMatch) volL = Math.round(Number(lMatch[1].replace(/,/g, "")));
+    totalL += volL;
+    labels.push(lbl || `${Math.round(volL / 1000)} kL RFS SWS Tank`);
+  }
+  if (tanks.length >= 2) {
+    return {
+      count: tanks.length,
+      summary: `${tanks.length} dedicated metal/concrete RFS SWS tanks totalling ${totalL.toLocaleString("en-AU")} L (${labels.join(" + ")})`,
+    };
+  }
+  return { count: 1, summary: null };
+}
+
 function buildSeeInputFromForm() {
   const linkOssm = document.getElementById("seeLinkOssm")?.checked !== false;
   let linkedOssm = null;
@@ -5488,6 +5572,12 @@ function buildSeeInputFromForm() {
   const narSuit = (document.getElementById("seeNarSuit")?.value || "").trim();
   const hasNar = Boolean(narExec || narSite || narProp || narZone || narImp || narSuit || uploadedDocsSummary);
 
+  const primaryDevType = document.getElementById("seeDevType")?.value || "dwelling_house";
+  const allSelectedDevTypes = getSelectedSeeDevTypes();
+  const additionalDevTypes = allSelectedDevTypes.filter((t) => t !== primaryDevType);
+  const customDevTypes = (document.getElementById("seeCustomDevTypes")?.value || "").trim() || null;
+  const rfsTanksInfo = computeRfsSwsTankSummary(assessment?.field_pins, assessment?.block_size_m2, primaryDevType);
+
   return {
     project_ref: `${assessment.project_ref}-SEE`,
     assessment_date: assessment.site_eval?.assessment_date || new Date().toISOString().slice(0, 10),
@@ -5497,7 +5587,11 @@ function buildSeeInputFromForm() {
     plan_label: assessment.plan_label || "DP000000",
     lga: assessment.lga || "Lismore City Council",
     block_size_m2: Number(assessment.block_size_m2 || 10000),
-    development_type: document.getElementById("seeDevType")?.value || "dwelling_house",
+    development_type: primaryDevType,
+    additional_development_types: additionalDevTypes,
+    custom_development_types: customDevTypes,
+    rfs_sws_tank_count: rfsTanksInfo.count || null,
+    rfs_sws_tank_summary: rfsTanksInfo.summary || null,
     proposal_title: (document.getElementById("seeTitle")?.value || "").trim() || assessment.development_description,
     proposal_summary: (document.getElementById("seeSummary")?.value || "").trim(),
     estimated_cost_aud: Number(document.getElementById("seeCost")?.value || 350000),
@@ -5774,9 +5868,43 @@ async function boot() {
       "chkLayerCadastre", "chkLayerContours", "chkLayerWater", "chkLayerFootprints", "chkLayerLabels",
       "drawLineTypeSelect", "drawZoneTypeSelect", "dpAreaOverrideInput",
       "pvReportType", "pvDrawingCode", "pvTitle",
-    ].includes(el.id) || el.classList.contains("pv-layer-chk")) return;
+    ].includes(el.id) || el.classList.contains("pv-layer-chk") || el.classList.contains("see-devtype-chk")) return;
     el.addEventListener("input", syncStateFromForm);
     el.addEventListener("change", syncStateFromForm);
+  });
+
+  // Multi-select SEE Development Types checkboxes + Primary Select sync
+  document.querySelectorAll(".see-devtype-chk").forEach((chk) => {
+    chk.addEventListener("change", () => {
+      syncSeeDevTypePriorityFromCheckboxes();
+      syncStateFromForm();
+    });
+  });
+  document.getElementById("seeDevType")?.addEventListener("change", () => {
+    syncSeeCheckboxesFromPrimarySelect();
+    syncStateFromForm();
+  });
+
+  // Saved AI Follow-Up Q&A Clarifications Editor buttons & modal
+  const persistClarifications = () => {
+    updateAllClarificationBadges(assessment);
+    markDirty();
+    saveOfflineDraft({ draftKey: getDraftKey(activeJobId, assessment), activeJobId, assessment, spatial, dirty: true }).catch(() => {});
+  };
+  document.querySelectorAll("[data-open-saved-qa]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const kind = btn.dataset.openSavedQa || "see";
+      openSavedClarificationsModal(kind, assessment, persistClarifications);
+    });
+  });
+  document.getElementById("btnCloseSavedQaModal")?.addEventListener("click", closeSavedClarificationsModal);
+  document.getElementById("btnDoneSavedQaModal")?.addEventListener("click", () => {
+    persistClarifications();
+    closeSavedClarificationsModal();
+    showToast("Saved AI Q&A clarifications updated.", "success");
+  });
+  document.getElementById("savedQaModal")?.addEventListener("click", (e) => {
+    if (e.target?.id === "savedQaModal") closeSavedClarificationsModal();
   });
 
   // Restore saved IndexedDB multi-job draft (falling back to localStorage) or start cleanly with a blank Lismore project

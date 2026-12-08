@@ -95,14 +95,14 @@ export const DEFAULT_PIN_LAYERS = {
   tree: ["common"],
   rfs_water_tank: ["see"],
   rfs_turning_circle: ["see"],
-  septic_tank: ["ossm", "see"],
-  awts: ["ossm", "see"],
-  composting_toilet: ["ossm", "see"],
+  septic_tank: ["ossm"],
+  awts: ["ossm"],
+  composting_toilet: ["ossm"],
   distribution_box: ["ossm"],
   grease_arrestor: ["ossm"],
-  reed_bed: ["ossm", "see"],
+  reed_bed: ["ossm"],
   pump_well: ["ossm"],
-  eta_bed: ["ossm", "see"],
+  eta_bed: ["ossm"],
   reserve_laa: ["ossm"],
   borehole: ["ossm"],
   swale: ["ossm", "secp", "see"],
@@ -2396,6 +2396,9 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
   let cadAnnotationsSvg = "";
   const presentCategories = new Set();
   const presentDrawingSubtypes = new Set();
+  const placedBoxes = [
+    { x1: mapX + 4, y1: mapY + mapH - 46, x2: mapX + 185, y2: mapY + mapH },
+  ];
 
   // 0. Render Custom Drawn CAD Polygons, Polylines & Permanent Dimension Lines (filtered by report layer!)
   const filteredDrawings = (inp?.map_drawings || []).filter((d) => itemMatchesReportFilter(d, activeFilter));
@@ -2424,6 +2427,7 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
           <rect x="${(cx - tw / 2).toFixed(1)}" y="${(cy - 7.5).toFixed(1)}" width="${tw.toFixed(1)}" height="14.5" rx="3" fill="rgba(15,23,42,0.88)" stroke="${strokeCol}" stroke-width="0.9" />
           <text x="${cx.toFixed(1)}" y="${(cy + 2.4).toFixed(1)}" text-anchor="middle" font-size="6.8" font-weight="800" fill="#ffffff">${esc(lbl)}</text>
         `;
+        placedBoxes.push({ x1: cx - tw / 2, y1: cy - 7.5, x2: cx + tw / 2, y2: cy + 7.5 });
       }
     } else if (drw.kind === "polyline") {
       const pathD = pxPts.map(([x, y], idx) => `${idx === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
@@ -2453,6 +2457,7 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
           <rect x="${(lx - tw / 2).toFixed(1)}" y="${(ly - 13).toFixed(1)}" width="${tw.toFixed(1)}" height="13.5" rx="2.5" fill="rgba(15,23,42,0.88)" stroke="${strokeCol}" stroke-width="0.85" />
           <text x="${lx.toFixed(1)}" y="${(ly - 3.6).toFixed(1)}" text-anchor="middle" font-size="6.5" font-weight="800" fill="#ffffff">${esc(lbl)}</text>
         `;
+        placedBoxes.push({ x1: lx - tw / 2, y1: ly - 13, x2: lx + tw / 2, y2: ly + 0.5 });
       }
     } else if (drw.kind === "dimension") {
       const [x1, y1] = pxPts[0];
@@ -2479,6 +2484,7 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
           <rect x="${(mx - tw / 2).toFixed(1)}" y="${(my - 7.5).toFixed(1)}" width="${tw.toFixed(1)}" height="14.5" rx="3" fill="rgba(15,23,42,0.92)" stroke="${col}" stroke-width="0.95" />
           <text x="${mx.toFixed(1)}" y="${(my + 2.4).toFixed(1)}" text-anchor="middle" font-size="7.0" font-weight="800" fill="#ffffff">${esc(lbl)}</text>
         `;
+        placedBoxes.push({ x1: mx - tw / 2, y1: my - 7.5, x2: mx + tw / 2, y2: my + 7.5 });
       }
     }
   }
@@ -2724,11 +2730,7 @@ function renderCadAerialPlanCore(inp, spatial, vp, options = {}) {
     }
   }
 
-  // 3. True Point-to-Segment Perpendicular Setback Callouts (also reserve pill rects so feature callouts never collide!)
-  const placedBoxes = [
-    { x1: mapX + 4, y1: mapY + mapH - 46, x2: mapX + 185, y2: mapY + mapH },
-  ];
-  // Reserve footprint centers (and zoomed ETA dimension text band) so labels push cleanly outside hatched beds/cells
+  // 3. True Point-to-Segment Perpendicular Setback Callouts (reserve footprint centers so labels push cleanly outside beds/cells)
   for (const n of pinNodes) {
     if (WASTEWATER_FEATURE_TYPES.has(n.pin.feature_type) && (n.footRadiusPx || 0) >= 8) {
       const rr = Math.min(34, (n.footRadiusPx || 10) * (isZoomedDetail ? 0.95 : 0.65));
