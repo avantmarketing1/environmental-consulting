@@ -293,6 +293,7 @@ class SiteAssessmentInput(BaseModel):
     field_pins: list[FieldPin] = Field(default_factory=list)
     map_drawings: list[dict[str, Any]] = Field(default_factory=list)
     custom_plan_views: list[dict[str, Any]] = Field(default_factory=list)
+    questionnaires: dict[str, Any] = Field(default_factory=dict)
     photos: list[SitePhoto] = Field(default_factory=list)
 
     @property

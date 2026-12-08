@@ -798,6 +798,8 @@ export function initSpecialistReports(contextBridge) {
           report_input: payloadInput,
           spatial: ctx.getSpatial(),
           document_summary: ctx.getSharedContext(),
+          map_context: ctx.getMapContext ? ctx.getMapContext() : null,
+          questionnaire: ctx.getQuestionnaire ? ctx.getQuestionnaire(kind) : null,
           model,
         }),
       });

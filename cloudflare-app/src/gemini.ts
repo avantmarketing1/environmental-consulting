@@ -503,8 +503,8 @@ Return ONLY valid JSON matching this exact schema:
 }
 
 - Set "commercial_trade_waste_notes" to a detailed paragraph ONLY if grease_arrestor_min_l > 0, surge_tank_min_l > 0, or commercial/agritourism sources exist; otherwise null.
-- Set "departure_mitigations" to a crisp justification paragraph ONLY if departures_from_strategy is non-empty or exceeds_commercial_threshold_2000ld is true; otherwise null.
-- Set "custom_om_notes" to tailored operational guidance for this specific property (e.g., cabin guest welcome card rules, seasonal holiday peak management, food processing washdown/composting separation, bushfire poly-pipe shielding) or null if standard.`;
+- Set "departure_mitigations" to a crisp justification paragraph ONLY if departures_from_strategy is non-empty, exceeds_commercial_threshold_2000ld is true, OR SITE_COMPLIANCE_QUESTIONNAIRE contains any item with status "variation"; otherwise null.
+- ALWAYS inspect MAP_STUDIO_PINS_AND_CAD_DRAWINGS (placed pins, drawn lines/zones, pinned distances) and SITE_COMPLIANCE_QUESTIONNAIRE — explicitly incorporate every confirmed site feature, measured distance, and merit justification into the relevant narrative sections.`;
 
 export async function draftCustomReportNarrativesWithGemini(params: {
   apiKey: string;
@@ -516,6 +516,8 @@ export async function draftCustomReportNarrativesWithGemini(params: {
   auditResult: Record<string, unknown>;
   documentSummary?: string;
   customInstructions?: string;
+  mapContext?: Record<string, unknown> | null;
+  questionnaire?: unknown[] | null;
 }): Promise<{
   custom_narratives: Record<string, unknown>;
   modelUsed: string;
@@ -545,6 +547,8 @@ export async function draftCustomReportNarrativesWithGemini(params: {
       SPATIAL_OVERLAYS: spatialSummary,
       DETERMINISTIC_MODEL_RESULT: params.modelResult,
       COMPLIANCE_AUDIT: params.auditResult,
+      MAP_STUDIO_PINS_AND_CAD_DRAWINGS: params.mapContext || null,
+      SITE_COMPLIANCE_QUESTIONNAIRE: params.questionnaire || null,
       UPLOADED_CLIENT_DOCS_SUMMARY: params.documentSummary || null,
       CONSULTANT_CUSTOM_INSTRUCTIONS: params.customInstructions || null,
     },
@@ -594,8 +598,9 @@ STRICT PLANNING & COMPLIANCE RULES:
 3. Write in authoritative, crisp Australian town planning prose (Australian spelling: metres, litres, neighbourhood, colour, minimise, equalisation, programme).
 4. NEVER output internal enum tokens such as "none_pasture", "macadamia_horticulture", or raw GIS strings like "40 — ha" in prose — write natural English ("rural grazing pasture", "40 ha").
 5. On rural zones (RU1/RU2) where SPATIAL_OVERLAYS.height_of_building is empty, NEVER state that the building "complies with Clause 4.3 Height of Buildings" as a numeric LEP standard — instead state that no maximum building height is mapped for Zone RU1/RU2 under Lismore LEP 2012 and the proposed height satisfies Lismore DCP Part A Ch. 1 rural built-form controls. Also explicitly reference LEP Clause 6.3 (Stormwater Management).
-6. For Bushfire Static Water Supply (SWS) on non-reticulated Bushfire Prone Land, apply PBP 2019 Table 7.4a / Table 5.3d strictly by lot area: <1,000 m² = 5,000 L; 1,000–10,000 m² (0.1–1.0 ha) = 10,000 L; >10,000 m² (>1.0 ha) = 20,000 L; and SFPP tourist accommodation (Table 6.8c) = 10,000 L min per occupied building, with 65 mm Storz outlet, metal fittings/pipes, and 4 m hardened truck access.
-7. Keep paragraphs concise (2–4 sentences each, separated by \\n\\n). Do not use markdown headings or bullet symbols inside prose paragraphs.
+6. For Bushfire Static Water Supply (SWS) on non-reticulated Bushfire Prone Land, apply PBP 2019 Table 7.4a / Table 5.3d strictly by lot area: <1,000 m² = 5,000 L; 1,000–10,000 m² (0.1–1.0 ha) = 10,000 L; >10,000 m² (>1.0 ha) = 20,000 L; and SFPP tourist accommodation (Table 6.8c) = 10,000 L min per occupied building (which may be combined into a shared 20,000 L tank for 2 cabins provided <= 70 m unobstructed hose-lay reach from the 4 m hardened Cat 1 truck hardstand to the furthest wall of both buildings is achieved), with 65 mm Storz outlet, metal ball valve, metal external pipes, and 4 m hardened truck access. If MAP_STUDIO_PINS_AND_CAD_DRAWINGS contains multiple RFS SWS tank pins (e.g., separate dwelling tank + shared cabin tank), explicitly describe the exact multi-tank arrangement shown on the plans!
+7. MERIT-BASED VARIATION & SITE-PLAN GROUNDING (CRITICAL): Inspect EVERY item in MAP_STUDIO_PINS_AND_CAD_DRAWINGS (building sizes, RFS tanks, 12 m turning areas, 4 m driveways, APZ/VMP polygons, and pinned distance callouts) AND EVERY entry in SITE_COMPLIANCE_QUESTIONNAIRE. Whenever any control is marked "variation" or any numeric guideline is not strictly met (for example: farm-stay cabins < 250 m from a neighbouring building — clearly distinguish Codes SEPP CDC 250 m vs DA merit assessment under Lismore LEP 2012 Cl. 5.24 & DCP Ch. 11; unsealed or < 6 m council roads; < 300 m crossover sight distance; > 200 m PBP rural access; or DCP Ch. 11 agricultural buffers), write a persuasive, clause-cited performance-based merit justification addressing: (a) the exact statutory objective of the control, (b) site-specific physical mitigations (neighbour building type e.g. shed vs dwelling, terrain/ridgeline acoustic shielding, deck/glazing orientation, vegetation screening confirmed OUTSIDE the cleared RFS APZ, and Guest Plan of Management quiet hours/no events), and (c) why the outcome is environmentally and socially acceptable under EP&A Act s.4.15.
+8. Keep paragraphs concise (2–4 sentences each, separated by \\n\\n). Do not use markdown headings or bullet symbols inside prose paragraphs.
 
 Return ONLY valid JSON matching this exact schema:
 {
@@ -615,6 +620,8 @@ export async function draftCustomSeeNarrativesWithGemini(params: {
   spatial: Record<string, unknown> | null;
   documentSummary?: string;
   customInstructions?: string;
+  mapContext?: Record<string, unknown> | null;
+  questionnaire?: unknown[] | null;
 }): Promise<{
   custom_narratives: Record<string, unknown>;
   modelUsed: string;
@@ -652,6 +659,8 @@ export async function draftCustomSeeNarrativesWithGemini(params: {
     {
       SEE_INPUT: params.seeInput,
       SPATIAL_OVERLAYS: spatialSummary,
+      MAP_STUDIO_PINS_AND_CAD_DRAWINGS: params.mapContext || null,
+      SITE_COMPLIANCE_QUESTIONNAIRE: params.questionnaire || null,
       UPLOADED_CLIENT_DOCS_SUMMARY: params.documentSummary || null,
       CONSULTANT_CUSTOM_INSTRUCTIONS: params.customInstructions || null,
     },
@@ -696,6 +705,8 @@ export async function draftSpecialistReportWithGemini(params: {
   spatial: Record<string, unknown> | null;
   documentSummary?: string;
   customInstructions?: string;
+  mapContext?: Record<string, unknown> | null;
+  questionnaire?: unknown[] | null;
 }): Promise<{
   custom_narratives: Record<string, unknown>;
   modelUsed: string;
@@ -736,10 +747,12 @@ Return ONLY valid JSON:
 }`,
   };
 
-  const fullPrompt = `${prompts[params.reportKind]}\n\n--- VERIFIED SPECIALIST REPORT DATA ---\n${JSON.stringify(
+  const fullPrompt = `${prompts[params.reportKind]}\n\nInspect MAP_STUDIO_PINS_AND_CAD_DRAWINGS and SITE_COMPLIANCE_QUESTIONNAIRE carefully — reference actual placed features/drawn zones and provide structured merit-based justification for any item marked "variation".\n\n--- VERIFIED SPECIALIST REPORT DATA ---\n${JSON.stringify(
     {
       REPORT_INPUT: params.reportInput,
       SPATIAL_OVERLAYS: params.spatial,
+      MAP_STUDIO_PINS_AND_CAD_DRAWINGS: params.mapContext || null,
+      SITE_COMPLIANCE_QUESTIONNAIRE: params.questionnaire || null,
       UPLOADED_CLIENT_DOCS_SUMMARY: params.documentSummary || null,
       CONSULTANT_CUSTOM_INSTRUCTIONS: params.customInstructions || null,
     },

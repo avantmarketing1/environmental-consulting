@@ -850,6 +850,7 @@
                   <label>Consultant Drafting Instructions (Optional)</label>
                   <input id="aiDraftInstructions" placeholder="e.g. Emphasise staged agritourism rollout, passive reed bed reliability, and kitchen grease trap controls..." />
                 </div>
+                <button type="button" class="btn btn-outline btn-sm" data-open-questionnaire="ossm" style="height:39px;">🧭 Start Questionnaire <span id="qBadgeOssm" class="badge badge-info" style="margin-left:4px;">0/7</span></button>
                 <button id="btnAiDraft" type="button" class="btn btn-primary btn-sm" style="height:39px;">Draft Custom Narrative</button>
                 <button id="btnAiClearNarratives" type="button" class="btn btn-outline btn-sm" style="height:39px;">Reset Standard</button>
               </div>
@@ -1115,8 +1116,11 @@
           <!-- Gemini SEE Drafter -->
           <div class="card-alt" style="margin-top:16px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-              <h3 style="margin:0; font-size:1.05rem;">✨ Customise SEE Narrative with Gemini (Reads Shared Vault + Brief + GIS + OSSM)</h3>
-              <button id="btnAiDraftSee" type="button" class="btn btn-primary btn-sm">Draft Bespoke SEE with Gemini</button>
+              <h3 style="margin:0; font-size:1.05rem;">✨ Customise SEE Narrative with Gemini (Reads Shared Vault + Map Pins/CAD + Questionnaire + GIS + OSSM)</h3>
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <button type="button" class="btn btn-outline btn-sm" data-open-questionnaire="see">🧭 Start DA Questionnaire <span id="qBadgeSee" class="badge badge-info" style="margin-left:4px;">0/12</span></button>
+                <button id="btnAiDraftSee" type="button" class="btn btn-primary btn-sm">Draft Bespoke SEE with Gemini</button>
+              </div>
             </div>
             <div class="field" style="margin-bottom:8px;">
               <label>Town Planning Instructions (Optional)</label>
@@ -1249,6 +1253,7 @@
                 <p style="margin:2px 0 0; font-size:0.82rem; color:var(--muted);">Automatically embeds SECP-CHART-01, SECP-DET-01, GDA2020 GIS maps, RUSLE table, Blue Book schedule &amp; site photos.</p>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-outline btn-sm" data-open-questionnaire="secp">🧭 Questionnaire <span id="qBadgeSecp" class="badge badge-info" style="margin-left:4px;">0/5</span></button>
                 <button id="btnAiDraftSecp" type="button" class="btn btn-outline btn-sm">✨ Draft Prose with Gemini</button>
                 <button id="btnCompileSecp" type="button" class="btn btn-accent btn-sm">Compile SECP .DOCX</button>
                 <button id="btnDownloadSecp" type="button" class="btn btn-primary btn-sm" style="display:none;">Download .DOCX</button>
@@ -1356,6 +1361,7 @@
                 <p style="margin:2px 0 0; font-size:0.82rem; color:var(--muted);">Embeds VMP-DET-01, VMP-CHART-01, GDA2020 maps, Northern Rivers weed matrix &amp; 5-year Council KPI schedule.</p>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-outline btn-sm" data-open-questionnaire="vmp">🧭 Questionnaire <span id="qBadgeVmp" class="badge badge-info" style="margin-left:4px;">0/4</span></button>
                 <button id="btnAiDraftVmp" type="button" class="btn btn-outline btn-sm">✨ Draft Prose with Gemini</button>
                 <button id="btnCompileVmp" type="button" class="btn btn-accent btn-sm">Compile VMP .DOCX</button>
                 <button id="btnDownloadVmp" type="button" class="btn btn-primary btn-sm" style="display:none;">Download .DOCX</button>
@@ -1481,6 +1487,7 @@
                 <p style="margin:2px 0 0; font-size:0.82rem; color:var(--muted);">Embeds KPOM-CHART-01, KPOM-DET-01, GDA2020 habitat maps, PKFT DBH table, s4.5 offset ratios &amp; mitigation conditions.</p>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-outline btn-sm" data-open-questionnaire="kpom">🧭 Questionnaire <span id="qBadgeKpom" class="badge badge-info" style="margin-left:4px;">0/4</span></button>
                 <button id="btnAiDraftKpom" type="button" class="btn btn-outline btn-sm">✨ Draft Prose with Gemini</button>
                 <button id="btnCompileKpom" type="button" class="btn btn-accent btn-sm">Compile KPoM .DOCX</button>
                 <button id="btnDownloadKpom" type="button" class="btn btn-primary btn-sm" style="display:none;">Download .DOCX</button>
@@ -1654,6 +1661,28 @@
     </div>
   </div>
 
+  <!-- NORTHERN RIVERS COMPLIANCE & MERIT QUESTIONNAIRE MODAL -->
+  <div class="ws-modal-backdrop" id="questionnaireModal" role="dialog" aria-modal="true" aria-labelledby="qModalTitle">
+    <div class="ws-modal" style="max-width:860px; max-height:88vh; display:flex; flex-direction:column;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:8px;">
+        <div>
+          <h3 id="qModalTitle" style="margin:0; font-size:1.15rem; color:var(--heading);">Compliance &amp; Merit Questionnaire</h3>
+          <p id="qModalSubtitle" style="margin:3px 0 0; font-size:0.81rem; color:var(--muted);"></p>
+        </div>
+        <button type="button" id="btnCloseQModal" class="btn btn-outline btn-sm">✕</button>
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding-bottom:10px; border-bottom:1px solid var(--border); margin-bottom:10px;">
+        <div id="qModalProgress" style="display:flex; gap:6px; flex-wrap:wrap;"></div>
+        <button type="button" id="btnMarkAllComplies" class="btn btn-outline btn-sm" style="font-size:0.74rem;" title="Mark any unchecked items as Complies so you only need to flag variations">✓ Mark Remaining as Complies</button>
+      </div>
+      <div id="qModalBody" style="overflow-y:auto; flex:1; padding-right:4px;"></div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding-top:10px; border-top:1px solid var(--border); margin-top:10px;">
+        <span style="font-size:0.76rem; color:var(--muted);">Answers auto-save to this job and feed directly into Gemini RAG when drafting your report.</span>
+        <button type="button" id="btnDoneQModal" class="btn btn-primary btn-sm">Save &amp; Close Questionnaire</button>
+      </div>
+    </div>
+  </div>
+
   <!-- STYLED CONFIRMATION MODAL (replaces native window.confirm) -->
   <div class="ws-modal-backdrop" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
     <div class="ws-modal" style="max-width:480px;">
@@ -1670,6 +1699,6 @@
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/consulting/app/app.js?v=34"></script>
+  <script type="module" src="/consulting/app/app.js?v=35"></script>
 </body>
 </html>

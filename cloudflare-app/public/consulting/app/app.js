@@ -56,7 +56,15 @@ import {
   refreshAllSpecialistPreviews,
   renderSeeLiveComplianceMatrix,
   syncSpecialistTabsToState,
-} from "./specialist-reports.js?v=27";
+} from "./specialist-reports.js?v=28";
+import {
+  buildMapContextForAi,
+  buildQuestionnairePayloadForAi,
+  closeQuestionnaireModal,
+  ensureQuestionnaireState,
+  initQuestionnaires,
+  updateAllQuestionnaireBadges,
+} from "./questionnaires.js?v=1";
 
 // ============================================================================
 // STATE & OFFLINE LOCAL MIRROR
@@ -218,6 +226,7 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     closeDrawingLightbox();
+    closeQuestionnaireModal();
     closeMobileDrawer();
     document.getElementById("newJobModal")?.classList.remove("open");
     const mapCard = document.getElementById("mapStudioCard");
@@ -650,6 +659,7 @@ function createBlankAssessment() {
     field_pins: [],
     map_drawings: [],
     custom_plan_views: [],
+    questionnaires: {},
     photos: [],
   };
 }
@@ -675,6 +685,8 @@ function hydrateFormFromState() {
   a.field_pins = Array.isArray(a.field_pins) ? a.field_pins : [];
   a.map_drawings = Array.isArray(a.map_drawings) ? a.map_drawings : [];
   a.custom_plan_views = Array.isArray(a.custom_plan_views) ? a.custom_plan_views : [];
+  ensureQuestionnaireState(a);
+  updateAllQuestionnaireBadges(a);
   if (a?.consultant?.licence_number && String(a.consultant.licence_number).trim().toUpperCase() === "FTF-NSW") {
     a.consultant.licence_number = null;
   }
@@ -2417,6 +2429,16 @@ function renderFootprintsOnMap(opts = {}) {
       }).addTo(wbFootprintsLayer);
     } else if (p.feature_type === "rfs_water_tank") {
       const diamM = Number(p.length_m || 3.8);
+      // 70 m dashed AS 2419.1 / RFS working hose-lay reach ring so you can visually verify all cabin/dwelling far walls fall within 70 m
+      L.circle([lat, lng], {
+        radius: 70,
+        color: "#ef4444",
+        weight: 1.5,
+        dashArray: "7,5",
+        fillColor: "#ef4444",
+        fillOpacity: 0.04,
+        interactive: false,
+      }).addTo(wbFootprintsLayer);
       L.circle([lat, lng], {
         radius: Math.max(1.5, diamM / 2),
         color: "#ffffff",
@@ -5135,6 +5157,8 @@ document.getElementById("btnAiDraft")?.addEventListener("click", async () => {
         audit_result: lastAudit,
         document_summary: getSharedProjectContextSummary(),
         custom_instructions: customInstructions,
+        map_context: buildMapContextForAi(assessment),
+        questionnaire: buildQuestionnairePayloadForAi(assessment, "ossm"),
         model,
       }),
     });
@@ -5324,6 +5348,8 @@ document.getElementById("btnAiDraftSee")?.addEventListener("click", async () => 
         spatial,
         document_summary: getSharedProjectContextSummary(),
         custom_instructions: customInstructions,
+        map_context: buildMapContextForAi(assessment),
+        questionnaire: buildQuestionnairePayloadForAi(assessment, "see"),
         model,
       }),
     });
@@ -5528,8 +5554,20 @@ async function boot() {
     reloadJobFiles: (jid) => loadJobFiles(jid),
     getAiHeaders,
     getSharedContext: getSharedProjectContextSummary,
+    getMapContext: () => buildMapContextForAi(assessment),
+    getQuestionnaire: (kind) => buildQuestionnairePayloadForAi(assessment, kind),
     showToast,
     markDirty,
+  });
+
+  initQuestionnaires({
+    getAssessment: () => assessment,
+    onChange: () => {
+      updateAllQuestionnaireBadges(assessment);
+      markDirty();
+      saveOfflineDraft({ draftKey: getDraftKey(activeJobId, assessment), activeJobId, assessment, spatial, dirty: true }).catch(() => {});
+    },
+    showToast,
   });
 
   hydrateFormFromState();

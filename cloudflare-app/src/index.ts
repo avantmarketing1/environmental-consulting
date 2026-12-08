@@ -1070,6 +1070,8 @@ app.post("/consulting/api/ai/draft", async (c) => {
   const auditResult = (body.audit_result ?? {}) as Record<string, unknown>;
   const documentSummary = body.document_summary ? String(body.document_summary) : undefined;
   const customInstructions = body.custom_instructions ? String(body.custom_instructions) : undefined;
+  const mapContext = (body.map_context ?? null) as Record<string, unknown> | null;
+  const questionnaire = Array.isArray(body.questionnaire) ? body.questionnaire : null;
   const modelOverride = body.model ? String(body.model).trim() : undefined;
 
   try {
@@ -1084,6 +1086,8 @@ app.post("/consulting/api/ai/draft", async (c) => {
         auditResult,
         documentSummary,
         customInstructions,
+        mapContext,
+        questionnaire,
       });
     return c.json({
       ok: true,
@@ -1116,6 +1120,8 @@ app.post("/consulting/api/ai/draft-see", async (c) => {
   const spatial = (body.spatial ?? null) as Record<string, unknown> | null;
   const documentSummary = body.document_summary ? String(body.document_summary) : undefined;
   const customInstructions = body.custom_instructions ? String(body.custom_instructions) : undefined;
+  const mapContext = (body.map_context ?? null) as Record<string, unknown> | null;
+  const questionnaire = Array.isArray(body.questionnaire) ? body.questionnaire : null;
   const modelOverride = body.model ? String(body.model).trim() : undefined;
 
   try {
@@ -1128,6 +1134,8 @@ app.post("/consulting/api/ai/draft-see", async (c) => {
         spatial,
         documentSummary,
         customInstructions,
+        mapContext,
+        questionnaire,
       });
     return c.json({
       ok: true,
@@ -1164,6 +1172,8 @@ app.post("/consulting/api/ai/draft-specialist", async (c) => {
         spatial: (body.spatial ?? null) as Record<string, unknown> | null,
         documentSummary: body.document_summary ? String(body.document_summary) : undefined,
         customInstructions: body.custom_instructions ? String(body.custom_instructions) : undefined,
+        mapContext: (body.map_context ?? null) as Record<string, unknown> | null,
+        questionnaire: Array.isArray(body.questionnaire) ? body.questionnaire : null,
       });
     return c.json({
       ok: true,
