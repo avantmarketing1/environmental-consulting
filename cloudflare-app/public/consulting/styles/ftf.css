@@ -1711,3 +1711,191 @@ select optgroup {
   flex-wrap: wrap;
   margin-bottom: 4px;
 }
+
+/* ============================================================================
+   GUIDED STEP-BY-STEP WIZARD STEPPER & AUTO-RECOMMENDED REPORT CARDS
+   ============================================================================ */
+.wizard-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 6px;
+  border-radius: 11px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  width: 100%;
+  margin-top: 8px;
+}
+.wizard-step-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 6px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.wizard-step-btn:hover {
+  color: var(--heading);
+  background: var(--surface);
+  border-color: var(--border);
+}
+.wizard-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 0.7rem;
+  font-weight: 800;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.wizard-step-btn.active {
+  background: var(--forest-800);
+  color: #fff;
+  border-color: var(--forest-700);
+  box-shadow: 0 2px 8px rgba(13, 36, 27, 0.18);
+}
+.wizard-step-btn.active .wizard-step-num {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.45);
+  color: #fff;
+}
+.wizard-step-btn.done .wizard-step-num {
+  background: var(--pass-bg);
+  border-color: var(--pass-fg);
+  color: var(--pass-fg);
+}
+.wizard-step-btn.active.done .wizard-step-num {
+  background: #22c55e;
+  border-color: #86efac;
+  color: #052e16;
+}
+.wizard-step-intro {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--forest-700);
+}
+.wizard-step-intro h3 {
+  margin: 0 0 2px;
+  font-size: 1.02rem;
+  color: var(--heading);
+}
+.wizard-step-intro p {
+  margin: 0;
+  font-size: 0.81rem;
+  color: var(--muted);
+}
+
+/* Auto-Recommended Required Reports Grid (Project Setup Step 2) */
+.rec-reports-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.rec-report-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1.5px solid var(--border);
+  transition: all 0.15s ease;
+}
+.rec-report-card.enabled {
+  background: var(--surface);
+  border-color: var(--forest-700);
+  box-shadow: 0 2px 8px rgba(13, 36, 27, 0.08);
+}
+.rec-report-card.required-missing {
+  border-color: var(--ochre-600);
+  background: var(--warn-bg);
+}
+.rec-report-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.rec-report-title {
+  font-weight: 800;
+  font-size: 0.88rem;
+  color: var(--heading);
+}
+.rec-report-reason {
+  font-size: 0.76rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.rec-report-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Map Studio & Media Studio Host Slots */
+.map-studio-slot,
+.media-studio-slot {
+  width: 100%;
+}
+.map-scope-pill-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  background: var(--info-bg);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--ink);
+}
+.photo-scope-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 5px;
+}
+.photo-scope-pill {
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--muted);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 0.64rem;
+  font-weight: 800;
+  cursor: pointer;
+  font-family: inherit;
+}
+.photo-scope-pill.on {
+  background: var(--forest-800);
+  color: #fff;
+  border-color: var(--forest-700);
+}

@@ -796,7 +796,7 @@ export function initSpecialistReports(contextBridge) {
       const payloadInput = kind === "secp" ? buildSecpPayload(a) : kind === "vmp" ? buildVmpPayload(a) : buildKpomPayload(a);
       const mapContext = ctx.getMapContext ? ctx.getMapContext() : null;
       const questionnaire = ctx.getQuestionnaire ? ctx.getQuestionnaire(kind) : null;
-      const docSummary = ctx.getSharedContext();
+      const docSummary = ctx.getSharedContext(kind);
       let followupAnswers = null;
       if (ctx.runPreDraftReview) {
         const rev = await ctx.runPreDraftReview({
@@ -941,7 +941,7 @@ export function initSpecialistReports(contextBridge) {
           pinMapPngBytes,
           detailPngBytes,
           chartPngBytes,
-          photos: ctx.getPhotos(),
+          photos: ctx.getPhotos(kind),
           customPlanSheets: customPlanSheets || [],
         });
       }

@@ -112,7 +112,9 @@ let wbMeasureLayer = null;
 let wbParcelBounds = null;
 let wbNeedsFitLot = false;
 let activeBasemap = localStorage.getItem("ftf_basemap") || "satellite";
-let activeMapReportFilter = "all";
+let activeMapScope = "base"; // "base" | "see" | "ossm" | "secp" | "vmp" | "kpom"
+let activeMapReportFilter = "common";
+let activeMediaScope = "see"; // "see" | "ossm" | "secp" | "vmp" | "kpom"
 let drawMode = null; // { kind: "polyline"|"polygon"|"dimension", subtype: string, points: [lat, lng][] }
 let editingDrawingId = null;
 let editingPlanViewIdx = null;
@@ -242,6 +244,7 @@ document.addEventListener("keydown", (e) => {
     closeSavedClarificationsModal();
     closeMobileDrawer();
     document.getElementById("newJobModal")?.classList.remove("open");
+    document.getElementById("ragQaModal")?.classList.remove("open");
     const mapCard = document.getElementById("mapStudioCard");
     if (mapCard?.classList.contains("map-expanded")) {
       mapCard.classList.remove("map-expanded");
@@ -383,30 +386,247 @@ function applyScopeVisibility() {
   const scopeBadges = document.getElementById("ribbonScopeBadges");
   if (scopeBadges) scopeBadges.innerHTML = badges.join("");
 
-  const btnFieldNext = document.getElementById("btnNextFromField");
-  if (btnFieldNext) {
-    const firstActive = SCOPE_KEYS.find((k) => sc[k]) || "ossm";
-    btnFieldNext.textContent = `Open ${SCOPE_META[firstActive].badge} Tab →`;
+  const btnStartFirst = document.getElementById("btnStartFirstReport");
+  if (btnStartFirst) {
+    const order = ["see", "ossm", "secp", "vmp", "kpom", "rfi"];
+    const firstActive = order.find((k) => sc[k]) || "see";
+    btnStartFirst.textContent = `Start ${SCOPE_META[firstActive].badge} Workflow →`;
   }
+  renderAutoRecommendedReports();
 }
 
 const SUBTAB_PARENTS = {
-  "panel-ossm-soil": "panel-report-ossm",
-  "panel-ossm-model": "panel-report-ossm",
-  "panel-ossm-export": "panel-report-ossm",
+  "panel-setup-property": "panel-hub",
+  "panel-setup-scope": "panel-hub",
+  "panel-setup-base": "panel-hub",
   "panel-see-plan": "panel-report-see",
+  "panel-see-controls": "panel-report-see",
+  "panel-see-map": "panel-report-see",
+  "panel-see-media": "panel-report-see",
   "panel-see-matrix": "panel-report-see",
   "panel-see-export": "panel-report-see",
+  "panel-ossm-soil": "panel-report-ossm",
+  "panel-ossm-model": "panel-report-ossm",
+  "panel-ossm-map": "panel-report-ossm",
+  "panel-ossm-media": "panel-report-ossm",
+  "panel-ossm-ai": "panel-report-ossm",
+  "panel-ossm-export": "panel-report-ossm",
   "panel-secp-inputs": "panel-report-secp",
-  "panel-secp-diagrams": "panel-report-secp",
+  "panel-secp-map": "panel-report-secp",
+  "panel-secp-media": "panel-report-secp",
   "panel-secp-export": "panel-report-secp",
   "panel-vmp-inputs": "panel-report-vmp",
-  "panel-vmp-diagrams": "panel-report-vmp",
+  "panel-vmp-map": "panel-report-vmp",
+  "panel-vmp-media": "panel-report-vmp",
   "panel-vmp-export": "panel-report-vmp",
   "panel-kpom-inputs": "panel-report-kpom",
-  "panel-kpom-diagrams": "panel-report-kpom",
+  "panel-kpom-map": "panel-report-kpom",
+  "panel-kpom-media": "panel-report-kpom",
   "panel-kpom-export": "panel-report-kpom",
+  "panel-rfi-edit": "panel-report-rfi",
+  "panel-rfi-export": "panel-report-rfi",
 };
+
+const MAP_STEP_SLOTS = {
+  "panel-setup-base": { scope: "base", slotId: "mapSlotBase" },
+  "panel-see-map": { scope: "see", slotId: "mapSlotSee" },
+  "panel-ossm-map": { scope: "ossm", slotId: "mapSlotOssm" },
+  "panel-secp-map": { scope: "secp", slotId: "mapSlotSecp" },
+  "panel-vmp-map": { scope: "vmp", slotId: "mapSlotVmp" },
+  "panel-kpom-map": { scope: "kpom", slotId: "mapSlotKpom" },
+};
+
+const MEDIA_STEP_SLOTS = {
+  "panel-see-media": { scope: "see", slotId: "mediaSlotSee" },
+  "panel-ossm-media": { scope: "ossm", slotId: "mediaSlotOssm" },
+  "panel-secp-media": { scope: "secp", slotId: "mediaSlotSecp" },
+  "panel-vmp-media": { scope: "vmp", slotId: "mediaSlotVmp" },
+  "panel-kpom-media": { scope: "kpom", slotId: "mediaSlotKpom" },
+};
+
+const MAP_SCOPE_META = {
+  base: {
+    title: "Shared Site Base Map (Boundary, Buildings & Driveway)",
+    subtitle: "Inherited cleanly by every report map. Place your core buildings & main driveway once here.",
+    palette: ["", "dwelling", "secondary_dwelling", "tourist_cabin", "farm_shed", "commercial_kitchen", "water_tank"],
+    lines: ["driveway"],
+    zones: ["custom_zone"],
+    allowDim: false,
+    allowCapture: false,
+  },
+  see: {
+    title: "SEE Map Studio — Bushfire (RFS), APZ, Setbacks & DA Plans",
+    subtitle: "Inherits your Shared Site Base automatically. Drop RFS tanks, APZ, setback distances & capture custom SEE plan sheets (SEE-GIS-03, 04...).",
+    palette: ["", "rfs_water_tank", "rfs_turning_circle", "bio_buffer", "tree", "custom_label", "custom", "dwelling", "tourist_cabin", "farm_shed", "commercial_kitchen"],
+    lines: ["driveway", "stormwater_pipe", "diversion_swale"],
+    zones: ["apz_zone", "bio_buffer_zone", "custom_zone"],
+    allowDim: true,
+    allowCapture: true,
+  },
+  ossm: {
+    title: "OSSM Map Studio — Wastewater Treatment, Disposal & Boreholes",
+    subtitle: "Inherits your Shared Site Base automatically. Drop tanks, reed beds, ETA/reserve LAA, boreholes, effluent pipes & capture custom OSSM sheets.",
+    palette: ["", "septic_tank", "awts", "composting_toilet", "grease_arrestor", "reed_bed", "distribution_box", "pump_well", "eta_bed", "reserve_laa", "borehole", "swale", "water_tank", "custom_label"],
+    lines: ["effluent_pipe", "diversion_swale"],
+    zones: ["custom_zone"],
+    allowDim: true,
+    allowCapture: true,
+  },
+  secp: {
+    title: "SECP / SWMP Map Studio — NSW Blue Book Erosion & Sediment Controls",
+    subtitle: "Inherits your Shared Site Base automatically. Draw silt fences (SD 6-8), clean-water swales, earthworks zones & capture custom SECP sheets.",
+    palette: ["", "sediment_fence", "diversion_bank", "stabilised_entry", "stockpile", "sediment_basin", "concrete_washout", "swale", "custom_label"],
+    lines: ["silt_fence", "diversion_swale", "stormwater_pipe"],
+    zones: ["earthworks_zone", "custom_zone"],
+    allowDim: true,
+    allowCapture: true,
+  },
+  vmp: {
+    title: "VMP Map Studio — Native Restoration Zones & Ch. 11 Bio-Buffers",
+    subtitle: "Inherits your Shared Site Base automatically. Draw VMP management zones, biological buffers, photopoints & capture custom VMP sheets.",
+    palette: ["", "vmp_zone", "bio_buffer", "photopoint", "tree", "custom_label"],
+    lines: ["koala_fence", "diversion_swale"],
+    zones: ["vmp_zone", "bio_buffer_zone", "custom_zone"],
+    allowDim: true,
+    allowCapture: true,
+  },
+  kpom: {
+    title: "KPoM Map Studio — Preferred Koala Food Trees (PKFT) & Offsets",
+    subtitle: "Inherits your Shared Site Base automatically. Plot surveyed PKFTs, offset planting zones, koala-safe fencing & capture custom KPoM sheets.",
+    palette: ["", "koala_food_tree", "photopoint", "tree", "custom_label"],
+    lines: ["koala_fence"],
+    zones: ["koala_offset_zone", "custom_zone"],
+    allowDim: true,
+    allowCapture: true,
+  },
+};
+
+function mountMapStudio(scope, slotId) {
+  const card = document.getElementById("mapStudioCard");
+  const slot = document.getElementById(slotId);
+  if (!card || !slot) return;
+  if (card.parentElement !== slot) {
+    slot.appendChild(card);
+  }
+  activeMapScope = MAP_SCOPE_META[scope] ? scope : "base";
+  const meta = MAP_SCOPE_META[activeMapScope];
+  const showAll = Boolean(document.getElementById("chkShowAllReportItems")?.checked);
+  activeMapReportFilter = showAll ? "all" : (activeMapScope === "base" ? "common" : activeMapScope);
+
+  const titleEl = document.getElementById("mapStudioTitle");
+  const subEl = document.getElementById("mapStudioSubtitle");
+  if (titleEl) titleEl.textContent = meta.title;
+  if (subEl) subEl.textContent = meta.subtitle;
+
+  const lineSel = document.getElementById("drawLineTypeSelect");
+  if (lineSel) {
+    let firstValid = null;
+    Array.from(lineSel.options).forEach((opt) => {
+      const ok = meta.lines.includes(opt.value);
+      opt.hidden = !ok;
+      opt.disabled = !ok;
+      if (ok && !firstValid) firstValid = opt.value;
+    });
+    if (firstValid && !meta.lines.includes(lineSel.value)) lineSel.value = firstValid;
+  }
+  const zoneSel = document.getElementById("drawZoneTypeSelect");
+  const zoneBtn = document.getElementById("btnDrawZone");
+  if (zoneSel) {
+    let firstValid = null;
+    Array.from(zoneSel.options).forEach((opt) => {
+      const ok = meta.zones.includes(opt.value);
+      opt.hidden = !ok;
+      opt.disabled = !ok;
+      if (ok && !firstValid) firstValid = opt.value;
+    });
+    if (firstValid && !meta.zones.includes(zoneSel.value)) zoneSel.value = firstValid;
+    const hideZone = activeMapScope === "base";
+    zoneSel.style.display = hideZone ? "none" : "";
+    if (zoneBtn) zoneBtn.style.display = hideZone ? "none" : "";
+  }
+  const dimBtn = document.getElementById("btnDrawDim");
+  const capBtn = document.getElementById("btnCapturePlanView");
+  const pvPanel = document.getElementById("planViewCapturePanel");
+  if (dimBtn) dimBtn.style.display = meta.allowDim ? "" : "none";
+  if (capBtn) capBtn.style.display = meta.allowCapture ? "" : "none";
+  if (!meta.allowCapture && pvPanel) pvPanel.style.display = "none";
+
+  const pinSel = document.getElementById("pinTypeSelect");
+  if (pinSel && pinSel.value && !meta.palette.includes(pinSel.value)) {
+    pinSel.value = "";
+  }
+  if (drawMode) setDrawMode(null);
+
+  renderPinPalette();
+  renderMapPins();
+  renderDrawingsOnMap();
+  renderCustomPlanSheetsList();
+  updatePinModeUi();
+
+  if (wbMap) {
+    setTimeout(() => {
+      wbMap.invalidateSize({ animate: false, pan: false });
+      fitMapToParcelIfVisible();
+    }, 70);
+  }
+}
+
+const MEDIA_SCOPE_META = {
+  see: { heading: "SEE Field Observations & Voice Dictation", sub: "Notes saved for your Statement of Environmental Effects (sightlines, buffers, neighbourhood character).", photoHeading: "SEE Site Photographs (Embedded in SEE .DOCX)", showExisting: true },
+  ossm: { heading: "OSSM Field Notes & Soil Pit Observations", sub: "Notes saved for your Section 68 OSSM report (boreholes, drainage, existing septic condition).", photoHeading: "OSSM Site & Soil Pit Photographs (Embedded in OSSM .DOCX)", showExisting: true },
+  secp: { heading: "SECP / Erosion Field Notes", sub: "Notes saved for your Soil & Erosion Control Plan (slopes, drainage paths, dispersive soils).", photoHeading: "SECP Site Photographs (Embedded in SECP .DOCX)", showExisting: false },
+  vmp: { heading: "VMP Vegetation & Weed Survey Notes", sub: "Notes saved for your Vegetation Management Plan (native species, weed cover, riparian condition).", photoHeading: "VMP Photopoints & Site Photos (Embedded in VMP .DOCX)", showExisting: false },
+  kpom: { heading: "KPoM Koala Habitat & Tree Inspection Notes", sub: "Notes saved for your Koala Plan of Management (PKFT condition, scats/scratches, corridors).", photoHeading: "KPoM Habitat & PKFT Photos (Embedded in KPoM .DOCX)", showExisting: false },
+};
+
+function saveActiveReportFieldNotes() {
+  if (!assessment) return;
+  const ta = document.getElementById("fVoiceTranscript");
+  if (!ta) return;
+  assessment.report_field_notes = assessment.report_field_notes || {};
+  assessment.report_field_notes[activeMediaScope] = ta.value;
+  if (activeMediaScope === "ossm" && assessment.site_eval) {
+    assessment.site_eval.voice_transcript = ta.value;
+  }
+}
+
+function mountMediaStudio(scope, slotId) {
+  saveActiveReportFieldNotes();
+  const card = document.getElementById("reportMediaCard");
+  const slot = document.getElementById(slotId);
+  if (!card || !slot) return;
+  if (card.parentElement !== slot) {
+    slot.appendChild(card);
+  }
+  activeMediaScope = MEDIA_SCOPE_META[scope] ? scope : "see";
+  const meta = MEDIA_SCOPE_META[activeMediaScope];
+  const h1 = document.getElementById("mediaNotesHeading");
+  const s1 = document.getElementById("mediaNotesSub");
+  const h2 = document.getElementById("mediaPhotosHeading");
+  const exWrap = document.getElementById("existingSystemNotesWrap");
+  if (h1) h1.textContent = meta.heading;
+  if (s1) s1.textContent = meta.sub;
+  if (h2) h2.textContent = meta.photoHeading;
+  if (exWrap) exWrap.style.display = meta.showExisting ? "" : "none";
+
+  const ta = document.getElementById("fVoiceTranscript");
+  if (ta && assessment) {
+    assessment.report_field_notes = assessment.report_field_notes || {};
+    ta.value = assessment.report_field_notes[activeMediaScope] || "";
+  }
+  renderLocalPhotos();
+}
+
+function activateMountedStudiosForSubpanel(subpanelId) {
+  if (MAP_STEP_SLOTS[subpanelId]) {
+    const { scope, slotId } = MAP_STEP_SLOTS[subpanelId];
+    mountMapStudio(scope, slotId);
+  }
+  if (MEDIA_STEP_SLOTS[subpanelId]) {
+    const { scope, slotId } = MEDIA_STEP_SLOTS[subpanelId];
+    mountMediaStudio(scope, slotId);
+  }
+}
 
 function switchReportSubtab(subpanelId) {
   const parentId = SUBTAB_PARENTS[subpanelId];
@@ -415,37 +635,158 @@ function switchReportSubtab(subpanelId) {
   if (!parent) return;
   parent.querySelectorAll(".report-subpanel").forEach((el) => el.classList.toggle("active", el.id === subpanelId));
   parent.querySelectorAll(".report-subtab-btn").forEach((b) => b.classList.toggle("active", b.dataset.subtab === subpanelId));
+  activateMountedStudiosForSubpanel(subpanelId);
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 function switchTab(panelId) {
   const alias = {
     "tab-dashboard": "panel-dashboard",
-    "tab-gis": "panel-hub",
-    "tab-field": "panel-field",
+    "tab-gis": "panel-setup-property",
+    "tab-field": "panel-see-media",
+    "panel-field": "panel-see-media",
     "tab-model": "panel-ossm-model",
     "tab-export": "panel-ossm-export",
     "tab-see": "panel-see-plan",
+    "panel-secp-diagrams": "panel-secp-export",
+    "panel-vmp-diagrams": "panel-vmp-export",
+    "panel-kpom-diagrams": "panel-kpom-export",
   };
   const resolved = alias[panelId] || panelId;
   const topTarget = SUBTAB_PARENTS[resolved] || resolved;
-  if (SUBTAB_PARENTS[resolved]) {
-    switchReportSubtab(resolved);
-  }
   document.querySelectorAll(".ws-nav-item").forEach((b) => b.classList.toggle("active", b.dataset.panel === topTarget));
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === topTarget));
+  if (SUBTAB_PARENTS[resolved]) {
+    switchReportSubtab(resolved);
+  } else {
+    const activeSub = document.querySelector(`#${topTarget} .report-subpanel.active`);
+    if (activeSub?.id) activateMountedStudiosForSubpanel(activeSub.id);
+  }
   const activeBtn = document.querySelector(`.ws-nav-item[data-panel="${topTarget}"] .ws-nav-left`);
   const mobLbl = document.getElementById("mobileActiveStepLabel");
   if (mobLbl && activeBtn) {
     mobLbl.textContent = activeBtn.textContent.replace(/^[^\w]+/, "").trim();
   }
   closeMobileDrawer();
-  if (topTarget === "panel-hub" && wbMap) {
-    setTimeout(() => {
-      wbMap.invalidateSize({ animate: false, pan: false });
-      fitMapToParcelIfVisible();
-    }, 70);
-  }
   window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function computeRecommendedReports() {
+  const sp = spatial || {};
+  const zoneRaw = (sp.land_zoning || [])[0] || "";
+  const zone = zoneRaw.toUpperCase().split(/[\s—-]/)[0] || "";
+  const isRural = ["RU1", "RU2", "RU4", "C2", "C3", "C4", "R5"].includes(zone) || !zone;
+  const allDev = getSelectedSeeDevTypes();
+  const disturbedM2 = Number(document.getElementById("seeDisturbed")?.value || 450);
+  const treesRemoved = Number(document.getElementById("seeTrees")?.value || 0);
+  const clearingHa = Number(document.getElementById("seeClearingHa")?.value || 0);
+  const adjAg = document.getElementById("seeAdjoiningAg")?.value || "none_pasture";
+  const needsOssm = document.getElementById("seeLinkOssm")?.checked !== false;
+  const within40m = Boolean(document.getElementById("seeWaterfront40")?.checked);
+  const isBfpl = Boolean((sp.bushfire_prone_land || []).length);
+  const isSfpp = allDev.some((t) => ["agritourism_farm_stay", "subdivision_rural", "rural_landsharing_community"].includes(t));
+  const isKoala = Boolean(sp.in_lismore_ckpom_area || sp.koala_management_area || sp.terrestrial_biodiversity);
+
+  return [
+    {
+      key: "see",
+      title: "📋 Statement of Environmental Effects (SEE)",
+      level: "required",
+      badgeText: isBfpl && isSfpp ? "Required · Integrated DA (s.100B)" : "Required for DA",
+      reason: isBfpl && isSfpp
+        ? "Mandatory DA assessment under EP&A Act s.4.15 — Bushfire Prone Land + Farm-Stay/Subdivision triggers NSW RFS s.100B Integrated Development."
+        : "Mandatory planning report under EP&A Act s.4.15 addressing Lismore LEP 2012 & DCP 2012.",
+    },
+    {
+      key: "ossm",
+      title: "💧 Section 68 OSSM Report & CAD (.DXF)",
+      level: needsOssm || isRural ? "required" : "optional",
+      badgeText: needsOssm || isRural ? "Required · LEP Cl. 6.9" : "Optional (Reticulated Sewer)",
+      reason: needsOssm || isRural
+        ? `Unsewered / rural site (${zone || "verify LEP"}) requires concurrent s.68 On-Site Sewage Management sizing & CAD layout.`
+        : "Only required if property is not connected to reticulated town sewer.",
+    },
+    {
+      key: "secp",
+      title: "🏔 Soil & Erosion Control Plan (SECP / SWMP)",
+      level: disturbedM2 >= 2500 ? "required" : disturbedM2 > 0 ? "recommended" : "optional",
+      badgeText: disturbedM2 >= 2500 ? "Required · Full SWMP + RUSLE" : "Required · Blue Book ESCP",
+      reason: disturbedM2 >= 2500
+        ? `Disturbed area ${disturbedM2.toLocaleString("en-AU")} m² ≥ 2,500 m² triggers a full NSW Blue Book SWMP with RUSLE calculations.`
+        : `Earthworks (~${disturbedM2.toLocaleString("en-AU")} m²) require a Lismore DCP Ch. 22 / NSW Blue Book ESCP.`,
+    },
+    {
+      key: "vmp",
+      title: "🌿 Vegetation Management Plan (VMP)",
+      level: (treesRemoved > 0 || clearingHa > 0 || adjAg !== "none_pasture" || within40m) ? "recommended" : "optional",
+      badgeText: (treesRemoved > 0 || clearingHa > 0 || adjAg !== "none_pasture" || within40m) ? "Triggered · DCP Ch. 11/14" : "Optional",
+      reason: adjAg !== "none_pasture"
+        ? `Adjoining ${adjAg.replace(/_/g, " ")} may require a DCP Ch. 11 planted biological buffer (30 m wide) designed in a VMP.`
+        : (treesRemoved > 0 || clearingHa > 0 || within40m)
+          ? `Native clearing (${treesRemoved} trees / ${clearingHa} ha) or riparian proximity triggers a DCP Ch. 14 VMP.`
+          : "Not triggered unless planting a Ch. 11 agricultural buffer, riparian restoration, or clearing offsets.",
+    },
+    {
+      key: "kpom",
+      title: "🐨 Koala Plan of Management (KPoM)",
+      level: (isKoala && (treesRemoved > 0 || clearingHa > 0)) ? "required" : isKoala ? "recommended" : "optional",
+      badgeText: (isKoala && (treesRemoved > 0 || clearingHa > 0)) ? "Triggered · CKPoM / Koala SEPP" : isKoala ? "Recommended · Mapped Habitat" : "Optional",
+      reason: isKoala
+        ? "Site intersects mapped Koala Habitat / Lismore CKPoM or Terrestrial Biodiversity — confirm PKFT retention & koala-safe safeguards."
+        : "Not currently triggered by NSW GIS overlays (enable if preferred koala food trees are impacted).",
+    },
+    {
+      key: "rfi",
+      title: "📨 Council RFI Response Letter",
+      level: "optional",
+      badgeText: "Post-Lodgement Tool",
+      reason: "Enable only if Lismore City Council has issued a formal Request for Information (RFI) on an already-lodged DA.",
+    },
+  ];
+}
+
+function renderAutoRecommendedReports() {
+  const box = document.getElementById("autoRecommendedReportsBox");
+  if (!box || !assessment) return;
+  const sc = getScope();
+  const recs = computeRecommendedReports();
+  box.innerHTML = recs
+    .map((r) => {
+      const on = Boolean(sc[r.key]);
+      const badgeCls = r.level === "required" ? "badge-warn" : r.level === "recommended" ? "badge-info" : "badge-pass";
+      const missingReq = r.level === "required" && !on;
+      return `
+        <div class="rec-report-card${on ? " enabled" : ""}${missingReq ? " required-missing" : ""}">
+          <div>
+            <div class="rec-report-top">
+              <div class="rec-report-title">${r.title}</div>
+              <span class="badge ${badgeCls}" style="font-size:0.66rem; flex-shrink:0;">${escHtml(r.badgeText)}</span>
+            </div>
+            <div class="rec-report-reason" style="margin-top:5px;">${escHtml(r.reason)}</div>
+          </div>
+          <div class="rec-report-footer">
+            <span style="font-size:0.74rem; font-weight:700; color:${on ? "var(--pass-fg)" : "var(--muted)"};">${on ? "✓ Included in Sidebar" : "Disabled"}</span>
+            <button type="button" class="btn ${on ? "btn-outline" : "btn-primary"} btn-sm" data-rec-toggle="${r.key}" style="padding:3px 10px; font-size:0.73rem;">${on ? "Turn Off" : "+ Include Report"}</button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  box.querySelectorAll("[data-rec-toggle]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.recToggle;
+      const cur = getScope();
+      const activeCount = SCOPE_KEYS.filter((k) => cur[k]).length;
+      if (cur[key] && activeCount <= 1) {
+        showToast("Keep at least one active report enabled.", "warn");
+        return;
+      }
+      assessment.deliverables = { ...cur, [key]: !cur[key] };
+      applyScopeVisibility();
+      syncStateFromForm();
+    });
+  });
 }
 
 document.querySelectorAll(".ws-nav-item[data-panel]").forEach((btn) => {
@@ -457,10 +798,37 @@ document.querySelectorAll(".report-subtab-btn[data-subtab]").forEach((btn) => {
 document.querySelectorAll("[data-goto]").forEach((btn) => {
   btn.addEventListener("click", () => switchTab(btn.dataset.goto));
 });
-document.getElementById("btnNextFromField")?.addEventListener("click", () => {
+document.getElementById("btnStartFirstReport")?.addEventListener("click", () => {
   const sc = getScope();
-  const firstActive = SCOPE_KEYS.find((k) => sc[k]) || "ossm";
+  const order = ["see", "ossm", "secp", "vmp", "kpom", "rfi"];
+  const firstActive = order.find((k) => sc[k]) || "see";
   switchTab(`panel-report-${firstActive}`);
+});
+document.getElementById("btnApplyRecReports")?.addEventListener("click", () => {
+  const recs = computeRecommendedReports();
+  const next = {};
+  for (const r of recs) {
+    next[r.key] = r.level === "required" || r.level === "recommended";
+  }
+  assessment.deliverables = next;
+  applyScopeVisibility();
+  syncStateFromForm();
+  showToast("Applied recommended Lismore DA report bundle.", "pass", 2400);
+});
+document.getElementById("btnOpenRagModal")?.addEventListener("click", () => {
+  document.getElementById("ragQaModal")?.classList.add("open");
+  setTimeout(() => document.getElementById("ragQuestionInput")?.focus(), 80);
+});
+document.getElementById("btnCloseRagModal")?.addEventListener("click", () => {
+  document.getElementById("ragQaModal")?.classList.remove("open");
+});
+document.getElementById("ragQaModal")?.addEventListener("click", (e) => {
+  if (e.target?.id === "ragQaModal") e.target.classList.remove("open");
+});
+document.getElementById("chkShowAllReportItems")?.addEventListener("change", (e) => {
+  activeMapReportFilter = e.target.checked ? "all" : (activeMapScope === "base" ? "common" : activeMapScope);
+  renderMapPins();
+  renderDrawingsOnMap();
 });
 
 document.querySelectorAll(".scope-pill[data-scope-key]").forEach((btn) => {
@@ -735,11 +1103,64 @@ function tidyLegacyPinLayers(forceResetAll = false) {
   return changed;
 }
 
+const BASE_BUILDING_PIN_TYPES = new Set([
+  "dwelling",
+  "secondary_dwelling",
+  "tourist_cabin",
+  "farm_shed",
+  "commercial_kitchen",
+]);
+
+function migrateLegacyJobToScopedMaps(a) {
+  if (!a) return;
+  a.report_field_notes = a.report_field_notes || {};
+  const legacyNotes = (a.site_eval?.voice_transcript || "").trim();
+  if (legacyNotes) {
+    if (!a.report_field_notes.ossm) a.report_field_notes.ossm = legacyNotes;
+    if (!a.report_field_notes.see) a.report_field_notes.see = legacyNotes;
+  }
+  if ((a.map_schema_version || 0) >= 2) return;
+
+  for (const p of a.field_pins || []) {
+    if (!p) continue;
+    const ft = p.feature_type;
+    if (BASE_BUILDING_PIN_TYPES.has(ft) || ft === "water_tank") {
+      p.layers = ["common"];
+    } else if (PURE_WASTEWATER_PIN_TYPES.has(ft)) {
+      p.layers = ["ossm"];
+    } else if (["rfs_water_tank", "rfs_turning_circle"].includes(ft)) {
+      p.layers = ["see"];
+    } else if (["sediment_fence", "diversion_bank", "stabilised_entry", "stockpile", "sediment_basin", "concrete_washout"].includes(ft)) {
+      p.layers = ["secp"];
+    } else if (["vmp_zone", "bio_buffer"].includes(ft)) {
+      p.layers = ["vmp", "see"];
+    } else if (ft === "koala_food_tree") {
+      p.layers = ["kpom"];
+    } else if (ft === "custom_label") {
+      if (!Array.isArray(p.layers) || p.layers.includes("common")) p.layers = ["see", "ossm"];
+    }
+  }
+  for (const d of a.map_drawings || []) {
+    if (!d) continue;
+    if (d.subtype === "driveway") d.layers = ["common"];
+    else if (d.subtype === "effluent_pipe") d.layers = ["ossm"];
+    else if (d.subtype === "apz_zone") d.layers = ["see"];
+    else if (d.subtype === "silt_fence" || d.subtype === "earthworks_zone") d.layers = ["secp"];
+    else if (d.subtype === "vmp_zone") d.layers = ["vmp"];
+    else if (d.subtype === "koala_offset_zone" || d.subtype === "koala_fence") d.layers = ["kpom"];
+    else if (d.kind === "dimension" && (!Array.isArray(d.layers) || d.layers.includes("common"))) {
+      d.layers = ["see", "ossm"];
+    }
+  }
+  a.map_schema_version = 2;
+}
+
 function hydrateFormFromState() {
   const a = assessment;
   a.field_pins = Array.isArray(a.field_pins) ? a.field_pins : [];
   a.map_drawings = Array.isArray(a.map_drawings) ? a.map_drawings : [];
   a.custom_plan_views = Array.isArray(a.custom_plan_views) ? a.custom_plan_views : [];
+  migrateLegacyJobToScopedMaps(a);
   tidyLegacyPinLayers(false);
   ensureQuestionnaireState(a);
   ensureAiClarificationsState(a);
@@ -897,9 +1318,13 @@ function hydrateFormFromState() {
     });
   }
 
+  a.report_field_notes = a.report_field_notes || {};
+  const taNotes = document.getElementById("fVoiceTranscript");
+  if (taNotes) taNotes.value = a.report_field_notes[activeMediaScope] || "";
   ensureSpecialistState(a);
   hydrateSpecialistTabsFromState();
   applyScopeVisibility();
+  renderAutoRecommendedReports();
   renderVaultFilesChips();
   renderSourcesEditor();
   renderBoreholesEditor();
@@ -930,6 +1355,7 @@ function syncStateFromForm() {
   se.septic_to_dwelling_m = Number(document.getElementById("fDistSeptic").value || 4.5);
   se.reserve_laa_available = document.getElementById("fReserve").value === "true";
   se.existing_system_notes = document.getElementById("fExistingNotes").value.trim();
+  saveActiveReportFieldNotes();
   se.run_on_diversion_proposed = document.getElementById("fRunOn").value.trim();
 
   a.development_category = document.getElementById("mDevCategory").value || "single_dwelling";
@@ -994,6 +1420,7 @@ function syncStateFromForm() {
   if (briefEl) a.project_brief = briefEl.value.trim();
   a.see_state = buildSeeInputFromForm();
   renderSeeLiveComplianceMatrix(a.see_state, spatial);
+  renderAutoRecommendedReports();
   syncSpecialistTabsToState();
 
   try {
@@ -1139,13 +1566,14 @@ function renderReadinessBars() {
 
   const ossmBar = document.getElementById("ossmReadinessBar");
   if (ossmBar) {
+    const ossmPhotoCnt = getPhotosForReport("ossm").length + r2JobFiles.filter((f) => f.kind === "photo").length;
     ossmBar.innerHTML =
       `<strong style="color:var(--heading); margin-right:4px;">Pre-Lodgement Check:</strong>` +
-      chip(hasGis ? "ok" : "warn", hasGis ? "✓ Live NSW GIS" : "⚠ Fetch Live GIS", "panel-hub") +
-      chip(photoCnt > 0 ? "ok" : "warn", photoCnt > 0 ? `✓ ${photoCnt} Site Photo${photoCnt === 1 ? "" : "s"}` : "⚠ Add Site Photos", "panel-field") +
+      chip(hasGis ? "ok" : "warn", hasGis ? "✓ Live NSW GIS" : "⚠ Fetch Live GIS", "panel-setup-property") +
+      chip(ossmPhotoCnt > 0 ? "ok" : "warn", ossmPhotoCnt > 0 ? `✓ ${ossmPhotoCnt} OSSM Photo${ossmPhotoCnt === 1 ? "" : "s"}` : "⚠ Add OSSM Photos", "panel-ossm-media") +
       chip(bhOk ? "ok" : "warn", bhOk ? `✓ ${bhs.length} BH (≥1000 mm)` : `⚠ ${bhs.length} BH / ${minBhDepth} mm`, "panel-ossm-soil") +
       chip(failCount === 0 ? "ok" : "fail", failCount === 0 ? "✓ 0 Compliance FAILs" : `✕ ${failCount} Compliance FAIL`, "panel-ossm-model") +
-      chip(pinCount > 0 ? "ok" : "warn", pinCount > 0 ? `✓ ${pinCount} MGA56 Pin${pinCount === 1 ? "" : "s"}` : "○ Drop Map Pins (Opt)", "panel-hub");
+      chip(pinCount > 0 ? "ok" : "warn", pinCount > 0 ? `✓ ${pinCount} MGA56 Pin${pinCount === 1 ? "" : "s"}` : "○ Drop OSSM Pins", "panel-ossm-map");
     ossmBar.querySelectorAll("[data-jump-panel]").forEach((b) =>
       b.addEventListener("click", () => switchTab(b.dataset.jumpPanel)),
     );
@@ -1157,6 +1585,7 @@ function renderReadinessBars() {
     const linkOssm = document.getElementById("seeLinkOssm")?.checked !== false;
     const includeAutoPin = document.getElementById("chkSeeIncludeAutoPinMap")?.checked !== false;
     const seeCustomViews = (assessment.custom_plan_views || []).filter((pv) => String(pv.report_type || "").toLowerCase() === "see");
+    const seePhotoCnt = getPhotosForReport("see").length + r2JobFiles.filter((f) => f.kind === "photo").length;
     const mapCodes = ["SEE-GIS-01"];
     if (includeAutoPin && pinCount > 0) mapCodes.push("SEE-GIS-02");
     seeCustomViews.forEach((pv) => mapCodes.push(pv.drawing_code || "SEE-CUSTOM"));
@@ -1171,14 +1600,14 @@ function renderReadinessBars() {
     }
     seeBar.innerHTML =
       `<strong style="color:var(--heading); margin-right:4px;">DA Readiness:</strong>` +
-      chip(hasGis ? "ok" : "warn", hasGis ? "✓ Live LEP / Hazard GIS" : "⚠ Fetch Live GIS", "panel-hub") +
-      chip(photoCnt > 0 ? "ok" : "warn", photoCnt > 0 ? `✓ ${photoCnt} Site Photo${photoCnt === 1 ? "" : "s"}` : "⚠ Add Site Photos", "panel-field") +
+      chip(hasGis ? "ok" : "warn", hasGis ? "✓ Live LEP / Hazard GIS" : "⚠ Fetch Live GIS", "panel-setup-property") +
+      chip(seePhotoCnt > 0 ? "ok" : "warn", seePhotoCnt > 0 ? `✓ ${seePhotoCnt} SEE Photo${seePhotoCnt === 1 ? "" : "s"}` : "⚠ Add SEE Photos", "panel-see-media") +
       chip(seeSummary.length > 10 ? "ok" : "warn", seeSummary.length > 10 ? "✓ Proposal Summary" : "⚠ Add Proposal Summary", "panel-see-plan") +
-      chip(linkOssm ? "ok" : "warn", linkOssm ? "✓ Linked OSSM Cl. 6.9" : "○ OSSM Unlinked", "panel-see-plan") +
-      chip("ok", `🗺 ${mapCodes.length} SEE Map${mapCodes.length === 1 ? "" : "s"} (${mapCodes.join(", ")})`, "panel-hub") +
+      chip(linkOssm ? "ok" : "warn", linkOssm ? "✓ Linked OSSM Cl. 6.9" : "○ OSSM Unlinked", "panel-setup-scope") +
+      chip("ok", `🗺 ${mapCodes.length} SEE Map${mapCodes.length === 1 ? "" : "s"} (${mapCodes.join(", ")})`, "panel-see-map") +
       `<button type="button" class="readiness-chip ${seeQEntries.length >= 6 ? "ok" : "warn"}" data-readiness-action="see-q">${seeQEntries.length > 0 ? `✓ DA Questionnaire (${seeQEntries.length}/12)` : "○ DA Questionnaire (0/12)"}</button>` +
       (seeQaCount > 0 ? `<button type="button" class="readiness-chip ok" data-readiness-action="see-qa">💬 ${seeQaCount} Saved AI Q&amp;A</button>` : "") +
-      `<span class="readiness-chip ${hasCustomProse ? "ok" : "warn"}" style="cursor:default;">${hasCustomProse ? "✓ Gemini Prose Ready" : "○ Standard Prose"}</span>`;
+      chip(hasCustomProse ? "ok" : "warn", hasCustomProse ? "✓ Gemini Prose Ready" : "○ Draft Gemini Prose", "panel-see-matrix");
     seeBar.querySelectorAll("[data-jump-panel]").forEach((b) =>
       b.addEventListener("click", () => switchTab(b.dataset.jumpPanel)),
     );
@@ -1763,6 +2192,9 @@ function dropPinAtLatLng(ptype, lat, lng, customLabel = null) {
   const label = customLabel || nextDefaultLabelForType(ptype);
   const bDims = BUILDING_DEFAULT_DIMS[ptype];
   const isBldg = ["dwelling", "secondary_dwelling", "tourist_cabin", "farm_shed", "commercial_kitchen"].includes(ptype);
+  const scopedLayers = isBldg || activeMapScope === "base"
+    ? ["common"]
+    : [activeMapScope];
   assessment.field_pins.push({
     label,
     feature_type: ptype,
@@ -1771,7 +2203,7 @@ function dropPinAtLatLng(ptype, lat, lng, customLabel = null) {
     length_m: isBldg && bDims ? bDims.lM : null,
     width_m: isBldg && bDims ? bDims.wM : null,
     rotation_deg: 0,
-    layers: [...(DEFAULT_PIN_LAYERS[ptype] || ["common"])],
+    layers: scopedLayers,
     easting_mga56: easting,
     northing_mga56: northing,
     latitude: Number(lat.toFixed(6)),
@@ -1787,7 +2219,11 @@ function renderPinPalette() {
   const bar = document.getElementById("pinPaletteBar");
   if (!bar) return;
   const cur = document.getElementById("pinTypeSelect")?.value || "";
-  bar.innerHTML = PALETTE_TYPES.map((item) => {
+  const allowed = MAP_SCOPE_META[activeMapScope]?.palette || null;
+  const items = allowed
+    ? allowed.map((t) => PALETTE_TYPES.find((p) => p.type === t)).filter(Boolean)
+    : PALETTE_TYPES;
+  bar.innerHTML = items.map((item) => {
     const icon = item.type
       ? renderPinMarkerSvg(item.type, 17)
       : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="16" height="16"><path d="M10 2 L13 5 H11 V9 H15 V7 L18 10 L15 13 V11 H11 V15 H13 L10 18 L7 15 H9 V11 H5 V13 L2 10 L5 7 V9 H9 V5 H7 Z" fill="currentColor"/></svg>`;
@@ -3130,6 +3566,9 @@ function finishCurrentDrawing() {
     : existingCount === 0
       ? spec.label
       : `${spec.label} ${existingCount + 1}`;
+  const drwLayers = (drawMode.subtype === "driveway" && activeMapScope === "base") || activeMapScope === "base"
+    ? ["common"]
+    : [activeMapScope];
   const item = {
     id: `drw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     kind: drawMode.kind,
@@ -3139,7 +3578,7 @@ function finishCurrentDrawing() {
     width_m: spec.widthM || null,
     length_m: drawMode.kind !== "polygon" ? computePolylineLengthM(drawMode.points) : null,
     area_m2: drawMode.kind === "polygon" ? computePolygonAreaM2(drawMode.points) : null,
-    layers: [...(spec.layers || ["common"])],
+    layers: drwLayers,
   };
   assessment.map_drawings.push(item);
   drawMode = null;
@@ -3529,8 +3968,9 @@ function openPlanViewCapturePanel(editIdx = null) {
     });
     if (saveBtn) saveBtn.textContent = "💾 Update Plan Sheet (Keeps Bounds)";
   } else {
-    if (repSel && activeMapReportFilter !== "all") repSel.value = activeMapReportFilter;
-    const curRep = repSel?.value || "ossm";
+    const defaultRep = activeMapScope && activeMapScope !== "base" ? activeMapScope : "see";
+    if (repSel) repSel.value = defaultRep;
+    const curRep = repSel?.value || "see";
     syncPlanViewLayerDefaults(curRep);
     if (titleInp) {
       const defaultTitles = {
@@ -3601,18 +4041,22 @@ function saveCapturedPlanView() {
 function renderCustomPlanSheetsList() {
   const el = document.getElementById("customPlanSheetsList");
   if (!el) return;
-  const views = assessment?.custom_plan_views || [];
-  if (!views.length) {
+  const allViews = assessment?.custom_plan_views || [];
+  const indexedViews = allViews
+    .map((pv, idx) => ({ pv, idx }))
+    .filter(({ pv }) => activeMapScope === "base" || String(pv.report_type || "").toLowerCase() === activeMapScope);
+  if (!indexedViews.length) {
     el.innerHTML = "";
     return;
   }
+  const scopeTitle = activeMapScope === "base" ? "All Reports" : activeMapScope.toUpperCase();
   el.innerHTML = `
     <div style="border:1px solid var(--border); border-radius:8px; padding:8px 10px; background:var(--surface-alt);">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-        <strong style="color:var(--heading);">📸 Saved Custom Plan Sheets (${views.length}) — automatically embedded into each target Word .DOCX:</strong>
+        <strong style="color:var(--heading);">📸 Saved ${escHtml(scopeTitle)} Custom Plan Sheets (${indexedViews.length}) — auto-embedded into ${escHtml(scopeTitle)} .DOCX:</strong>
       </div>
       <div style="display:flex; flex-direction:column; gap:6px;">
-        ${views.map((pv, idx) => `
+        ${indexedViews.map(({ pv, idx }) => `
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding:5px 8px; border-radius:6px; background:var(--surface); border:1px solid var(--border);">
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               <span class="badge badge-info">${escHtml((pv.report_type || "ossm").toUpperCase())}</span>
@@ -3786,7 +4230,7 @@ function renderAllReportCustomPlanPreviews(seq) {
     grid.querySelectorAll("[data-prev-pv-goto]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const pv = assessment?.custom_plan_views?.[Number(btn.dataset.prevPvGoto)];
-        switchTab("panel-hub");
+        switchTab(`panel-${slot.kind}-map`);
         setTimeout(() => {
           if (pv?.bounds && wbMap) {
             wbMap.invalidateSize();
@@ -4394,6 +4838,8 @@ document.getElementById("btnDictate").addEventListener("click", () => {
     let txt = "";
     for (let i = 0; i < ev.results.length; i++) txt += ev.results[i][0].transcript + " ";
     document.getElementById("fVoiceTranscript").value = txt.trim();
+    saveActiveReportFieldNotes();
+    syncStateFromForm();
   };
   recognition.start();
   document.getElementById("btnDictate").textContent = "Stop Dictation";
@@ -4436,27 +4882,123 @@ document.getElementById("btnRecordAudio").addEventListener("click", async () => 
   }
 });
 
+const PHOTO_REPORT_SCOPES = ["see", "ossm", "secp", "vmp", "kpom"];
+
+function getPhotoScopes(ph) {
+  const mapVal = assessment?.photo_scopes_map?.[ph.id];
+  if (Array.isArray(mapVal) && mapVal.length) return mapVal;
+  if (Array.isArray(ph.report_scopes) && ph.report_scopes.length) return ph.report_scopes;
+  return ["all"];
+}
+
+function photoMatchesReport(ph, reportKind) {
+  const scopes = getPhotoScopes(ph);
+  return scopes.includes("all") || scopes.includes(reportKind);
+}
+
+function setPhotoScopes(ph, nextScopes) {
+  const cleaned = Array.from(new Set(nextScopes.filter(Boolean)));
+  ph.report_scopes = cleaned.length ? cleaned : [activeMediaScope];
+  if (assessment) {
+    assessment.photo_scopes_map = assessment.photo_scopes_map || {};
+    assessment.photo_scopes_map[ph.id] = [...ph.report_scopes];
+  }
+}
+
+function getPhotosForReport(reportKind) {
+  return localPhotos
+    .filter((p) => photoMatchesReport(p, reportKind))
+    .map((p) => ({
+      caption: p.caption,
+      ext: p.ext,
+      bytes: p.bytes.slice(0),
+    }));
+}
+
 function renderLocalPhotos() {
   const box = document.getElementById("localPhotosBox");
+  const otherWrap = document.getElementById("otherProjectPhotosWrap");
+  const otherBox = document.getElementById("otherProjectPhotosBox");
   if (!box) return;
-  if (!localPhotos.length) {
-    box.innerHTML = "";
-    return;
+  const scope = activeMediaScope || "see";
+  const inThisReport = localPhotos.filter((ph) => photoMatchesReport(ph, scope));
+  const inOtherReports = localPhotos.filter((ph) => !photoMatchesReport(ph, scope));
+
+  if (!inThisReport.length) {
+    box.innerHTML = `<div style="font-size:0.79rem; color:var(--muted);">No photos attached to ${scope.toUpperCase()} yet. Capture or choose a photo above.</div>`;
+  } else {
+    box.innerHTML = inThisReport
+      .map((ph) => {
+        const scopes = getPhotoScopes(ph);
+        const pills = PHOTO_REPORT_SCOPES.map((k) => {
+          const on = scopes.includes("all") || scopes.includes(k);
+          return `<button type="button" class="photo-scope-pill${on ? " on" : ""}" data-ph-scope-id="${ph.id}" data-ph-scope-k="${k}" title="Toggle ${k.toUpperCase()} inclusion">${k.toUpperCase()}</button>`;
+        }).join("");
+        return `
+          <div style="border:1px solid var(--border); border-radius:8px; padding:6px; width:152px; background:var(--surface-alt); font-size:0.74rem;">
+            <img src="${ph.previewUrl}" alt="${escHtml(ph.caption)}" style="width:100%; height:84px; object-fit:cover; border-radius:5px;" />
+            <div style="margin-top:4px; font-weight:600; color:var(--heading); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escHtml(ph.caption)}">${escHtml(ph.caption)}</div>
+            <div class="photo-scope-pills">${pills}</div>
+            <button type="button" data-rm-photo="${ph.id}" style="margin-top:5px; font-size:0.7rem; color:var(--fail-fg); background:none; border:none; cursor:pointer; padding:0;">Delete photo</button>
+          </div>`;
+      })
+      .join("");
   }
-  box.innerHTML = localPhotos
-    .map(
-      (ph) => `
-      <div style="border:1px solid var(--border); border-radius:8px; padding:6px; width:136px; background:var(--surface-alt); font-size:0.74rem;">
-        <img src="${ph.previewUrl}" alt="${ph.caption}" style="width:100%; height:82px; object-fit:cover; border-radius:5px;" />
-        <div style="margin-top:4px; font-weight:600; color:var(--heading); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${ph.caption}">${ph.caption}</div>
-        <button type="button" data-rm-photo="${ph.id}" style="margin-top:4px; font-size:0.7rem; color:var(--fail-fg); background:none; border:none; cursor:pointer; padding:0;">Remove</button>
-      </div>`,
-    )
-    .join("");
+
+  if (otherWrap && otherBox) {
+    if (!inOtherReports.length) {
+      otherWrap.style.display = "none";
+      otherBox.innerHTML = "";
+    } else {
+      otherWrap.style.display = "block";
+      otherBox.innerHTML = inOtherReports
+        .map(
+          (ph) => `
+          <div style="border:1px dashed var(--border); border-radius:8px; padding:5px; width:132px; background:var(--surface); font-size:0.72rem; opacity:0.86;">
+            <img src="${ph.previewUrl}" alt="${escHtml(ph.caption)}" style="width:100%; height:64px; object-fit:cover; border-radius:4px;" />
+            <div style="margin-top:3px; font-weight:600; color:var(--heading); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escHtml(ph.caption)}">${escHtml(ph.caption)}</div>
+            <button type="button" class="btn btn-outline btn-sm" data-inc-photo="${ph.id}" style="margin-top:4px; width:100%; padding:2px 4px; font-size:0.68rem;">+ Include in ${scope.toUpperCase()}</button>
+          </div>`,
+        )
+        .join("");
+    }
+  }
+
+  box.querySelectorAll("[data-ph-scope-id]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const ph = localPhotos.find((p) => p.id === btn.dataset.phScopeId);
+      if (!ph) return;
+      const k = btn.dataset.phScopeK;
+      let cur = getPhotoScopes(ph);
+      if (cur.includes("all")) cur = [...PHOTO_REPORT_SCOPES];
+      if (cur.includes(k)) {
+        cur = cur.filter((x) => x !== k);
+      } else {
+        cur.push(k);
+      }
+      setPhotoScopes(ph, cur);
+      renderLocalPhotos();
+      syncStateFromForm();
+    });
+  });
+
+  otherBox?.querySelectorAll("[data-inc-photo]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const ph = localPhotos.find((p) => p.id === btn.dataset.incPhoto);
+      if (!ph) return;
+      const cur = getPhotoScopes(ph);
+      setPhotoScopes(ph, [...cur, scope]);
+      renderLocalPhotos();
+      syncStateFromForm();
+      showToast(`Included "${ph.caption}" in ${scope.toUpperCase()} report.`, "pass", 2000);
+    });
+  });
+
   box.querySelectorAll("[data-rm-photo]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const rmId = btn.dataset.rmPhoto;
       localPhotos = localPhotos.filter((p) => p.id !== rmId);
+      if (assessment?.photo_scopes_map) delete assessment.photo_scopes_map[rmId];
       deleteOfflinePhoto(rmId).catch(() => {});
       renderLocalPhotos();
       updateSidebarProgress();
@@ -4479,6 +5021,7 @@ async function restoreLocalPhotosFromIdb(draftKey) {
       mimeType: ph.mimeType || "image/jpeg",
       bytes: ph.bytes,
       synced: Boolean(ph.synced),
+      report_scopes: Array.isArray(ph.report_scopes) && ph.report_scopes.length ? ph.report_scopes : ["all"],
       previewUrl: URL.createObjectURL(blob),
     });
   }
@@ -4497,6 +5040,7 @@ document.getElementById("btnUploadPhoto").addEventListener("click", async () => 
   const previewUrl = URL.createObjectURL(file);
   const photoId = `ph_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const draftKey = getDraftKey(activeJobId, assessment);
+  const targetScopes = [activeMediaScope || "see"];
 
   const photoObj = {
     id: photoId,
@@ -4505,10 +5049,11 @@ document.getElementById("btnUploadPhoto").addEventListener("click", async () => 
     mimeType,
     bytes,
     synced: false,
+    report_scopes: targetScopes,
     previewUrl,
   };
   localPhotos.push(photoObj);
-  // Persist immediately to IndexedDB so offline reloads NEVER lose site photos
+  setPhotoScopes(photoObj, targetScopes);
   await saveOfflinePhoto({
     id: photoId,
     draftKey,
@@ -4517,6 +5062,7 @@ document.getElementById("btnUploadPhoto").addEventListener("click", async () => 
     mimeType,
     bytes,
     synced: false,
+    report_scopes: targetScopes,
   }).catch(() => {});
   renderLocalPhotos();
   updateSidebarProgress();
@@ -5156,12 +5702,8 @@ document.getElementById("btnCompilePackage").addEventListener("click", async () 
       laa_xsec: laaPngBytes,
     };
 
-    // Collect site photos from local session (and any R2-persisted photos not already in localPhotos)
-    const photosPayload = localPhotos.map((p) => ({
-      caption: p.caption,
-      ext: p.ext,
-      bytes: p.bytes.slice(0),
-    }));
+    // Collect OSSM site photos (and fallback to R2 photos if local session is empty)
+    const photosPayload = getPhotosForReport("ossm");
     if (!photosPayload.length && r2JobFiles.length && navigator.onLine) {
       const r2Photos = r2JobFiles.filter((f) => f.kind === "photo");
       for (const f of r2Photos) {
@@ -5655,11 +6197,17 @@ document.getElementById("btnAiApply")?.addEventListener("click", () => {
   switchTab(`panel-report-${firstTab}`);
 });
 
-function getSharedProjectContextSummary() {
+function getSharedProjectContextSummary(reportKind = null) {
+  saveActiveReportFieldNotes();
   const parts = [];
   if (assessment?.project_brief) parts.push(`Project Brief: ${assessment.project_brief}`);
-  const fieldNotes = (document.getElementById("fVoiceTranscript")?.value || "").trim();
-  if (fieldNotes) parts.push(`Field Inspection Notes: ${fieldNotes}`);
+  const scopedNotes = reportKind
+    ? (assessment?.report_field_notes?.[reportKind] || "").trim()
+    : Object.entries(assessment?.report_field_notes || {})
+        .filter(([, v]) => (v || "").trim())
+        .map(([k, v]) => `${k.toUpperCase()}: ${v.trim()}`)
+        .join("\n");
+  if (scopedNotes) parts.push(`Field Inspection Notes: ${scopedNotes}`);
   if (uploadedDocsSummary || assessment?.custom_narratives?.source_documents_summary) {
     parts.push(`Uploaded Client Docs Summary: ${uploadedDocsSummary || assessment.custom_narratives.source_documents_summary}`);
   }
@@ -5677,7 +6225,7 @@ document.getElementById("btnAiDraft")?.addEventListener("click", async () => {
   try {
     const mapContext = buildMapContextForAi(assessment);
     const questionnaire = buildQuestionnairePayloadForAi(assessment, "ossm");
-    const docSummary = getSharedProjectContextSummary();
+    const docSummary = getSharedProjectContextSummary("ossm");
     const rev = await runAiPreDraftReviewAndConfirm({
       reportKind: "ossm",
       reportInput: assessment,
@@ -5979,7 +6527,7 @@ document.getElementById("btnAiDraftSee")?.addEventListener("click", async () => 
   try {
     const mapContext = buildMapContextForAi(assessment);
     const questionnaire = buildQuestionnairePayloadForAi(assessment, "see");
-    const docSummary = getSharedProjectContextSummary();
+    const docSummary = getSharedProjectContextSummary("see");
     const rev = await runAiPreDraftReviewAndConfirm({
       reportKind: "see",
       reportInput: seeInput,
@@ -6085,11 +6633,7 @@ document.getElementById("btnCompileSee")?.addEventListener("click", async () => 
       rasterizeSvgToPngArrayBuffer(seeWholeSvg, "SEE GIS Site Map"),
       seePinSvg ? rasterizeSvgToPngArrayBuffer(seePinSvg, "SEE Site Features & GPS Plan") : Promise.resolve(null),
     ]);
-    const photosPayload = localPhotos.map((p) => ({
-      caption: p.caption,
-      ext: p.ext,
-      bytes: p.bytes.slice(0),
-    }));
+    const photosPayload = getPhotosForReport("see");
 
     const customPlanSheets = await rasterizeCustomPlanSheetsForReport("see");
     logEl.textContent = `[${new Date().toLocaleTimeString()}] Running Lismore LEP 2012 / DCP 2012 audit & compiling SEE .DOCX in Pyodide...`;
@@ -6187,9 +6731,10 @@ async function boot() {
       "photoFileInput", "photoCaptionInput", "pinTypeSelect",
       "aiDraftInstructions", "seeAiInstructions",
       "dashJobSearch", "dashJobStatusFilter",
-      "chkLayerCadastre", "chkLayerContours", "chkLayerWater", "chkLayerFootprints", "chkLayerLabels",
+      "chkLayerCadastre", "chkLayerContours", "chkLayerWater", "chkLayerFootprints", "chkLayerLabels", "chkShowAllReportItems",
       "drawLineTypeSelect", "drawZoneTypeSelect", "dpAreaOverrideInput",
       "pvReportType", "pvDrawingCode", "pvTitle",
+      "ragQuestionInput", "ragCategorySelect", "ragIncludeSiteCtx",
     ].includes(el.id) || el.classList.contains("pv-layer-chk") || el.classList.contains("see-devtype-chk")) return;
     el.addEventListener("input", syncStateFromForm);
     el.addEventListener("change", syncStateFromForm);
@@ -6266,7 +6811,7 @@ async function boot() {
     getAssessment: () => assessment,
     getSpatial: () => spatial,
     renderRagCitations,
-    getPhotos: () => localPhotos.map((p) => ({ caption: p.caption, ext: p.ext, bytes: p.bytes.slice(0) })),
+    getPhotos: (kind) => (kind ? getPhotosForReport(kind) : localPhotos.map((p) => ({ caption: p.caption, ext: p.ext, bytes: p.bytes.slice(0) }))),
     callPyWorker,
     rasterizeSvg: rasterizeSvgToPngArrayBuffer,
     renderMapPngs: async (prefix = "GIS") => {
@@ -6320,6 +6865,7 @@ async function boot() {
   hydrateFormFromState();
   renderSeeLiveComplianceMatrix(buildSeeInputFromForm(), spatial);
   initWbMap();
+  mountMapStudio("base", "mapSlotBase");
   if (spatial) {
     renderSpatialOnMap();
     upgradeLegacySpatialContoursIfNeeded();
