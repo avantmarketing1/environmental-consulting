@@ -6,7 +6,7 @@
   "scripts": {
     "sync-py": "node scripts/sync-python-engine.mjs",
     "sync-rag": "node scripts/sync-legislation-rag.mjs",
-    "test": "node scripts/test-auth.mjs && node scripts/test-js-engine.mjs && node scripts/test-parity.mjs && node scripts/test-site-sync.mjs",
+    "test": "node scripts/test-auth.mjs && node scripts/test-js-engine.mjs && node scripts/test-parity.mjs && node scripts/test-site-sync.mjs && node scripts/test-ossm-multi.mjs",
     "dev": "npm run sync-py && wrangler dev --port 8787 --ip 127.0.0.1 --host 127.0.0.1",
     "build": "npm run sync-py && tsc --noEmit && npm test",
     "db:migrate:local": "wrangler d1 migrations apply fieldtoforest-consulting-db --local",

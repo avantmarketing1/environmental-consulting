@@ -5,7 +5,7 @@ import {
   renderCadLayoutSvg,
   runLismoreModelJS,
   wgs84ToMga56,
-} from "./lismore-engine.js?v=59645714";
+} from "./lismore-engine.js?v=ad0ae816";
 import {
   BUILDING_DEFAULT_DIMS,
   DEFAULT_PIN_LAYERS,
@@ -34,7 +34,7 @@ import {
   renderSprayCrossSectionSvg,
   renderTreatmentTrainSvg,
   renderWastewaterDetailPlanSvg,
-} from "./diagrams.js?v=59645714";
+} from "./diagrams.js?v=ad0ae816";
 import {
   deleteOfflineDraft,
   deleteOfflinePhoto,
@@ -48,7 +48,7 @@ import {
   rekeyOfflinePhotos,
   saveOfflineDraft,
   saveOfflinePhoto,
-} from "./offline-store.js?v=59645714";
+} from "./offline-store.js?v=ad0ae816";
 import {
   ensureSpecialistState,
   hydrateSpecialistTabsFromState,
@@ -56,7 +56,7 @@ import {
   refreshAllSpecialistPreviews,
   renderSeeLiveComplianceMatrix,
   syncSpecialistTabsToState,
-} from "./specialist-reports.js?v=59645714";
+} from "./specialist-reports.js?v=ad0ae816";
 import {
   buildMapContextForAi,
   buildQuestionnairePayloadForAi,
@@ -64,14 +64,14 @@ import {
   ensureQuestionnaireState,
   initQuestionnaires,
   updateAllQuestionnaireBadges,
-} from "./questionnaires.js?v=59645714";
+} from "./questionnaires.js?v=ad0ae816";
 import {
   BUILDING_PIN_TYPES,
   CHANGE_OF_USE_LABELS,
   DA_STATUS_LABELS,
   computeUnifiedSiteMetrics,
   resolveBuildingMeta,
-} from "./site-sync.js?v=59645714";
+} from "./site-sync.js?v=ad0ae816";
 import {
   closeAiReviewModal,
   closeSavedClarificationsModal,
@@ -79,7 +79,7 @@ import {
   openSavedClarificationsModal,
   runAiPreDraftReviewAndConfirm,
   updateAllClarificationBadges,
-} from "./ai-review.js?v=59645714";
+} from "./ai-review.js?v=ad0ae816";
 import {
   closeDrawingLightbox,
   downloadBlob,
@@ -90,11 +90,21 @@ import {
   rasterizeSvgToPngArrayBuffer,
   showConfirmDialog,
   showToast,
-} from "./dom-utils.js?v=59645714";
-import { callPyWorker, getPyWorker, logExport } from "./pyodide-client.js?v=59645714";
-import { createBlankAssessment } from "./default-assessment.js?v=59645714";
-import { createMediaStudioController } from "./media-studio.js?v=59645714";
-import { createBuildingScheduleController } from "./building-schedule.js?v=59645714";
+} from "./dom-utils.js?v=ad0ae816";
+import { callPyWorker, getPyWorker, logExport } from "./pyodide-client.js?v=ad0ae816";
+import { createBlankAssessment } from "./default-assessment.js?v=ad0ae816";
+import { createMediaStudioController } from "./media-studio.js?v=ad0ae816";
+import { createBuildingScheduleController } from "./building-schedule.js?v=ad0ae816";
+import {
+  addOssmSystem,
+  buildAssessmentForSystem,
+  computeCumulativeOssmSummary,
+  deleteOssmSystem,
+  ensureOssmSystemsState,
+  renderOssmMultiSystemBar,
+  snapshotActiveOssmSystem,
+  switchActiveOssmSystem,
+} from "./ossm-multi.js?v=ad0ae816";
 
 // ============================================================================
 // STATE & OFFLINE LOCAL MIRROR
@@ -108,6 +118,7 @@ let assessment = null;
 let spatial = null;
 let lastModel = null;
 let lastAudit = null;
+let lastCumulativeOssm = null;
 let compiledArtifacts = null; // { docxBlob, dxfBlob, auditBlob, slug }
 let compiledSeeArtifact = null; // { docxBlob, slug }
 let localPhotos = []; // [{ id, caption, ext, bytes: ArrayBuffer, previewUrl }]
@@ -1212,8 +1223,64 @@ function syncStateFromForm() {
 
 function recalculateAndRender() {
   if (!rules || !climate || !assessment) return;
+  ensureOssmSystemsState(assessment);
+  snapshotActiveOssmSystem(assessment);
   lastModel = runLismoreModelJS(assessment, rules, climate);
   lastAudit = auditLismoreComplianceJS(assessment, spatial, lastModel, rules);
+  lastCumulativeOssm = computeCumulativeOssmSummary(assessment, spatial, rules, climate);
+
+  const persistOssmDraft = () => {
+    markDirty();
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ activeJobId, assessment, spatial }));
+    } catch (_) {}
+    saveOfflineDraft({ draftKey: getDraftKey(activeJobId, assessment), activeJobId, assessment, spatial, dirty: true }).catch(() => {});
+  };
+
+  renderOssmMultiSystemBar({
+    assessment,
+    summary: lastCumulativeOssm,
+    onSwitch: (nextIdx) => {
+      if (switchActiveOssmSystem(assessment, nextIdx)) {
+        hydrateFormFromState();
+        persistOssmDraft();
+        showToast(`Switched to "${assessment.ossm_system_name}".`, "info", 2000);
+      }
+    },
+    onAdd: (preset) => {
+      const idx = addOssmSystem(assessment, preset);
+      if (idx >= 0) {
+        hydrateFormFromState();
+        persistOssmDraft();
+        showToast(`Added "${assessment.ossm_system_name}" — configure its tank, soil & LAA independently.`, "pass", 3200);
+      }
+    },
+    onDelete: async (idx) => {
+      const sysName = assessment.ossm_systems?.[idx]?.ossm_system_name || `System ${idx + 1}`;
+      const ok = await showConfirmDialog("Remove OSSM System", `Remove "${sysName}" from this project?`, "Remove System");
+      if (!ok) return;
+      if (deleteOssmSystem(assessment, idx)) {
+        hydrateFormFromState();
+        persistOssmDraft();
+        showToast(`Removed "${sysName}".`, "warn", 2400);
+      }
+    },
+    onMetaChange: ({ name, role, served_buildings }) => {
+      if (name !== undefined && name) assessment.ossm_system_name = name;
+      if (role !== undefined) {
+        assessment.ossm_system_role = role;
+        if (role === "existing_unapproved_audit" || role === "existing_approved_upgrade") {
+          assessment.is_existing_system_upgrade = true;
+          const upChk = document.getElementById("mIsExistingUpgrade");
+          if (upChk) upChk.checked = true;
+        }
+      }
+      if (served_buildings !== undefined) assessment.ossm_served_buildings = served_buildings;
+      snapshotActiveOssmSystem(assessment);
+      recalculateAndRender();
+      persistOssmDraft();
+    },
+  });
 
   // Header Ribbon
   document.getElementById("activeJobHeader").textContent =
@@ -5274,8 +5341,14 @@ document.getElementById("btnCompilePackage").addEventListener("click", async () 
     }
 
     const customPlanSheets = await rasterizeCustomPlanSheetsForReport("ossm");
+    const activeSysIdx = assessment.active_ossm_system_idx || 0;
+    const isMultiSys = (lastCumulativeOssm?.system_count || 1) >= 2;
+    const activeSysEntry = assessment.ossm_systems?.[activeSysIdx];
+    const exportAssessment = activeSysEntry
+      ? buildAssessmentForSystem(assessment, activeSysEntry, lastCumulativeOssm)
+      : assessment;
     const out = await callPyWorker("generate", {
-      assessment,
+      assessment: exportAssessment,
       spatial,
       cadPngBytes,
       gisPngBytes,
@@ -5283,7 +5356,8 @@ document.getElementById("btnCompilePackage").addEventListener("click", async () 
       photos: photosPayload,
       customPlanSheets,
     });
-    const slug = `${assessment.project_ref}_Lot${assessment.lot_number}_${assessment.plan_label}`.replace(/\s+/g, "_");
+    const sysTag = isMultiSys ? `_Sys${activeSysIdx + 1}` : "";
+    const slug = `${assessment.project_ref}${sysTag}_Lot${assessment.lot_number}_${assessment.plan_label}`.replace(/\s+/g, "_");
     compiledArtifacts = {
       slug,
       docxBlob: new Blob([out.docxBuffer], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }),
@@ -5306,6 +5380,104 @@ document.getElementById("btnCompilePackage").addEventListener("click", async () 
 
 document.getElementById("dlDocx").addEventListener("click", () => {
   if (compiledArtifacts) downloadBlob(compiledArtifacts.docxBlob, `${compiledArtifacts.slug}_OSSM_Report.docx`);
+});
+
+document.getElementById("btnCompileMultiOssm")?.addEventListener("click", async () => {
+  syncStateFromForm();
+  const sum = computeCumulativeOssmSummary(assessment, spatial, rules, climate);
+  if (!sum || sum.system_count < 2) {
+    return showToast("Add at least 2 OSSM systems above before compiling a Combined Multi-System report.", "warn");
+  }
+  const btn = document.getElementById("btnCompileMultiOssm");
+  const prog = document.getElementById("ossmProgressTrack");
+  btn.disabled = true;
+  if (prog) prog.classList.add("active");
+  try {
+    logExport(`Rasterizing shared maps & engineering cross-sections for all ${sum.system_count} OSSM systems...`);
+    const hasPins = Boolean(computePinMapViewport(assessment, spatial));
+    const gisWholeSvg = await buildWholeLotGisSvgWithBackdrop("OSSM-GIS-01", "S68 MULTI-SYSTEM");
+    const pinDetailSvg = hasPins ? await buildPinDetailSvgWithBackdrop("OSSM-GIS-02", "S68 MULTI-SYSTEM") : null;
+    const [gisPngBytes, cadPngBytes, pinDetailPngBytes] = await Promise.all([
+      rasterizeSvgToPngArrayBuffer(gisWholeSvg, "Shared GIS Site Map"),
+      rasterizeSvgToPngArrayBuffer(renderCadLayoutSvg(assessment, lastModel), "Primary CAD Layout"),
+      pinDetailSvg ? rasterizeSvgToPngArrayBuffer(pinDetailSvg, "Shared Site Infrastructure Plan") : Promise.resolve(null),
+    ]);
+
+    const systemsPayload = [];
+    for (const sysItem of sum.systems) {
+      const si = buildAssessmentForSystem(assessment, assessment.ossm_systems[sysItem.idx], sum);
+      const sm = sysItem.model;
+      const sa = sysItem.audit;
+      const isComp = si.treatment_system === "composting_toilet_greywater";
+      const isAwts = si.treatment_system === "secondary_awts";
+      const hasRb = si.treatment_system === "secondary_reed_bed" || isComp;
+      const isIrrig = si.land_application_type !== "eta_beds";
+      const isSpray = si.land_application_type === "surface_spray_irrigation";
+      const hasGrease = (sm.grease_arrestor_min_l || 0) > 0;
+
+      const [tt, sz, bh, gr, cp, sep, awts, rb, laa] = await Promise.all([
+        rasterizeSvgToPngArrayBuffer(renderTreatmentTrainSvg(si, sm), `${sysItem.name} Treatment Train`),
+        rasterizeSvgToPngArrayBuffer(renderSizingAndWaterBalanceSvg(si, sm), `${sysItem.name} Sizing`),
+        (si.boreholes || []).length ? rasterizeSvgToPngArrayBuffer(renderBoreholeProfileSvg(si, sm, sa), `${sysItem.name} Boreholes`) : Promise.resolve(null),
+        hasGrease ? rasterizeSvgToPngArrayBuffer(renderGreaseArrestorCrossSectionSvg(sm), `${sysItem.name} Grease`) : Promise.resolve(null),
+        isComp ? rasterizeSvgToPngArrayBuffer(renderCompostingCrossSectionSvg(si, sm), `${sysItem.name} Composting`) : Promise.resolve(null),
+        !isAwts ? rasterizeSvgToPngArrayBuffer(renderSepticCrossSectionSvg(sm, si), `${sysItem.name} Septic`) : Promise.resolve(null),
+        isAwts ? rasterizeSvgToPngArrayBuffer(renderAwtsCrossSectionSvg(si, sm), `${sysItem.name} AWTS`) : Promise.resolve(null),
+        hasRb ? rasterizeSvgToPngArrayBuffer(renderReedBedCrossSectionSvg(si, sm), `${sysItem.name} Reed Bed`) : Promise.resolve(null),
+        rasterizeSvgToPngArrayBuffer(
+          isSpray ? renderSprayCrossSectionSvg(si, sm) : isIrrig ? renderSdiCrossSectionSvg(si, sm) : renderEtaCrossSectionSvg(si, sm, sa),
+          `${sysItem.name} LAA`,
+        ),
+      ]);
+
+      systemsPayload.push({
+        assessment: si,
+        diagrams: {
+          treatment_train: tt,
+          sizing_chart: sz,
+          borehole_profile: bh,
+          grease_xsec: gr,
+          composting_xsec: cp,
+          septic_xsec: sep,
+          awts_xsec: awts,
+          reed_bed_xsec: rb,
+          laa_xsec: laa,
+        },
+      });
+    }
+
+    const photosPayload = getPhotosForReport("ossm");
+    const customPlanSheets = await rasterizeCustomPlanSheetsForReport("ossm");
+    logExport(`Compiling Combined ${sum.system_count}-System OSSM .DOCX in browser WebAssembly...`);
+    const out = await callPyWorker("generate_multi_ossm", {
+      systems: systemsPayload,
+      spatial,
+      gisPngBytes,
+      cadPngBytes,
+      pinDetailPngBytes,
+      photos: photosPayload,
+      customPlanSheets,
+      minLaaSeparationM: sum.min_laa_separation_m,
+    });
+    const slug = `${assessment.project_ref}_MultiSystem_Lot${assessment.lot_number}_${assessment.plan_label}`.replace(/\s+/g, "_");
+    const blob = new Blob([out.docxBuffer], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+    compiledArtifacts = {
+      ...(compiledArtifacts || {}),
+      slug,
+      docxBlob: blob,
+    };
+    downloadBlob(blob, `${slug}_OSSM_Report.docx`);
+    logExport(`SUCCESS — Compiled Combined ${out.systemCount}-System OSSM Report (${Math.round(blob.size / 1024)} KB, ${out.embeddedCount} embedded figures; Cumulative Lot Total: ${sum.total_lot_ep} EP / ${sum.total_lot_flow_ld} L/d / ${sum.total_lot_laa_m2} m² LAA).`);
+    document.getElementById("exportDownloads").style.display = "grid";
+    document.getElementById("btnArchiveR2").disabled = false;
+    showToast(`Downloaded Combined ${out.systemCount}-System OSSM .DOCX.`, "pass", 3600);
+  } catch (err) {
+    logExport(`Combined Multi-System compile error: ${err.message}`);
+    showToast(`Combined OSSM compile failed: ${err.message}`, "error");
+  } finally {
+    btn.disabled = false;
+    if (prog) prog.classList.remove("active");
+  }
 });
 document.getElementById("dlDxf").addEventListener("click", () => {
   if (compiledArtifacts) downloadBlob(compiledArtifacts.dxfBlob, `${compiledArtifacts.slug}_Layout_Plan.dxf`);
@@ -5779,6 +5951,26 @@ document.getElementById("btnAiDraft")?.addEventListener("click", async () => {
   btn.disabled = true;
   try {
     const mapContext = buildMapContextForAi(assessment, computeUnifiedSiteMetrics(assessment, spatial));
+    if (mapContext && lastCumulativeOssm?.system_count >= 2) {
+      mapContext.multi_system_ossm_summary = {
+        system_count: lastCumulativeOssm.system_count,
+        active_system: lastCumulativeOssm.systems[lastCumulativeOssm.active_idx]?.name || null,
+        total_lot_ep: lastCumulativeOssm.total_lot_ep,
+        total_lot_flow_ld: lastCumulativeOssm.total_lot_flow_ld,
+        total_lot_laa_m2: lastCumulativeOssm.total_lot_laa_m2,
+        exceeds_2000ld_or_10ep: lastCumulativeOssm.exceeds_2000ld_or_10ep,
+        has_unapproved_system: lastCumulativeOssm.has_unapproved_system,
+        min_laa_separation_m: lastCumulativeOssm.min_laa_separation_m,
+        systems: lastCumulativeOssm.systems.map((s) => ({
+          name: s.name,
+          role: s.role,
+          served_buildings: s.served_buildings,
+          ep: s.design_persons,
+          flow_ld: s.total_flow_ld,
+          laa_m2: s.required_laa_m2,
+        })),
+      };
+    }
     const questionnaire = buildQuestionnairePayloadForAi(assessment, "ossm");
     const docSummary = getSharedProjectContextSummary("ossm");
     const rev = await runAiPreDraftReviewAndConfirm({
@@ -5950,7 +6142,12 @@ function computeRfsSwsTankSummary(pins, blockM2, devType) {
 function buildSeeInputFromForm() {
   const linkOssm = document.getElementById("seeLinkOssm")?.checked !== false;
   let linkedOssm = null;
-  if (linkOssm && lastModel) {
+  if (linkOssm && lastCumulativeOssm?.system_count >= 2) {
+    const sysLines = lastCumulativeOssm.systems.map(
+      (s) => `${s.name} [${s.role_label}${s.served_buildings ? `; serves ${s.served_buildings}` : ""}]: ${s.total_flow_ld} L/day (${s.design_persons} EP), ${s.treatment_system.replace(/_/g, " ")} → ${s.required_laa_m2} m² LAA (+ ${s.reserve_laa_m2} m² Reserve)`,
+    );
+    linkedOssm = `Multi-System Section 68 OSSM (${lastCumulativeOssm.system_count} independent systems; Cumulative Whole-of-Lot Load: ${lastCumulativeOssm.total_lot_ep} EP / ${lastCumulativeOssm.total_lot_flow_ld} L/day / ${lastCumulativeOssm.total_lot_laa_m2} m² Active LAA${lastCumulativeOssm.min_laa_separation_m != null ? `; ${lastCumulativeOssm.min_laa_separation_m} m inter-LAA separation` : ""}): ${sysLines.join(" | ")}`;
+  } else if (linkOssm && lastModel) {
     const tr = lastModel.trench_layout;
     const isComposting = assessment.treatment_system === "composting_toilet_greywater";
     const isAwts = assessment.treatment_system === "secondary_awts";
@@ -6100,6 +6297,26 @@ document.getElementById("btnAiDraftSee")?.addEventListener("click", async () => 
   btn.disabled = true;
   try {
     const mapContext = buildMapContextForAi(assessment, computeUnifiedSiteMetrics(assessment, spatial));
+    if (mapContext && lastCumulativeOssm?.system_count >= 2) {
+      mapContext.multi_system_ossm_summary = {
+        system_count: lastCumulativeOssm.system_count,
+        active_system: lastCumulativeOssm.systems[lastCumulativeOssm.active_idx]?.name || null,
+        total_lot_ep: lastCumulativeOssm.total_lot_ep,
+        total_lot_flow_ld: lastCumulativeOssm.total_lot_flow_ld,
+        total_lot_laa_m2: lastCumulativeOssm.total_lot_laa_m2,
+        exceeds_2000ld_or_10ep: lastCumulativeOssm.exceeds_2000ld_or_10ep,
+        has_unapproved_system: lastCumulativeOssm.has_unapproved_system,
+        min_laa_separation_m: lastCumulativeOssm.min_laa_separation_m,
+        systems: lastCumulativeOssm.systems.map((s) => ({
+          name: s.name,
+          role: s.role,
+          served_buildings: s.served_buildings,
+          ep: s.design_persons,
+          flow_ld: s.total_flow_ld,
+          laa_m2: s.required_laa_m2,
+        })),
+      };
+    }
     const questionnaire = buildQuestionnairePayloadForAi(assessment, "see");
     const docSummary = getSharedProjectContextSummary("see");
     const rev = await runAiPreDraftReviewAndConfirm({

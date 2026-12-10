@@ -200,10 +200,19 @@ def build_ossm_docx_report(
             width_in=6.5,
         )
 
-    _add_kv_table(
-        doc,
+    role_labels = {
+        "proposed_new": "Proposed New System (LG Act s.68 Part C Item 5 — Install & Operate)",
+        "existing_unapproved_audit": "Existing Unapproved System — Audit / Upgrade / Approval to Operate (LG Act s.68 Part C Item 5 / Item 6)",
+        "existing_approved_upgrade": "Existing Approved System — Alteration / Upgrade (LG Act s.68 Part C Item 5)",
+    }
+    kv_rows = [
+        ("Project Reference", inp.project_ref),
+    ]
+    if inp.ossm_system_name:
+        kv_rows.append(("OSSM System Scope", f"{inp.ossm_system_name}" + (f" — Serves: {inp.ossm_served_buildings}" if inp.ossm_served_buildings else "")))
+        kv_rows.append(("Statutory s.68 Pathway", role_labels.get(inp.ossm_system_role, inp.ossm_system_role)))
+    kv_rows.extend(
         [
-            ("Project Reference", inp.project_ref),
             ("Applicant / Owner", inp.applicant_name),
             ("Site Address", inp.site_address),
             ("Real Property Description", f"Lot {inp.lot_number} {inp.plan_label} (LGA: {inp.lga})"),
@@ -219,8 +228,52 @@ def build_ossm_docx_report(
             ("Limiting Design Factor", f"{model.limiting_factor} ({model.required_laa_m2:.1f} m² required LAA; Actual Loading Rate = {model.daily_loading_rate_actual_mmd:.1f} mm/d)"),
             ("Morand (1994) Soil Unit", f"{model.morand_unit_name} ({model.morand_code}) — {model.morand_group}, P-sorption {model.p_sorption_kg_ha_m:,.0f} kg/ha/m"),
             ("Overall Limitation Status", "No Limitations" if audit.overall_no_limitations else "Limitations Identified & Mitigated (see Section 5)"),
-        ],
+        ]
     )
+    _add_kv_table(doc, kv_rows)
+
+    if inp.ossm_system_role == "existing_unapproved_audit":
+        doc.add_paragraph()
+        _add_callout(
+            doc,
+            "Statutory Note — Existing Unapproved OSSM System (LG Act 1993 s.68 Part C Items 5 & 6)",
+            "Council cannot grant retrospective approval to install works already constructed without prior s.68 consent. "
+            "This technical audit assesses the existing tank, treatment train, and land application area against current "
+            "Lismore City Council OSSM Strategy (2013) standards to support either an s.68 Item 5 application to alter/upgrade "
+            "the system or an s.68 Item 6 Approval to Operate following licensed plumber verification & pump-out inspection.",
+            fill_hex="FEF3C7",
+            border_hex="B45309",
+        )
+
+    if len(inp.cumulative_site_systems) >= 2:
+        doc.add_paragraph()
+        tot_ep = sum(int(s.get("design_persons") or 0) for s in inp.cumulative_site_systems)
+        tot_flow = sum(float(s.get("total_flow_ld") or 0) for s in inp.cumulative_site_systems)
+        tot_laa = sum(float(s.get("required_laa_m2") or 0) for s in inp.cumulative_site_systems)
+        cum_rows = [
+            [
+                str(s.get("name") or f"System {i + 1}"),
+                str(s.get("served_buildings") or "—"),
+                str(s.get("role_label") or s.get("role") or "Proposed"),
+                f"{int(s.get('design_persons') or 0)} EP / {float(s.get('total_flow_ld') or 0):.0f} L/d",
+                f"{float(s.get('required_laa_m2') or 0):.1f} m²",
+            ]
+            for i, s in enumerate(inp.cumulative_site_systems)
+        ]
+        cum_rows.append(
+            [
+                f"CUMULATIVE LOT TOTAL ({len(inp.cumulative_site_systems)} Systems)",
+                "Whole-of-Lot Assessment",
+                "Commercial >2,000 L/d Check" if (tot_flow > 2000 or tot_ep > 10) else "Within Domestic Scale",
+                f"{tot_ep} EP / {tot_flow:.0f} L/d",
+                f"{tot_laa:.1f} m²",
+            ]
+        )
+        _add_grid_table(
+            doc,
+            ["OSSM System on Lot", "Buildings Served", "s.68 Pathway", "Design Load", "Required LAA"],
+            cum_rows,
+        )
 
     doc.add_paragraph()
     if audit.departures_from_strategy:
@@ -1330,6 +1383,311 @@ def build_ossm_docx_report(
                 ],
                 status_col=2,
             )
+
+    doc.save(str(out_docx))
+    return out_docx
+
+
+def build_multi_system_ossm_docx_report(
+    systems: list[dict],
+    spatial: SpatialPreCheckResult,
+    out_docx: Path,
+    gis_map_png: Path | None = None,
+    cad_plan_png: Path | None = None,
+    pin_detail_png: Path | None = None,
+    photo_items: list[tuple[Path, str]] | None = None,
+    custom_sheets: list[tuple[str, str, Path]] | None = None,
+    min_laa_separation_m: float | None = None,
+) -> Path:
+    """
+    Assemble a unified Council-ready Multi-System Section 68 OSSM .docx report
+    covering 2+ independent septic/treatment/LAA systems on a single rural allotment,
+    including a Cumulative Lot Wastewater Summary, Existing Unapproved s.68 Item 5/6
+    statutory pathway disclosure, and complete per-system OSmodel300614 sizing,
+    boreholes, compliance audit, and cross-section drawings.
+    """
+    if not systems:
+        raise ValueError("build_multi_system_ossm_docx_report requires at least one system.")
+
+    first_inp: SiteAssessmentInput = systems[0]["inp"]
+    out_docx.parent.mkdir(parents=True, exist_ok=True)
+    doc = Document()
+    photo_items = photo_items or []
+    valid_photos = [(p, cap) for (p, cap) in photo_items if p and p.exists()]
+
+    configure_document_styles(doc)
+    section = doc.sections[0]
+    section.top_margin = Inches(0.68)
+    section.bottom_margin = Inches(0.68)
+    section.left_margin = Inches(0.75)
+    section.right_margin = Inches(0.75)
+    configure_header_footer(
+        section,
+        header_left=f"{first_inp.consultant.company or first_inp.consultant.name} — Multi-System OSSM Report ({len(systems)} Systems)",
+        header_right=f"{first_inp.project_ref}",
+        footer_left=f"{first_inp.project_ref} — {first_inp.site_address} (Lot {first_inp.lot_number} {first_inp.plan_label})",
+    )
+
+    role_labels = {
+        "proposed_new": "Proposed New (s.68 Item 5)",
+        "existing_unapproved_audit": "Existing Unapproved Audit / Upgrade (s.68 Item 5/6)",
+        "existing_approved_upgrade": "Existing Approved Upgrade (s.68 Item 5)",
+    }
+
+    total_ep = sum(s["model"].design_persons for s in systems)
+    total_flow_ld = sum(s["model"].total_flow_ld for s in systems)
+    total_annual_m3 = sum(s["model"].annual_flow_m3 for s in systems)
+    total_laa_m2 = sum(s["model"].required_laa_m2 for s in systems)
+    total_reserve_m2 = sum(s["model"].reserve_laa_m2 for s in systems)
+    has_unapproved = any(s["inp"].ossm_system_role == "existing_unapproved_audit" for s in systems)
+    exceeds_comm = total_flow_ld > 2000.0 or total_ep > 10
+
+    # =========================================================================
+    # PAGE 1: MULTI-SYSTEM COVER & CUMULATIVE UP-FRONT INFORMATION SHEET
+    # =========================================================================
+    p_hdr = doc.add_paragraph()
+    p_hdr.paragraph_format.space_after = Pt(2)
+    r_co = p_hdr.add_run(f"{first_inp.consultant.company or first_inp.consultant.name}\n")
+    r_co.bold = True
+    r_co.font.size = Pt(13.5)
+    r_co.font.color.rgb = NAVY
+    contact_bits = [first_inp.consultant.qualification, first_inp.consultant.phone, first_inp.consultant.email, first_inp.consultant.postal_address]
+    r_sub = p_hdr.add_run("  |  ".join([b for b in contact_bits if b]))
+    r_sub.font.size = Pt(8.5)
+    r_sub.font.color.rgb = MUTED
+
+    p_title = doc.add_paragraph()
+    p_title.paragraph_format.space_before = Pt(8)
+    p_title.paragraph_format.space_after = Pt(4)
+    rt = p_title.add_run(f"MULTI-SYSTEM ON-SITE SEWAGE MANAGEMENT (OSSM) REPORT ({len(systems)} SYSTEMS)\n")
+    rt.bold = True
+    rt.font.size = Pt(17.5)
+    rt.font.color.rgb = NAVY
+    rs = p_title.add_run(
+        "Section 68 Local Government Act 1993 — Cumulative Whole-of-Lot & Per-System Technical Assessment"
+    )
+    rs.bold = True
+    rs.font.size = Pt(10.5)
+    rs.font.color.rgb = ACCENT_BLUE
+
+    _add_kv_table(
+        doc,
+        [
+            ("Project Reference", first_inp.project_ref),
+            ("Applicant / Owner", first_inp.applicant_name),
+            ("Site Address", first_inp.site_address),
+            ("Real Property Description", f"Lot {first_inp.lot_number} {first_inp.plan_label} (LGA: {first_inp.lga})"),
+            ("Allotment Area", f"{first_inp.block_size_m2:,.0f} m² ({first_inp.block_size_m2 / 10000:.2f} ha)"),
+            ("Independent OSSM Systems", f"{len(systems)} separate treatment & land application systems modelled independently"),
+            ("Cumulative Whole-of-Lot Load", f"{total_ep} EP  •  {total_flow_ld:.0f} L/day ({total_annual_m3:.1f} m³/yr)"),
+            ("Cumulative LAA + 100% Reserve", f"{total_laa_m2:.1f} m² Active LAA + {total_reserve_m2:.1f} m² Reserve LAA = {(total_laa_m2 + total_reserve_m2):.1f} m² total"),
+            ("Commercial Threshold (2,000 L/d / 10 EP)", "TRIGGERED — Cumulative commercial/multi-system review addressed below" if exceeds_comm else "Within <= 2,000 L/day & <= 10 EP domestic lot scale"),
+            ("Drinking Water Catchment (LEP Cl. 6.4)", "YES — Cumulative Rous Water NorBE & pathogen barrier verification included" if spatial.drinking_water_catchment else "No (outside mapped Drinking Water Catchment)"),
+            ("Inter-LAA Separation Distance", f"{min_laa_separation_m:.1f} m between mapped LAA fields (no hydraulic mounding overlap)" if min_laa_separation_m is not None else "Verify >= 10 m separation / independent drainage lines on site plan"),
+        ],
+    )
+
+    doc.add_paragraph()
+    _add_heading(doc, "Cumulative Whole-of-Lot OSSM Schedule", level=2)
+    sched_rows = []
+    for idx, s in enumerate(systems, 1):
+        si: SiteAssessmentInput = s["inp"]
+        sm: WastewaterModelResult = s["model"]
+        sa: ComplianceAuditResult = s["audit"]
+        sys_name = si.ossm_system_name or f"System {idx}"
+        trt_label = si.treatment_system.value.replace("_", " ").title()
+        laa_label = si.land_application_type.value.replace("_", " ").title()
+        status_str = "PASS" if len(sa.departures_from_strategy) == 0 else f"VARIATION ({len(sa.departures_from_strategy)})"
+        sched_rows.append([
+            sys_name,
+            si.ossm_served_buildings or si.development_description[:42],
+            role_labels.get(si.ossm_system_role, si.ossm_system_role),
+            f"{sm.design_persons} EP / {sm.total_flow_ld:.0f} L/d",
+            f"{trt_label} → {sm.required_laa_m2:.1f} m² ({laa_label})",
+            status_str,
+        ])
+    sched_rows.append([
+        f"CUMULATIVE LOT TOTAL ({len(systems)} Systems)",
+        "Whole Allotment",
+        "Commercial Check" if exceeds_comm else "Domestic Scale",
+        f"{total_ep} EP / {total_flow_ld:.0f} L/d",
+        f"{total_laa_m2:.1f} m² Active + {total_reserve_m2:.1f} m² Reserve",
+        "TRIGGERED" if exceeds_comm else "PASS",
+    ])
+    _add_grid_table(
+        doc,
+        ["System", "Buildings Served", "s.68 Pathway", "Design Load", "Treatment & Required LAA", "Status"],
+        sched_rows,
+        status_col=5,
+    )
+
+    if has_unapproved:
+        doc.add_paragraph()
+        _add_callout(
+            doc,
+            "Statutory Note — Existing Unapproved OSSM System (LG Act 1993 s.68 Part C Items 5 & 6)",
+            "Where an existing unapproved septic tank/LAA is present on the allotment, Council cannot grant retrospective approval to install (Item 5) "
+            "works already constructed without prior consent. This report independently audits the existing unapproved system against Lismore CC OSSM "
+            "Strategy (2013) standards to support an s.68 Item 5 alteration/upgrade (where required) and/or s.68 Item 6 Approval to Operate following "
+            "licensed plumber inspection and tank pump-out verification, while separately sizing the proposed new system under s.68 Item 5.",
+            fill_hex="FEF3C7",
+            border_hex="B45309",
+        )
+
+    doc.add_page_break()
+
+    # =========================================================================
+    # SECTION 1: SHARED SITE LOCATION & INFRASTRUCTURE PLANS
+    # =========================================================================
+    _add_heading(doc, "1. Shared Site Context, GIS Constraints & Whole-of-Lot Plans", level=1)
+    zoning_txt = ", ".join(spatial.land_zoning) if spatial.land_zoning else "Rural Zone (verify LEP 2012)"
+    doc.add_paragraph(
+        f"Subject property Lot {first_inp.lot_number} {first_inp.plan_label} ({first_inp.site_address}, {first_inp.block_size_m2 / 10000:.2f} ha, "
+        f"Zoning: {zoning_txt}) accommodates {len(systems)} independent on-site sewage management systems serving physically distinct building clusters. "
+        f"Separating wastewater management into dedicated localised systems avoids long pumped rising mains across rural terrain, minimises excavation "
+        f"and vegetation disturbance, and distributes hydraulic and nutrient loads across independent soil absorption zones."
+    )
+    fig_idx = 1
+    if gis_map_png and gis_map_png.exists():
+        _add_figure(doc, gis_map_png, f"Figure {fig_idx}: Whole-of-Lot GIS Locality & Statutory Constraints Map — Lot {first_inp.lot_number} {first_inp.plan_label}", width_in=6.5)
+        fig_idx += 1
+    if pin_detail_png and pin_detail_png.exists():
+        _add_figure(doc, pin_detail_png, f"Figure {fig_idx}: Scaled Site Infrastructure Plan Showing All Mapped Buildings, Tanks & LAA Locations", width_in=6.5)
+        fig_idx += 1
+    if cad_plan_png and cad_plan_png.exists():
+        _add_figure(doc, cad_plan_png, f"Figure {fig_idx}: Primary OSSM Scaled CAD Layout Schematic", width_in=6.5)
+        fig_idx += 1
+    for code, title, sheet_path in (custom_sheets or []):
+        if sheet_path and sheet_path.exists():
+            _add_figure(doc, sheet_path, f"Figure {fig_idx}: {code} — {title}", width_in=6.5)
+            fig_idx += 1
+
+    # =========================================================================
+    # PER-SYSTEM COMPLETE ENGINEERING SECTIONS (Section 2, 3, ...)
+    # =========================================================================
+    for idx, s in enumerate(systems, 1):
+        si: SiteAssessmentInput = s["inp"]
+        sm: WastewaterModelResult = s["model"]
+        sa: ComplianceAuditResult = s["audit"]
+        sd: dict[str, Path] = s.get("diagrams") or {}
+        sec_num = idx + 1
+        sys_name = si.ossm_system_name or f"System {idx}"
+        doc.add_page_break()
+        _add_heading(doc, f"{sec_num}. {sys_name} — OSmodel300614 Sizing, Soil & Compliance Assessment", level=1)
+        doc.add_paragraph(
+            f"Regulatory Pathway: {role_labels.get(si.ossm_system_role, si.ossm_system_role)}  |  "
+            f"Buildings Served: {si.ossm_served_buildings or si.development_description}  |  "
+            f"Design Load: {sm.design_persons} EP ({sm.total_flow_ld:.0f} L/day; {sm.annual_flow_m3:.1f} m³/yr)."
+        )
+
+        if si.custom_narratives and si.custom_narratives.executive_summary:
+            doc.add_paragraph(si.custom_narratives.executive_summary)
+        if si.custom_narratives and si.custom_narratives.system_justification:
+            doc.add_paragraph(si.custom_narratives.system_justification)
+
+        tt_p = sd.get("treatment_train")
+        if tt_p and tt_p.exists():
+            _add_figure(doc, tt_p, f"Figure {fig_idx}: {sys_name} — Treatment & Land Application Train Schematic", width_in=6.4)
+            fig_idx += 1
+
+        _add_heading(doc, f"{sec_num}.1 Deterministic OSmodel300614 Verification Summary", level=2)
+        tr_s = sm.trench_layout
+        _add_grid_table(
+            doc,
+            ["Design Parameter", "Calculated Value", "Regulatory Basis"],
+            [
+                ["Design Occupancy & Flow", f"{sm.design_persons} EP  •  {sm.total_flow_ld:.0f} L/day ({sm.flow_rate_lpd:.0f} L/p/d)", "LCC OSSM Strategy 2013 s5.3"],
+                ["Primary Septic / AWTS Tank", f"{sm.septic_tank_min_l:,} L min ({sm.septic_retention_days:.1f} d retention)", "AS/NZS 1546.1 / 1546.3"],
+                ["Grease Arrestor / Surge Tank", f"Grease: {sm.grease_arrestor_min_l:,} L  •  Surge: {sm.surge_tank_min_l:,} L", "AS/NZS 3500.2 / Commercial Peak"],
+                ["Secondary Reed Bed (if applicable)", f"{sm.recommended_reed_bed_count} × {sm.recommended_reed_bed_model} ({sm.recommended_reed_bed_provided_m2:.1f} m²; HRT {sm.reed_bed_hrt_days:.1f} d)" if sm.reed_bed_required_m2 > 0 else "N/A (AWTS / Primary)", "NSW Health Reed Bed Guidelines"],
+                ["Morand (1994) Soil & Texture", f"{sm.morand_unit_name} ({sm.morand_code}) — {sm.soil_texture_name} (P-sorption {sm.p_sorption_kg_ha_m:,.0f} kg/ha/m)", "LCC OSmodel300614 Table 4"],
+                ["Required LAA & Limiting Factor", f"{sm.required_laa_m2:.1f} m² ({sm.limiting_factor}) + {sm.reserve_laa_m2:.1f} m² Reserve LAA", "LCC OSmodel300614 Water/N/P Balance"],
+                ["Disposal Field Layout", f"{tr_s.number_of_trenches} × ({tr_s.trench_length_m:.1f} m × {tr_s.trench_width_m:.1f} m; {tr_s.trench_separation_m:.1f} m sep.) — Actual DLR {sm.daily_loading_rate_actual_mmd:.1f} mm/d", "AS/NZS 1547:2012 & LCC Appendix B"],
+            ],
+        )
+
+        if si.is_existing_system_upgrade or si.ossm_system_role != "proposed_new":
+            _add_heading(doc, f"{sec_num}.2 Existing System Audit & Upgrade Assessment", level=2)
+            _add_kv_table(
+                doc,
+                [
+                    ("Existing s.68 Approval Ref", si.existing_s68_approval_ref or "None / Unapproved — subject to audit & upgrade/ATO"),
+                    ("Existing Septic Tank Capacity", f"{si.existing_tank_capacity_l:,} L vs {sm.septic_tank_min_l:,} L minimum required" if si.existing_tank_capacity_l else f"Verify on-site pump-out vs {sm.septic_tank_min_l:,} L minimum"),
+                    ("Existing LAA Area", f"{si.existing_laa_area_m2:.1f} m² vs {sm.required_laa_m2:.1f} m² required" if si.existing_laa_area_m2 else f"Verify existing disposal area vs {sm.required_laa_m2:.1f} m² required"),
+                    ("Existing Condition / Notes", si.existing_system_condition or si.site_eval.existing_system_notes or "Requires licensed plumber structural, baffle & trench hydraulic inspection."),
+                ],
+            )
+
+        sz_p = sd.get("sizing_chart")
+        if sz_p and sz_p.exists():
+            _add_figure(doc, sz_p, f"Figure {fig_idx}: {sys_name} — OSmodel300614 Sizing Drivers & Alstonville Water Balance", width_in=6.3)
+            fig_idx += 1
+
+        if si.boreholes:
+            _add_heading(doc, f"{sec_num}.3 Soil Borehole Logs ({len(si.boreholes)} Boreholes)", level=2)
+            bh_rows = []
+            for bh in si.boreholes:
+                for h in bh.horizons:
+                    bh_rows.append([
+                        bh.borehole_id,
+                        f"{h.horizon} ({h.depth_top_mm}–{h.depth_bottom_mm} mm)",
+                        f"{h.classification} ({h.texture_moist}, {h.structure_moist})",
+                        f"pH {h.ph:.1f} · EC Class {h.dispersive_class}",
+                        "Disposal Horizon" if h.is_disposal_level else "Topsoil / Overburden",
+                    ])
+            if bh_rows:
+                _add_grid_table(doc, ["Borehole", "Horizon & Depth", "Texture & Structure", "pH & Dispersion", "Role"], bh_rows)
+            bh_p = sd.get("borehole_profile")
+            if bh_p and bh_p.exists():
+                _add_figure(doc, bh_p, f"Figure {fig_idx}: {sys_name} — Soil Borehole Stratigraphic Profile", width_in=6.3)
+                fig_idx += 1
+
+        _add_heading(doc, f"{sec_num}.4 Compliance Audit Matrix ({sys_name})", level=2)
+        audit_rows = [
+            [c.code, c.parameter, str(c.measured_value), str(c.requirement), c.status]
+            for c in sa.checks
+        ]
+        if audit_rows:
+            _add_grid_table(doc, ["Rule", "Parameter", "Actual", "Standard", "Status"], audit_rows, status_col=4)
+
+        for key, label in [
+            ("grease_xsec", "Commercial Grease Arrestor Cross-Section"),
+            ("composting_xsec", "Composting Toilet System Detail"),
+            ("septic_xsec", "Primary Septic Tank Cross-Section"),
+            ("awts_xsec", "AWTS Cross-Section Detail"),
+            ("reed_bed_xsec", "Subsurface Reed Bed Cross-Section"),
+            ("laa_xsec", "Land Application Area Cross-Section"),
+        ]:
+            dp = sd.get(key)
+            if dp and dp.exists():
+                _add_figure(doc, dp, f"Figure {fig_idx}: {sys_name} — {label}", width_in=6.2)
+                fig_idx += 1
+
+        if si.custom_narratives and si.custom_narratives.departure_mitigations:
+            _add_callout(doc, f"{sys_name} — Merit Justification & Mitigations", si.custom_narratives.departure_mitigations, fill_hex="FEF3C7", border_hex="B45309")
+
+    # =========================================================================
+    # FINAL SECTION: SHARED PHOTOS, O&M & OWNER ACKNOWLEDGEMENT
+    # =========================================================================
+    doc.add_page_break()
+    final_sec = len(systems) + 2
+    _add_heading(doc, f"{final_sec}. Site Inspection Photographs, Installation & Owner's Acknowledgement", level=1)
+    if valid_photos:
+        for p_path, cap in valid_photos:
+            _add_figure(doc, p_path, f"Photo: {cap}", width_in=5.4)
+    else:
+        doc.add_paragraph("Attach geotagged site inspection photographs verifying both existing and proposed tank/LAA locations prior to Council lodgement.")
+
+    _add_callout(
+        doc,
+        "Owner's Acknowledgement & Section 68 Lodgement Declaration",
+        f"I/We ({first_inp.applicant_name}) acknowledge the multi-system OSSM design, ongoing maintenance obligations (3–5 yearly septic desludging, "
+        f"annual effluent filter cleaning, quarterly AWTS servicing where installed, and protection of all primary and reserve LAAs from vehicle traffic "
+        f"and construction) for all {len(systems)} systems on Lot {first_inp.lot_number} {first_inp.plan_label}.\n\n"
+        f"Owner Signature: _______________________________     Date: ____ / ____ / 20____",
+        fill_hex="EFF6FF",
+        border_hex="1D4ED8",
+    )
 
     doc.save(str(out_docx))
     return out_docx

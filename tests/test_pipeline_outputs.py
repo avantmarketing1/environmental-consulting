@@ -9,7 +9,7 @@ from PIL import Image
 from enviro_comply.cad.dxf_builder import build_ossm_dxf_bytes
 from enviro_comply.engine.compliance_rules import audit_lismore_compliance
 from enviro_comply.engine.lismore_model import run_lismore_wastewater_model
-from enviro_comply.report.docx_builder import build_ossm_docx_report
+from enviro_comply.report.docx_builder import build_multi_system_ossm_docx_report, build_ossm_docx_report
 from enviro_comply.schemas.ossm import SiteAssessmentInput, SpatialPreCheckResult
 
 
@@ -179,3 +179,59 @@ def test_multi_use_agritourism_food_processing_with_grease_trap_and_custom_narra
     assert "laminated eco-cabin guest cards" in full_text
     # 9 embedded figures: Treatment Train + GIS Map + Borehole Profile + Sizing Chart + CAD Plan + Grease Arrestor XSec + Septic XSec + Reed Bed XSec + ETA XSec
     assert len(d.inline_shapes) >= 9, f"Expected >= 9 embedded drawings incl. Grease Arrestor, Borehole & Sizing charts, found {len(d.inline_shapes)}"
+
+
+def test_multi_system_ossm_combined_docx_report(tmp_path: Path):
+    base_raw = json.loads(Path("examples/stony_chute_lot5_dp625836.json").read_text(encoding="utf-8"))
+
+    # System 1: Existing unapproved 3-BR dwelling septic system audit/upgrade
+    raw1 = json.loads(json.dumps(base_raw))
+    raw1["ossm_system_name"] = "System 1 — Existing Unapproved Dwelling System"
+    raw1["ossm_system_role"] = "existing_unapproved_audit"
+    raw1["ossm_served_buildings"] = "Existing 3-BR Primary Dwelling"
+    raw1["is_existing_system_upgrade"] = True
+    raw1["existing_s68_approval_ref"] = "Unapproved — Retrospective Audit"
+    raw1["existing_tank_capacity_l"] = 3000
+    raw1["existing_laa_area_m2"] = 25.0
+    raw1["bedrooms"] = 3
+    inp1 = SiteAssessmentInput.model_validate(raw1)
+
+    # System 2: Proposed secondary reed bed + ETA for 2x eco-cabins
+    raw2 = json.loads(json.dumps(base_raw))
+    raw2["ossm_system_name"] = "System 2 — Proposed Eco-Cabins System"
+    raw2["ossm_system_role"] = "proposed_new"
+    raw2["ossm_served_buildings"] = "2x Proposed Farm-Stay Cabins"
+    raw2["bedrooms"] = 2
+    inp2 = SiteAssessmentInput.model_validate(raw2)
+
+    spatial = _offline_spatial(inp1)
+    m1 = run_lismore_wastewater_model(inp1)
+    a1 = audit_lismore_compliance(inp=inp1, spatial=spatial, model=m1)
+    m2 = run_lismore_wastewater_model(inp2)
+    a2 = audit_lismore_compliance(inp=inp2, spatial=spatial, model=m2)
+
+    out_docx = tmp_path / "multi_system_ossm.docx"
+    build_multi_system_ossm_docx_report(
+        systems=[
+            {"inp": inp1, "model": m1, "audit": a1, "diagrams": _sample_diagrams(tmp_path / "s1" if False else tmp_path, include_grease=False)},
+            {"inp": inp2, "model": m2, "audit": a2, "diagrams": _sample_diagrams(tmp_path, include_grease=False)},
+        ],
+        spatial=spatial,
+        out_docx=out_docx,
+        gis_map_png=_write_dummy_png(tmp_path / "ms_gis.png", rgb=(30, 64, 175)),
+        pin_detail_png=_write_dummy_png(tmp_path / "ms_pin.png", rgb=(15, 23, 42)),
+        min_laa_separation_m=58.5,
+    )
+
+    assert out_docx.exists() and out_docx.stat().st_size > 25_000
+    d = docx.Document(str(out_docx))
+    full_text = "\n".join(p.text for p in d.paragraphs) + "\n" + "\n".join(
+        cell.text for tbl in d.tables for row in tbl.rows for cell in row.cells
+    )
+    assert "MULTI-SYSTEM ON-SITE SEWAGE MANAGEMENT (OSSM) REPORT (2 SYSTEMS)" in full_text
+    assert "System 1 — Existing Unapproved Dwelling System" in full_text
+    assert "System 2 — Proposed Eco-Cabins System" in full_text
+    assert "CUMULATIVE LOT TOTAL (2 Systems)" in full_text
+    assert "LG Act 1993 s.68 Part C Items 5 & 6" in full_text
+    assert "58.5 m" in full_text
+    assert len(d.inline_shapes) >= 12, f"Expected >= 12 embedded figures across both systems + shared maps, found {len(d.inline_shapes)}"

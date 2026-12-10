@@ -103,7 +103,7 @@ from enviro_comply.engine.vmp_rules import audit_lismore_vmp
 from enviro_comply.engine.kpom_rules import audit_lismore_kpom
 
 from enviro_comply.cad.dxf_builder import build_ossm_dxf_bytes
-from enviro_comply.report.docx_builder import build_ossm_docx_report
+from enviro_comply.report.docx_builder import build_multi_system_ossm_docx_report, build_ossm_docx_report
 from enviro_comply.report.see_docx_builder import build_see_docx_report
 from enviro_comply.report.secp_docx_builder import build_secp_docx_report
 from enviro_comply.report.vmp_docx_builder import build_vmp_docx_report
@@ -222,6 +222,51 @@ def generate_council_package(assessment_json_str, spatial_json_str, cad_png_byte
         "docx_bytes": docx_path.read_bytes(),
         "dxf_bytes": dxf_bytes,
         "embedded_count": int(bool(cad_png_path)) + int(bool(gis_png_path)) + len(diag_paths) + len(photo_items) + len(custom_sheets),
+    }
+
+def generate_multi_ossm_package(systems_js, spatial_json_str, gis_png_bytes=None, cad_png_bytes=None, pin_detail_png_bytes=None, photos_js=None, custom_sheets_js=None, min_laa_sep_m=None):
+    sys_raw_list = systems_js.to_py() if hasattr(systems_js, "to_py") else list(systems_js)
+    built_systems = []
+    first_lot_id = "1//DP000000"
+    total_images = 0
+    for idx, entry in enumerate(sys_raw_list):
+        inp = SiteAssessmentInput.model_validate_json(entry["assessment_json"])
+        if idx == 0:
+            first_lot_id = f"{inp.lot_number}//{inp.plan_label}"
+        spatial_tmp, _ = _parse_spatial(spatial_json_str, first_lot_id)
+        model = run_lismore_wastewater_model(inp)
+        audit = audit_lismore_compliance(inp, spatial_tmp, model)
+        diag_paths = {}
+        raw_diags = entry.get("diagrams") or {}
+        for k, raw_b in raw_diags.items():
+            p = _write_png(raw_b, f"msys{idx}_diag_{k}")
+            if p:
+                diag_paths[k] = p
+                total_images += 1
+        built_systems.append({"inp": inp, "model": model, "audit": audit, "diagrams": diag_paths})
+
+    spatial, _ = _parse_spatial(spatial_json_str, first_lot_id)
+    gis_png_path = _write_png(gis_png_bytes, "msys_gis_site_map")
+    cad_png_path = _write_png(cad_png_bytes, "msys_cad_preview")
+    pin_detail_path = _write_png(pin_detail_png_bytes, "msys_pin_detail")
+    photo_items = _write_photos(photos_js, "msys_ossm")
+    custom_sheets = _write_custom_sheets(custom_sheets_js, "msys_ossm")
+    docx_path = Path("/tmp/multi_system_ossm_report.docx")
+    build_multi_system_ossm_docx_report(
+        systems=built_systems,
+        spatial=spatial,
+        out_docx=docx_path,
+        gis_map_png=gis_png_path,
+        cad_plan_png=cad_png_path,
+        pin_detail_png=pin_detail_path,
+        photo_items=photo_items,
+        custom_sheets=custom_sheets,
+        min_laa_separation_m=float(min_laa_sep_m) if min_laa_sep_m is not None else None,
+    )
+    return {
+        "docx_bytes": docx_path.read_bytes(),
+        "system_count": len(built_systems),
+        "embedded_count": total_images + int(bool(gis_png_path)) + int(bool(cad_png_path)) + int(bool(pin_detail_path)) + len(photo_items) + len(custom_sheets),
     }
 
 def generate_see_package(see_json_str, spatial_json_str, gis_png_bytes=None, pin_map_png_bytes=None, field_pins_json_str="", photos_js=None, custom_sheets_js=None):
@@ -363,6 +408,40 @@ self.onmessage = async (event) => {
       postMessage(
         { id, ok: true, result: { model: JSON.parse(modelJson), audit: JSON.parse(auditJson), docxBuffer: docxBytes.buffer, dxfBuffer: dxfBytes.buffer, embeddedCount } },
         [docxBytes.buffer, dxfBytes.buffer],
+      );
+      return;
+    }
+
+    if (action === "generate_multi_ossm") {
+      postMessage({ type: "status", message: `Compiling Combined ${payload.systems?.length || 2}-System OSSM Report (.docx)...` });
+      const fn = py.globals.get("generate_multi_ossm_package");
+      const packedSystems = (payload.systems || []).map((s) => {
+        const dMap = {};
+        for (const [k, buf] of Object.entries(s.diagrams || {})) {
+          if (buf) dMap[k] = new Uint8Array(buf);
+        }
+        return {
+          assessment_json: JSON.stringify(s.assessment),
+          diagrams: dMap,
+        };
+      });
+      const resProxy = fn(
+        packedSystems,
+        payload.spatial ? JSON.stringify(payload.spatial) : "",
+        payload.gisPngBytes ? new Uint8Array(payload.gisPngBytes) : null,
+        payload.cadPngBytes ? new Uint8Array(payload.cadPngBytes) : null,
+        payload.pinDetailPngBytes ? new Uint8Array(payload.pinDetailPngBytes) : null,
+        packPhotos(payload.photos),
+        packCustomSheets(payload.customPlanSheets),
+        payload.minLaaSeparationM ?? null,
+      );
+      const docxBytes = resProxy.get("docx_bytes").toJs();
+      const systemCount = resProxy.get("system_count");
+      const embeddedCount = resProxy.get("embedded_count");
+      resProxy.destroy();
+      postMessage(
+        { id, ok: true, result: { docxBuffer: docxBytes.buffer, systemCount, embeddedCount } },
+        [docxBytes.buffer],
       );
       return;
     }

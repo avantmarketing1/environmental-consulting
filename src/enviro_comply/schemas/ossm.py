@@ -258,6 +258,11 @@ class SiteAssessmentInput(BaseModel):
     existing_tank_capacity_l: Optional[int] = Field(default=None, ge=0)
     existing_laa_area_m2: Optional[float] = Field(default=None, ge=0.0)
     existing_system_condition: Optional[str] = None
+    # Multi-system lot metadata (optional — 100% backward compatible for single-system lots)
+    ossm_system_name: Optional[str] = None
+    ossm_system_role: Literal["proposed_new", "existing_unapproved_audit", "existing_approved_upgrade"] = "proposed_new"
+    ossm_served_buildings: Optional[str] = None
+    cumulative_site_systems: list[dict[str, Any]] = Field(default_factory=list)
     composting_toilet_model: Optional[str] = None
     composting_accreditation_ref: Optional[str] = None
     composting_humus_burial_setback_m: Optional[float] = Field(default=None, ge=0.0)

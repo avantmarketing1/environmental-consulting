@@ -1,7 +1,7 @@
 /**
  * Programmatic OSSM Engineering Cross-Sections, Treatment Train, Borehole Profile & Sizing Charts.
  */
-import { escHtml as esc } from "./dom-utils.js?v=59645714";
+import { escHtml as esc } from "./dom-utils.js?v=ad0ae816";
 
 /** Helper to resolve tank construction metadata */
 function resolveTankSpec(inp, model) {

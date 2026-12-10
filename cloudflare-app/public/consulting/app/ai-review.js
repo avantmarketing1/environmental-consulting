@@ -4,7 +4,7 @@
  * Auto-proceeds when ready; pauses with quick-answer chips + custom reply boxes when gaps or non-compliances are detected.
  */
 
-import { escHtml as escR } from "./dom-utils.js?v=59645714";
+import { escHtml as escR } from "./dom-utils.js?v=ad0ae816";
 
 export function ensureAiClarificationsState(assessment) {
   if (!assessment) return {};

@@ -3,14 +3,14 @@
  * Offline IndexedDB Site Photos & Cloudflare R2 Photo Sync).
  */
 
-import { escHtml, showToast } from "./dom-utils.js?v=59645714";
+import { escHtml, showToast } from "./dom-utils.js?v=ad0ae816";
 import {
   deleteOfflinePhoto,
   getDraftKey,
   listOfflinePhotos,
   markOfflinePhotoSynced,
   saveOfflinePhoto,
-} from "./offline-store.js?v=59645714";
+} from "./offline-store.js?v=ad0ae816";
 
 const PHOTO_REPORT_SCOPES = ["see", "ossm", "secp", "vmp", "kpom"];
 
