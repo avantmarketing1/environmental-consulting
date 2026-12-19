@@ -839,7 +839,7 @@ export function initSpecialistReports(contextBridge) {
     const a = ctx.getAssessment();
     const btn = document.getElementById(btnId);
     const st = document.getElementById(statusElId);
-    const model = document.getElementById("aiModelInput")?.value?.trim() || "gemini-4-hydrogen";
+    const model = document.getElementById("aiModelInput")?.value?.trim() || window.__ftfDefaultAiModel || "gemini-helium";
     btn.disabled = true;
     try {
       const payloadInput = kind === "secp" ? buildSecpPayload(a) : kind === "vmp" ? buildVmpPayload(a) : buildKpomPayload(a);
@@ -926,7 +926,7 @@ export function initSpecialistReports(contextBridge) {
     const notes = document.getElementById("rfiRawNotes")?.value?.trim() || "";
     const fd = new FormData();
     if (notes) fd.append("notes", notes);
-    fd.append("model", document.getElementById("aiModelInput")?.value?.trim() || "gemini-4-hydrogen");
+    fd.append("model", document.getElementById("aiModelInput")?.value?.trim() || window.__ftfDefaultAiModel || "gemini-helium");
     fd.append("project_context", JSON.stringify({ project_ref: a.project_ref, site: a.site_address, lot: a.lot_number, plan: a.plan_label, spatial: ctx.getSpatial()?.pre_site_flags || [] }));
     for (const f of fileInput?.files || []) fd.append("files", f);
 

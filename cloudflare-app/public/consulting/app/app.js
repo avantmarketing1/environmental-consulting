@@ -5613,7 +5613,7 @@ document.querySelectorAll("[data-add-src]").forEach((btn) => {
 });
 
 // ============================================================================
-// GOOGLE GEMINI AI INTAKE & CUSTOM REPORT WRITER (gemini-4-hydrogen)
+// GOOGLE GEMINI AI INTAKE & CUSTOM REPORT WRITER (default: gemini-helium)
 // ============================================================================
 function getAiHeaders() {
   const headers = {};
@@ -5654,14 +5654,136 @@ function renderRagCitations(containerId, citations, ragUsed, fallbackReason) {
   el.classList.add("visible");
 }
 
-async function checkAiStatus() {
-  const badge = document.getElementById("aiStatusBadge");
-  if (!badge) return;
+function renderStudioModelPresets(presets, activeModel) {
+  const host = document.getElementById("settingsModelPresets");
+  if (!host) return;
+  const list = Array.isArray(presets) && presets.length > 0
+    ? presets
+    : [
+        { id: "gemini-helium", label: "Gemini Helium", note: "Recommended default", recommended: true },
+        { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", note: "Previous default" },
+        { id: "gemini-4-carbon", label: "Gemini 4 Carbon", note: "Deep reasoning" },
+        { id: "gemini-4-neon", label: "Gemini 4 Neon", note: "Balanced" },
+        { id: "gemini-4-argon", label: "Gemini 4 Argon", note: "Lightweight" },
+      ];
+  host.innerHTML = list.map((m) => {
+    const isAct = m.id === activeModel;
+    return `<button type="button" class="btn ${isAct ? "btn-primary" : "btn-outline"} btn-sm" data-model-preset="${escHtml(m.id)}" title="${escHtml(m.note || "")}">${escHtml(m.label)} <code style="font-size:0.74rem; opacity:0.85;">${escHtml(m.id)}</code>${m.recommended ? " ★" : ""}</button>`;
+  }).join("");
+  host.querySelectorAll("[data-model-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-model-preset") || "";
+      const inp = document.getElementById("settingsGeminiModel");
+      if (inp && id) {
+        inp.value = id;
+        renderStudioModelPresets(list, id);
+      }
+    });
+  });
+}
+
+let _studioModelPresets = [];
+let _studioEnvDefaultModel = "gemini-helium";
+
+async function loadStudioSettings() {
+  const badge = document.getElementById("settingsApiBadge");
+  const inp = document.getElementById("settingsGeminiModel");
+  const navPill = document.getElementById("navModelBadge");
+  const apiKeyEl = document.getElementById("settingsApiKeyState");
+  const ragEl = document.getElementById("settingsRagState");
+  const updatedEl = document.getElementById("settingsUpdatedAt");
+  const resetBtn = document.getElementById("btnResetStudioSettings");
   try {
-    const r = await fetch("/consulting/api/ai/status");
+    const r = await fetch("/consulting/api/settings", { cache: "no-store" });
     if (!r.ok) return;
     const data = await r.json();
-    if (data.model) document.getElementById("aiModelInput").value = data.model;
+    const activeModel = data.settings?.gemini_model || data.default_model || "gemini-helium";
+    _studioEnvDefaultModel = data.default_model || "gemini-helium";
+    _studioModelPresets = Array.isArray(data.models) ? data.models : [];
+    window.__ftfDefaultAiModel = activeModel;
+    if (inp) inp.value = activeModel;
+    const aiInput = document.getElementById("aiModelInput");
+    if (aiInput) aiInput.value = activeModel;
+    if (navPill) navPill.textContent = activeModel.replace(/^gemini-/i, "").slice(0, 10) || "AI";
+    if (resetBtn) resetBtn.textContent = `Reset to Default (${_studioEnvDefaultModel})`;
+    renderStudioModelPresets(_studioModelPresets, activeModel);
+    if (badge) {
+      badge.textContent = data.api_key_configured ? `Active: ${activeModel}` : `${activeModel} · No API Key`;
+      badge.className = data.api_key_configured ? "badge badge-pass" : "badge badge-warn";
+    }
+    if (apiKeyEl) {
+      apiKeyEl.textContent = data.api_key_configured
+        ? "Configured via Cloudflare Worker secret (GEMINI_API_KEY)."
+        : "Not set on server — add GEMINI_API_KEY secret or use the session key box.";
+    }
+    if (ragEl) {
+      ragEl.textContent = data.rag_enabled
+        ? `Enabled · ${data.rag_docs_count || 20} indexed Lismore & NSW statutory PDFs.`
+        : "Unavailable until GEMINI_API_KEY and File Search store are configured.";
+    }
+    if (updatedEl) {
+      updatedEl.textContent = data.settings?.updated_at
+        ? `Last saved in D1: ${data.settings.updated_at}`
+        : `Using environment default (${_studioEnvDefaultModel}).`;
+    }
+  } catch (_) {
+    if (badge) {
+      badge.textContent = "Settings offline";
+      badge.className = "badge badge-warn";
+    }
+  }
+}
+
+async function saveStudioSettings(modelOverride) {
+  const inp = document.getElementById("settingsGeminiModel");
+  const st = document.getElementById("settingsSaveStatus");
+  const btn = document.getElementById("btnSaveStudioSettings");
+  const model = (modelOverride !== undefined ? modelOverride : (inp?.value || "")).trim();
+  if (!model) {
+    if (st) st.textContent = "Enter a valid Gemini model ID first.";
+    return;
+  }
+  if (btn) btn.disabled = true;
+  if (st) st.textContent = `Saving ${model} to D1...`;
+  try {
+    const r = await fetch("/consulting/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ gemini_model: model }),
+    });
+    const data = await r.json();
+    if (!r.ok || !data.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    const savedModel = data.settings?.gemini_model || model;
+    window.__ftfDefaultAiModel = savedModel;
+    if (inp) inp.value = savedModel;
+    const aiInput = document.getElementById("aiModelInput");
+    if (aiInput) aiInput.value = savedModel;
+    renderStudioModelPresets(_studioModelPresets, savedModel);
+    if (st) st.textContent = `✓ ${data.message || `Default AI model saved as ${savedModel}.`}`;
+    showToast(`Default AI model updated to ${savedModel}`, "success");
+    await Promise.all([checkAiStatus(), loadStudioSettings()]);
+  } catch (err) {
+    if (st) st.textContent = `Failed to save settings: ${err.message}`;
+    showToast(`Could not save AI model: ${err.message}`, "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function checkAiStatus() {
+  const badge = document.getElementById("aiStatusBadge");
+  try {
+    const r = await fetch("/consulting/api/ai/status", { cache: "no-store" });
+    if (!r.ok) return;
+    const data = await r.json();
+    if (data.model) {
+      window.__ftfDefaultAiModel = data.model;
+      const aiInput = document.getElementById("aiModelInput");
+      if (aiInput) aiInput.value = data.model;
+      const navPill = document.getElementById("navModelBadge");
+      if (navPill) navPill.textContent = String(data.model).replace(/^gemini-/i, "").slice(0, 10) || "AI";
+    }
+    if (!badge) return;
     if (data.configured) {
       if (data.rag_enabled) {
         const cnt = data.rag_docs_count || 20;
@@ -5675,8 +5797,10 @@ async function checkAiStatus() {
       badge.className = "badge badge-warn";
     }
   } catch (_) {
-    badge.textContent = "Gemini AI: Offline";
-    badge.className = "badge badge-warn";
+    if (badge) {
+      badge.textContent = "Gemini AI: Offline";
+      badge.className = "badge badge-warn";
+    }
   }
 }
 
@@ -5691,7 +5815,7 @@ async function runAskLegislationQuery() {
     if (st) st.textContent = "Enter a statutory question first.";
     return;
   }
-  const model = document.getElementById("aiModelInput")?.value?.trim() || "gemini-4-hydrogen";
+  const model = document.getElementById("aiModelInput")?.value?.trim() || window.__ftfDefaultAiModel || "gemini-helium";
   const includeCtx = Boolean(document.getElementById("ragIncludeSiteCtx")?.checked);
   const projectSummary = includeCtx
     ? {
@@ -5765,7 +5889,7 @@ document.getElementById("btnAiExtract")?.addEventListener("click", async () => {
   const notes = document.getElementById("aiNotesInput").value.trim();
   const fieldTranscript = (document.getElementById("fVoiceTranscript")?.value || "").trim();
   const combinedNotes = [notes, fieldTranscript ? `Field Notes: ${fieldTranscript}` : ""].filter(Boolean).join("\n\n");
-  const model = document.getElementById("aiModelInput").value.trim() || "gemini-4-hydrogen";
+  const model = document.getElementById("aiModelInput").value.trim() || window.__ftfDefaultAiModel || "gemini-helium";
   const st = document.getElementById("aiExtractStatus");
   const preview = document.getElementById("aiExtractPreview");
   const applyBtn = document.getElementById("btnAiApply");
@@ -5945,7 +6069,7 @@ document.getElementById("btnAiDraft")?.addEventListener("click", async () => {
   syncStateFromForm();
   const btn = document.getElementById("btnAiDraft");
   const st = document.getElementById("aiDraftStatus");
-  const model = document.getElementById("aiModelInput").value.trim() || "gemini-4-hydrogen";
+  const model = document.getElementById("aiModelInput").value.trim() || window.__ftfDefaultAiModel || "gemini-helium";
   const customInstructions = document.getElementById("aiDraftInstructions").value.trim();
 
   btn.disabled = true;
@@ -6261,7 +6385,7 @@ function buildSeeInputFromForm() {
           environmental_impacts_and_mitigation: narImp || null,
           site_suitability_and_public_interest: narSuit || null,
           source_documents_summary: uploadedDocsSummary || assessment.custom_narratives?.source_documents_summary || null,
-          ai_model_used: document.getElementById("aiModelInput")?.value?.trim() || "gemini-4-hydrogen",
+          ai_model_used: document.getElementById("aiModelInput")?.value?.trim() || window.__ftfDefaultAiModel || "gemini-helium",
         }
       : null,
     consultant: assessment.consultant,
@@ -6291,7 +6415,7 @@ document.getElementById("btnAiDraftSee")?.addEventListener("click", async () => 
   const seeInput = buildSeeInputFromForm();
   const btn = document.getElementById("btnAiDraftSee");
   const st = document.getElementById("seeAiStatus");
-  const model = document.getElementById("aiModelInput")?.value?.trim() || "gemini-4-hydrogen";
+  const model = document.getElementById("aiModelInput")?.value?.trim() || window.__ftfDefaultAiModel || "gemini-helium";
   const customInstructions = document.getElementById("seeAiInstructions")?.value?.trim() || "";
 
   btn.disabled = true;
@@ -6510,6 +6634,10 @@ async function boot() {
   updateNetBadge();
   checkAuthSession();
   checkAiStatus();
+  loadStudioSettings();
+  document.getElementById("btnSaveStudioSettings")?.addEventListener("click", () => saveStudioSettings());
+  document.getElementById("btnResetStudioSettings")?.addEventListener("click", () => saveStudioSettings(_studioEnvDefaultModel));
+  document.getElementById("navSettings")?.addEventListener("click", () => loadStudioSettings());
   const ds = await loadLismoreDatasets();
   rules = ds.rules;
   climate = ds.climate;
@@ -6518,7 +6646,7 @@ async function boot() {
   // Wire all live form fields across Shared Hub, Field, OSSM & SEE panels
   document.querySelectorAll(".ws-main input, .ws-main select, .ws-main textarea").forEach((el) => {
     if ([
-      "aiFilesInput", "aiModelInput", "aiSessionKeyInput",
+      "aiFilesInput", "aiModelInput", "aiSessionKeyInput", "settingsGeminiModel",
       "photoFileInput", "photoCaptionInput", "pinTypeSelect",
       "aiDraftInstructions", "seeAiInstructions",
       "dashJobSearch", "dashJobStatusFilter",

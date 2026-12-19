@@ -2,7 +2,7 @@
  * Google Gemini API multimodal + Managed File Search RAG integration
  * for Field To Forest Environmental Consulting.
  *
- * Default model: gemini-4-hydrogen (configurable via GEMINI_MODEL env var or per-request override).
+ * Default model: gemini-helium (configurable via Studio Settings D1 override, GEMINI_MODEL env var, or per-request override).
  * Statutory Knowledge Base: Google Gemini File Search Store (`models/gemini-embedding-2`)
  * indexing 20 current Lismore City Council & NSW planning/wastewater/ecology reference PDFs
  * via the Gemini Interactions API (`POST /v1beta/interactions`, `Api-Revision: 2026-05-20`).
@@ -15,7 +15,7 @@
  *     or invents deterministic OSmodel300614, RUSLE, VMP stem, or KPoM offset numbers.
  */
 
-export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
+export const DEFAULT_GEMINI_MODEL = "gemini-helium";
 const INTERACTIONS_API_REVISION = "2026-05-20";
 
 export interface GeminiFilePart {

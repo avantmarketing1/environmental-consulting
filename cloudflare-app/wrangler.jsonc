@@ -49,7 +49,7 @@
 		"SITE_URL": "https://fieldtoforestfarm.com.au",
 		"BASE_PATH": "/consulting",
 		"DEFAULT_LGA": "Lismore City Council",
-		"GEMINI_MODEL": "gemini-4-hydrogen",
+		"GEMINI_MODEL": "gemini-helium",
 		"GEMINI_FILE_SEARCH_STORE": "fileSearchStores/fieldtoforestlismorelegisla-ged5zs4d0ide",
 		"GEMINI_RAG_DOCS_COUNT": "20"
 	},

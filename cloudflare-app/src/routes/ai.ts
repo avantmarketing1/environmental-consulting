@@ -10,17 +10,77 @@ import {
   reviewReportBeforeDraftWithGemini,
   type GeminiFilePart,
 } from "../gemini";
+import {
+  getConsultingAppSettings,
+  RECOMMENDED_CONSULTING_MODELS,
+  sanitizeModelId,
+  saveConsultingAppSettings,
+} from "../settings";
 import type { WorkerAppEnv } from "../types";
 
 export const aiRoutes = new Hono<WorkerAppEnv>();
 
-aiRoutes.get("/consulting/api/ai/status", (c) => {
+async function resolveModel(
+  db: D1Database | undefined,
+  envDefault: string | undefined,
+  override?: unknown,
+): Promise<string> {
+  const explicit = override ? sanitizeModelId(override, "") : "";
+  if (explicit) return explicit;
+  const saved = await getConsultingAppSettings(db, envDefault);
+  return saved.gemini_model || envDefault || DEFAULT_GEMINI_MODEL;
+}
+
+aiRoutes.get("/consulting/api/settings", async (c) => {
+  const envDefault = sanitizeModelId(c.env.GEMINI_MODEL, DEFAULT_GEMINI_MODEL);
+  const settings = await getConsultingAppSettings(c.env.DB, envDefault);
   const configured = Boolean(c.env.GEMINI_API_KEY && c.env.GEMINI_API_KEY.trim().length > 5);
   const storeName = (c.env.GEMINI_FILE_SEARCH_STORE || "").trim();
   const docsCount = Number(c.env.GEMINI_RAG_DOCS_COUNT || 0) || (storeName ? 20 : 0);
+  return c.json(
+    {
+      ok: true,
+      settings,
+      default_model: envDefault,
+      models: RECOMMENDED_CONSULTING_MODELS,
+      api_key_configured: configured,
+      rag_enabled: Boolean(configured && storeName),
+      rag_docs_count: docsCount,
+    },
+    200,
+    { "Cache-Control": "no-store" },
+  );
+});
+
+aiRoutes.put("/consulting/api/settings", async (c) => {
+  const envDefault = sanitizeModelId(c.env.GEMINI_MODEL, DEFAULT_GEMINI_MODEL);
+  const body = await c.req
+    .json<{ gemini_model?: string }>()
+    .catch(() => ({} as { gemini_model?: string }));
+  const saved = await saveConsultingAppSettings(c.env.DB, body, envDefault);
+  return c.json(
+    {
+      ok: true,
+      settings: saved,
+      default_model: envDefault,
+      message: `Default AI model saved as ${saved.gemini_model}.`,
+    },
+    200,
+    { "Cache-Control": "no-store" },
+  );
+});
+
+aiRoutes.get("/consulting/api/ai/status", async (c) => {
+  const configured = Boolean(c.env.GEMINI_API_KEY && c.env.GEMINI_API_KEY.trim().length > 5);
+  const storeName = (c.env.GEMINI_FILE_SEARCH_STORE || "").trim();
+  const docsCount = Number(c.env.GEMINI_RAG_DOCS_COUNT || 0) || (storeName ? 20 : 0);
+  const envDefault = sanitizeModelId(c.env.GEMINI_MODEL, DEFAULT_GEMINI_MODEL);
+  const settings = await getConsultingAppSettings(c.env.DB, envDefault);
   return c.json({
     configured,
-    model: c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+    model: settings.gemini_model,
+    default_model: envDefault,
+    updated_at: settings.updated_at || null,
     rag_enabled: Boolean(configured && storeName),
     rag_store_configured: Boolean(storeName),
     rag_docs_count: docsCount,
@@ -90,7 +150,7 @@ aiRoutes.post("/consulting/api/ai/extract", async (c) => {
   try {
     const { extracted, modelUsed } = await extractStructuredAssessmentWithGemini({
       apiKey,
-      model: modelOverride || c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+      model: await resolveModel(c.env.DB, c.env.GEMINI_MODEL, modelOverride),
       notes,
       files: fileParts,
     });
@@ -124,7 +184,7 @@ aiRoutes.post("/consulting/api/ai/draft", async (c) => {
     const { custom_narratives, modelUsed, ragUsed, ragCitations, ragFallbackReason } =
       await draftCustomReportNarrativesWithGemini({
         apiKey,
-        model: body.model ? String(body.model).trim() : c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+        model: await resolveModel(c.env.DB, c.env.GEMINI_MODEL, body.model),
         fileSearchStoreName: c.env.GEMINI_FILE_SEARCH_STORE,
         assessment: (body.assessment ?? {}) as Record<string, unknown>,
         spatial: (body.spatial ?? null) as Record<string, unknown> | null,
@@ -167,7 +227,7 @@ aiRoutes.post("/consulting/api/ai/draft-see", async (c) => {
     const { custom_narratives, modelUsed, ragUsed, ragCitations, ragFallbackReason } =
       await draftCustomSeeNarrativesWithGemini({
         apiKey,
-        model: body.model ? String(body.model).trim() : c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+        model: await resolveModel(c.env.DB, c.env.GEMINI_MODEL, body.model),
         fileSearchStoreName: c.env.GEMINI_FILE_SEARCH_STORE,
         seeInput: (body.see_input ?? {}) as Record<string, unknown>,
         spatial: (body.spatial ?? null) as Record<string, unknown> | null,
@@ -205,7 +265,7 @@ aiRoutes.post("/consulting/api/ai/draft-specialist", async (c) => {
     const { custom_narratives, modelUsed, ragUsed, ragCitations, ragFallbackReason } =
       await draftSpecialistReportWithGemini({
         apiKey,
-        model: body.model ? String(body.model).trim() : c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+        model: await resolveModel(c.env.DB, c.env.GEMINI_MODEL, body.model),
         fileSearchStoreName: c.env.GEMINI_FILE_SEARCH_STORE,
         reportKind: reportKind as "secp" | "vmp" | "kpom",
         reportInput: (body.report_input ?? {}) as Record<string, unknown>,
@@ -244,7 +304,7 @@ aiRoutes.post("/consulting/api/ai/review-before-draft", async (c) => {
     const { review, modelUsed, ragUsed, ragCitations, ragFallbackReason } =
       await reviewReportBeforeDraftWithGemini({
         apiKey,
-        model: body.model ? String(body.model).trim() : c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+        model: await resolveModel(c.env.DB, c.env.GEMINI_MODEL, body.model),
         fileSearchStoreName: c.env.GEMINI_FILE_SEARCH_STORE,
         reportKind: reportKind as "ossm" | "see" | "secp" | "vmp" | "kpom",
         reportInput: (body.report_input ?? {}) as Record<string, unknown>,
@@ -302,7 +362,7 @@ aiRoutes.post("/consulting/api/ai/extract-rfi", async (c) => {
   try {
     const { rfi, modelUsed, ragUsed, ragCitations, ragFallbackReason } = await extractCouncilRfiWithGemini({
       apiKey,
-      model: modelOverride || c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+      model: await resolveModel(c.env.DB, c.env.GEMINI_MODEL, modelOverride),
       fileSearchStoreName: c.env.GEMINI_FILE_SEARCH_STORE,
       notes,
       files: fileParts,
@@ -339,7 +399,7 @@ aiRoutes.post("/consulting/api/ai/ask-legislation", async (c) => {
   try {
     const { answer, modelUsed, ragUsed, ragCitations, ragFallbackReason } = await askLegislationWithGeminiRag({
       apiKey,
-      model: body.model ? String(body.model).trim() : c.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+      model: await resolveModel(c.env.DB, c.env.GEMINI_MODEL, body.model),
       fileSearchStoreName: c.env.GEMINI_FILE_SEARCH_STORE,
       question,
       categoryFilter: body.category ? String(body.category).trim() : undefined,

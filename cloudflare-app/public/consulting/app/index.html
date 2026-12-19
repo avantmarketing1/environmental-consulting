@@ -66,6 +66,10 @@
           <span class="ws-nav-left"><span class="ws-step-dot">⌂</span> Dashboard &amp; Leads</span>
           <span class="ws-nav-pill" id="navJobsCount">D1</span>
         </button>
+        <button class="ws-nav-item" data-panel="panel-settings" id="navSettings">
+          <span class="ws-nav-left"><span class="ws-step-dot">⚙</span> Settings &amp; AI Models</span>
+          <span class="ws-nav-pill" id="navModelBadge">AI</span>
+        </button>
       </div>
 
       <!-- UNIFIED PROJECT SETUP (3 Short Steps) -->
@@ -257,7 +261,7 @@
             <div style="margin-top:12px;">
               <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px;">
                 <label style="font-size:0.76rem; font-weight:700; color:var(--muted);">Model:</label>
-                <input id="aiModelInput" value="gemini-4-hydrogen" style="width:162px; padding:5px 8px; border:1px solid var(--border); border-radius:7px; font-size:0.8rem; font-family:monospace; background:var(--surface-input); color:var(--ink);" />
+                <input id="aiModelInput" value="gemini-helium" style="width:162px; padding:5px 8px; border:1px solid var(--border); border-radius:7px; font-size:0.8rem; font-family:monospace; background:var(--surface-input); color:var(--ink);" />
                 <input id="aiSessionKeyInput" type="password" placeholder="Optional session Gemini API key" style="width:195px; padding:5px 8px; border:1px solid var(--border); border-radius:7px; font-size:0.8rem; background:var(--surface-input); color:var(--ink);" />
               </div>
               <div class="grid-2" style="gap:14px;">
@@ -1870,6 +1874,75 @@
           </div>
         </div>
       </section>
+
+      <!-- ================================================================
+           PANEL: SETTINGS & DEFAULT AI MODELS (PERSISTED IN D1)
+           ================================================================ -->
+      <section id="panel-settings" class="tab-panel">
+        <div class="report-tab-header">
+          <div>
+            <h2 style="margin:0; font-size:1.35rem; color:var(--heading);">⚙ Studio Settings &amp; Default AI Models</h2>
+            <p style="margin:4px 0 0; font-size:0.85rem; color:var(--muted);">
+              Change the default Gemini model used for PDF intake, pre-draft compliance reviews, Legislation RAG, SEE/OSSM/SECP/VMP/KPoM drafting, and Council RFI extraction. Stored in Cloudflare D1 — no redeploy needed.
+            </p>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <span class="badge badge-info" id="settingsApiBadge">Checking AI status…</span>
+            <button type="button" class="btn btn-outline btn-sm" data-goto="panel-dashboard">← Back to Dashboard</button>
+          </div>
+        </div>
+
+        <div class="grid-2" style="gap:16px;">
+          <div class="card">
+            <h3 style="margin-top:0; font-size:1.1rem;">Default Consulting AI Model</h3>
+            <p style="font-size:0.83rem; color:var(--muted); margin-top:0;">
+              Select a preset below or enter any new Google Gemini model ID (without the <code>models/</code> prefix). This applies across all reports immediately.
+            </p>
+
+            <div id="settingsModelPresets" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px;"></div>
+
+            <div class="field">
+              <label for="settingsGeminiModel">Active Default Model ID</label>
+              <input
+                id="settingsGeminiModel"
+                type="text"
+                value="gemini-helium"
+                placeholder="e.g. gemini-helium"
+                spellcheck="false"
+                style="font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:0.9rem;"
+              />
+            </div>
+
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:12px;">
+              <button id="btnSaveStudioSettings" type="button" class="btn btn-primary btn-sm">Save Default Model to D1</button>
+              <button id="btnResetStudioSettings" type="button" class="btn btn-outline btn-sm">Reset to Default (gemini-helium)</button>
+            </div>
+            <div id="settingsSaveStatus" style="font-size:0.83rem; color:var(--muted); margin-top:10px;"></div>
+          </div>
+
+          <div class="card">
+            <h3 style="margin-top:0; font-size:1.1rem;">Connected AI Services</h3>
+            <div style="display:grid; gap:10px; font-size:0.85rem;">
+              <div style="padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:var(--surface-alt);">
+                <div style="font-weight:700; color:var(--heading);">Gemini API Key (Cloudflare Secret)</div>
+                <div id="settingsApiKeyState" style="color:var(--muted); margin-top:2px;">Checking…</div>
+              </div>
+              <div style="padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:var(--surface-alt);">
+                <div style="font-weight:700; color:var(--heading);">Statutory Legislation RAG (File Search)</div>
+                <div id="settingsRagState" style="color:var(--muted); margin-top:2px;">Checking…</div>
+              </div>
+              <div style="padding:10px 12px; border-radius:8px; border:1px solid var(--border); background:var(--surface-alt);">
+                <div style="font-weight:700; color:var(--heading);">Website &amp; Phone Voice Agent Model</div>
+                <div style="color:var(--muted); margin-top:2px;">
+                  Default live voice model (<code>gemini-live-1</code>) is configured in{" "}
+                  <a href="/admin?tab=voice" target="_blank" rel="noreferrer" style="color:var(--forest-700); font-weight:700;">fieldtoforestfarm.com.au/admin → Voice &amp; AI ↗</a>.
+                </div>
+              </div>
+            </div>
+            <div id="settingsUpdatedAt" style="font-size:0.76rem; color:var(--muted); margin-top:12px;"></div>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -2095,6 +2168,6 @@
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script type="module" src="/consulting/app/app.js?v=ad0ae816"></script>
+  <script type="module" src="/consulting/app/app.js?v=ai-settings-1"></script>
 </body>
 </html>

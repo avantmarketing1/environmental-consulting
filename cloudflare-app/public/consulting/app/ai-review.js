@@ -356,7 +356,7 @@ export async function runAiPreDraftReviewAndConfirm(opts) {
     questionnaire = null,
     documentSummary = "",
     customInstructions = "",
-    model = "gemini-4-hydrogen",
+    model = "gemini-helium",
     aiHeaders = {},
     assessment,
     statusEl = null,
