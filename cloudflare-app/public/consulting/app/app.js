@@ -5,7 +5,7 @@ import {
   renderCadLayoutSvg,
   runLismoreModelJS,
   wgs84ToMga56,
-} from "./lismore-engine.js?v=ad0ae816";
+} from "./lismore-engine.js?v=46d1eb2f";
 import {
   BUILDING_DEFAULT_DIMS,
   DEFAULT_PIN_LAYERS,
@@ -34,7 +34,7 @@ import {
   renderSprayCrossSectionSvg,
   renderTreatmentTrainSvg,
   renderWastewaterDetailPlanSvg,
-} from "./diagrams.js?v=ad0ae816";
+} from "./diagrams.js?v=46d1eb2f";
 import {
   deleteOfflineDraft,
   deleteOfflinePhoto,
@@ -48,7 +48,7 @@ import {
   rekeyOfflinePhotos,
   saveOfflineDraft,
   saveOfflinePhoto,
-} from "./offline-store.js?v=ad0ae816";
+} from "./offline-store.js?v=46d1eb2f";
 import {
   ensureSpecialistState,
   hydrateSpecialistTabsFromState,
@@ -56,7 +56,7 @@ import {
   refreshAllSpecialistPreviews,
   renderSeeLiveComplianceMatrix,
   syncSpecialistTabsToState,
-} from "./specialist-reports.js?v=ad0ae816";
+} from "./specialist-reports.js?v=46d1eb2f";
 import {
   buildMapContextForAi,
   buildQuestionnairePayloadForAi,
@@ -64,14 +64,14 @@ import {
   ensureQuestionnaireState,
   initQuestionnaires,
   updateAllQuestionnaireBadges,
-} from "./questionnaires.js?v=ad0ae816";
+} from "./questionnaires.js?v=46d1eb2f";
 import {
   BUILDING_PIN_TYPES,
   CHANGE_OF_USE_LABELS,
   DA_STATUS_LABELS,
   computeUnifiedSiteMetrics,
   resolveBuildingMeta,
-} from "./site-sync.js?v=ad0ae816";
+} from "./site-sync.js?v=46d1eb2f";
 import {
   closeAiReviewModal,
   closeSavedClarificationsModal,
@@ -79,7 +79,7 @@ import {
   openSavedClarificationsModal,
   runAiPreDraftReviewAndConfirm,
   updateAllClarificationBadges,
-} from "./ai-review.js?v=ad0ae816";
+} from "./ai-review.js?v=46d1eb2f";
 import {
   closeDrawingLightbox,
   downloadBlob,
@@ -90,11 +90,11 @@ import {
   rasterizeSvgToPngArrayBuffer,
   showConfirmDialog,
   showToast,
-} from "./dom-utils.js?v=ad0ae816";
-import { callPyWorker, getPyWorker, logExport } from "./pyodide-client.js?v=ad0ae816";
-import { createBlankAssessment } from "./default-assessment.js?v=ad0ae816";
-import { createMediaStudioController } from "./media-studio.js?v=ad0ae816";
-import { createBuildingScheduleController } from "./building-schedule.js?v=ad0ae816";
+} from "./dom-utils.js?v=46d1eb2f";
+import { callPyWorker, getPyWorker, logExport } from "./pyodide-client.js?v=46d1eb2f";
+import { createBlankAssessment } from "./default-assessment.js?v=46d1eb2f";
+import { createMediaStudioController } from "./media-studio.js?v=46d1eb2f";
+import { createBuildingScheduleController } from "./building-schedule.js?v=46d1eb2f";
 import {
   addOssmSystem,
   buildAssessmentForSystem,
@@ -104,7 +104,7 @@ import {
   renderOssmMultiSystemBar,
   snapshotActiveOssmSystem,
   switchActiveOssmSystem,
-} from "./ossm-multi.js?v=ad0ae816";
+} from "./ossm-multi.js?v=46d1eb2f";
 
 // ============================================================================
 // STATE & OFFLINE LOCAL MIRROR

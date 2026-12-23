@@ -7,8 +7,8 @@
  * payloads for SEE, OSSM, SECP/SWMP, VMP, and KPoM.
  */
 
-import { wgs84ToMga56 } from "./lismore-engine.js?v=ad0ae816";
-import { BUILDING_DEFAULT_DIMS } from "./diagrams.js?v=ad0ae816";
+import { wgs84ToMga56 } from "./lismore-engine.js?v=46d1eb2f";
+import { BUILDING_DEFAULT_DIMS } from "./diagrams.js?v=46d1eb2f";
 
 export const BUILDING_PIN_TYPES = new Set([
   "dwelling",

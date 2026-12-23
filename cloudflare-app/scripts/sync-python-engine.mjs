@@ -53,10 +53,10 @@ for (const [srcRel, dstRel] of filesToCopy) {
   if (!fs.existsSync(src)) {
     throw new Error(`Missing source file: ${src}`);
   }
-  const buf = fs.readFileSync(src);
-  pyHash.update(dstRel).update("\0").update(buf);
+  const text = fs.readFileSync(src, "utf-8").replace(/\r\n/g, "\n");
+  pyHash.update(dstRel).update("\0").update(text);
   fs.mkdirSync(path.dirname(dst), { recursive: true });
-  fs.writeFileSync(dst, buf);
+  fs.writeFileSync(dst, text, "utf-8");
   copied++;
 }
 
@@ -92,7 +92,7 @@ assetHash.update(pyVersion);
 for (const relUrl of ["/consulting/styles/ftf.css", ...appJsFiles]) {
   const fullPath = path.join(appRoot, "public", relUrl.replace(/^\//, ""));
   if (fs.existsSync(fullPath)) {
-    const normalized = fs.readFileSync(fullPath, "utf-8").replace(/\?v=[a-zA-Z0-9_-]+/g, "");
+    const normalized = fs.readFileSync(fullPath, "utf-8").replace(/\r\n/g, "\n").replace(/\?v=[a-zA-Z0-9_-]+/g, "");
     assetHash.update(relUrl).update(normalized);
   }
 }

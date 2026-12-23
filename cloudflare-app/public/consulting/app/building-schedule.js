@@ -2,13 +2,13 @@
  * Parametric Unified Site Building Schedule & Cross-Report Sync UI Controller (SEE / OSSM / Base Map).
  */
 
-import { escHtml, showToast } from "./dom-utils.js?v=ad0ae816";
-import { computePinSetbacksMeters } from "./lismore-engine.js?v=ad0ae816";
+import { escHtml, showToast } from "./dom-utils.js?v=46d1eb2f";
+import { computePinSetbacksMeters } from "./lismore-engine.js?v=46d1eb2f";
 import {
   CHANGE_OF_USE_LABELS,
   DA_STATUS_LABELS,
   computeUnifiedSiteMetrics,
-} from "./site-sync.js?v=ad0ae816";
+} from "./site-sync.js?v=46d1eb2f";
 
 export function renderBuildingScheduleCardHtml(metrics, contextMode = "see") {
   const bldgs = metrics.buildings || [];

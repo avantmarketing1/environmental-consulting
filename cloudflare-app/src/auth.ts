@@ -306,7 +306,7 @@ export function renderAdminLoginHtml(nextPath = "/consulting/app/"): string {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex, nofollow" />
   <title>Consultant Sign In — Field To Forest Compliance Studio</title>
-  <link rel="stylesheet" href="/consulting/styles/ftf.css?v=ad0ae816" />
+  <link rel="stylesheet" href="/consulting/styles/ftf.css?v=46d1eb2f" />
   <script>
     (function () {
       const saved = localStorage.getItem("ftf_theme");

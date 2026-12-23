@@ -4,7 +4,7 @@
  * + Cross-report auto-sync + Gemini drafting + Pyodide .DOCX export + Cloudflare R2 archiving.
  */
 
-import { escHtml as esc } from "./dom-utils.js?v=ad0ae816";
+import { escHtml as esc } from "./dom-utils.js?v=46d1eb2f";
 import {
   renderGisSiteMapSvg,
   renderKpomMitigationDetailsSvg,
@@ -13,7 +13,7 @@ import {
   renderSecpRusleChartSvg,
   renderVmpKpiTimelineSvg,
   renderVmpStratumCrossSectionSvg,
-} from "./diagrams.js?v=ad0ae816";
+} from "./diagrams.js?v=46d1eb2f";
 
 let ctx = null;
 const compiledSpec = { secp: null, vmp: null, kpom: null, rfi: null };

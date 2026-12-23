@@ -1,7 +1,7 @@
 /**
  * SECP (Blue Book / RUSLE), VMP (Vegetation Stratum & KPI Timeline) & KPoM (Koala Offset) SVG Charts.
  */
-import { escHtml as esc } from "./dom-utils.js?v=ad0ae816";
+import { escHtml as esc } from "./dom-utils.js?v=46d1eb2f";
 
 
 // ============================================================================
